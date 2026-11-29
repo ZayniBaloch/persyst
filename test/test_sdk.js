@@ -46,11 +46,11 @@ test.after(() => {
 });
 
 test('ScopeKeep Developer SDK & Context Upgrades', async (t) => {
-  
+
   await t.test('1. Library Mode (Offline Direct SQLite Access)', async () => {
     // Force library mode explicitly to run offline
     const sdk = new ScopeKeep({ mode: 'library' });
-    
+
     // Test track event
     const trackRes = await sdk.track({
       sessionId: 'test_session_1',
@@ -63,7 +63,7 @@ test('ScopeKeep Developer SDK & Context Upgrades', async (t) => {
       importance: 0.8,
       shared: true
     });
-    
+
     assert.ok(trackRes.success, 'Library mode track should succeed');
     assert.ok(trackRes.id > 0, 'Should return a valid memory ID');
 
@@ -149,13 +149,19 @@ test('ScopeKeep Developer SDK & Context Upgrades', async (t) => {
       assert.ok(contextRes.context.includes('Event: vercel_deployment_success'), 'Gateway context should return memories');
     } finally {
       // Cleanup: Stop the server process
-      serverProcess.kill('SIGTERM');
-      await Promise.race([
-        serverExited,
-        new Promise(resolve => setTimeout(resolve, 2000))
-      ]);
-      if (!serverProcess.killed && serverProcess.exitCode === null) {
+      if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
+        serverProcess.kill('SIGTERM');
+        await Promise.race([
+          serverExited,
+          new Promise(resolve => setTimeout(resolve, 2000))
+        ]);
+      }
+      if (serverProcess.exitCode === null && serverProcess.signalCode === null) {
         serverProcess.kill('SIGKILL');
+        await Promise.race([
+          serverExited,
+          new Promise(resolve => setTimeout(resolve, 1000))
+        ]);
       }
       if (serverProcess.exitCode !== 0 && serverProcess.exitCode !== null) {
         console.error('Gateway server output:', serverOutput);

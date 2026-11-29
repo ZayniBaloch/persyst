@@ -19,6 +19,7 @@
  */
 
 import http from 'http';
+import { readGatewayToken } from '../src/paths.js';
 
 // ============================================================
 // CONFIG
@@ -31,6 +32,11 @@ const PORT     = parseInt(PORT_ARG || process.env.PORT || '4321', 10);
 const HOST     = process.env.PERSYST_HOST || '127.0.0.1';
 const BASE_URL = `http://${HOST}:${PORT}`;
 const CONTEXT_ONLY = args.includes('--context');
+
+function authHeaders() {
+  const token = readGatewayToken();
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
 
 // ============================================================
 // TERMINAL UTILITIES (No external deps — raw ANSI)
@@ -98,12 +104,26 @@ function formatUptime(seconds) {
 
 function get(path) {
   return new Promise((resolve, reject) => {
-    const req = http.get(`${BASE_URL}${path}`, { timeout: 5000 }, (res) => {
+    const req = http.get({
+      hostname: HOST,
+      port:     PORT,
+      path,
+      timeout:  5000,
+      headers:  authHeaders()
+    }, (res) => {
       let body = '';
       res.on('data', d => body += d);
       res.on('end', () => {
-        try { resolve(JSON.parse(body)); }
-        catch (e) { reject(new Error(`Invalid JSON from ${path}`)); }
+        try {
+          const parsed = JSON.parse(body);
+          if ((res.statusCode || 500) >= 400) {
+            reject(new Error(parsed.error || `HTTP ${res.statusCode} from ${path}`));
+            return;
+          }
+          resolve(parsed);
+        } catch (e) {
+          reject(new Error(`Invalid JSON from ${path}`));
+        }
       });
     });
     req.on('timeout', () => { req.destroy(); reject(new Error('Request timed out')); });
@@ -136,7 +156,7 @@ function printBanner(health) {
 
   console.log('');
   console.log(bold(cyan('  ======================================================================')));
-  console.log(bold(cyan('    PERSYST LIVE ACTIVITY MONITOR')));
+  console.log(bold(cyan('    SCOPEKEEP LIVE ACTIVITY MONITOR')));
   console.log(dim(`    v${version}  |  ${BASE_URL}  |  ${isoNow()}`));
   console.log(bold(cyan('  ======================================================================')));
   console.log('');
@@ -329,7 +349,7 @@ function connectSSE(onEvent, onError, onConnected) {
     hostname: HOST,
     port:     PORT,
     path:     '/events',
-    headers:  { 'Accept': 'text/event-stream', 'Cache-Control': 'no-cache' }
+    headers:  { 'Accept': 'text/event-stream', 'Cache-Control': 'no-cache', ...authHeaders() }
   }, (res) => {
     if (res.statusCode !== 200) {
       onError(new Error(`SSE returned HTTP ${res.statusCode}`));
@@ -391,7 +411,7 @@ async function pollStats() {
 
 async function runContextSnapshot() {
   console.log('');
-  console.log(bold(cyan('  PERSYST CONTEXT SNAPSHOT')));
+  console.log(bold(cyan('  SCOPEKEEP CONTEXT SNAPSHOT')));
   console.log(hr('='));
   try {
     const [health, stats] = await Promise.all([get('/health'), get('/stats')]);

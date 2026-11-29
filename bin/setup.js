@@ -30,9 +30,9 @@ const __dirname = dirname(__filename);
 // ============================================================
 
 const HOME = homedir();
-const PERSYST_DIR = join(HOME, '.persyst');
-const PERSYST_HOOKS_DIR = join(PERSYST_DIR, 'hooks');
-const HOOK_DEST = join(PERSYST_HOOKS_DIR, 'persyst-hook.js');
+const SCOPEKEEP_DIR = process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(HOME, '.scopekeep');
+const SCOPEKEEP_HOOKS_DIR = join(SCOPEKEEP_DIR, 'hooks');
+const HOOK_DEST = join(SCOPEKEEP_HOOKS_DIR, 'persyst-hook.js');
 
 const CLAUDE_DIR = join(HOME, '.claude');
 const CLAUDE_SETTINGS = join(CLAUDE_DIR, 'settings.json');
@@ -136,9 +136,9 @@ function run() {
     process.exit(1);
   }
 
-  // Step 2: Copy and template hook file to ~/.persyst/hooks/
+  // Step 2: Copy and template hook file to ~/.scopekeep/hooks/
   console.log('  [1/2] Installing and templating hook script...');
-  ensureDir(PERSYST_HOOKS_DIR);
+  ensureDir(SCOPEKEEP_HOOKS_DIR);
   const INDEX_PATH = resolve(__dirname, '..', 'index.js');
   const WORKER_PATH = resolve(__dirname, '..', 'bin', 'extract-worker.js');
   let hookContent = readFileSync(HOOK_SOURCE, 'utf8');
@@ -170,8 +170,8 @@ function run() {
   console.log('');
   console.log('  [INFO] Restart Claude Code to activate the hooks.');
   console.log('');
-  console.log('  Memory database: ~/.persyst/persyst.db');
-  console.log('  Hook script:     ~/.persyst/hooks/persyst-hook.js');
+  console.log(`  Memory database: ${join(SCOPEKEEP_DIR, 'workspaces', '<workspace-id>', 'scopekeep.db')}`);
+  console.log(`  Hook script:     ${HOOK_DEST}`);
   console.log('  Claude settings:  ~/.claude/settings.json');
   console.log('');
 }

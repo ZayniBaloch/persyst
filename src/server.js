@@ -21,8 +21,7 @@
 import http from 'http';
 import crypto from 'crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'fs';
-import { join } from 'path';
-import { homedir } from 'os';
+import { dirname, join } from 'path';
 import { createRequire } from 'module';
 import { URL } from 'url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -43,6 +42,7 @@ import { startWatcher, stopWatcher } from './watcher.js';
 import { verifyChainIntegrity } from './attestation.js';
 import { memoryEventBus } from './events.js';
 import { logInfo } from './text-utils.js';
+import { getGatewayTokenPath } from './paths.js';
 
 const require = createRequire(import.meta.url);
 const { version: SERVER_VERSION } = require('../package.json');
@@ -52,9 +52,8 @@ const DEFAULT_MAX_BODY_BYTES = 1024 * 1024;
 function getGatewayToken(configuredToken) {
   if (configuredToken) return configuredToken;
 
-  const configDir = join(homedir(), '.persyst');
-  const tokenPath = process.env.PERSYST_TOKEN_FILE || join(configDir, 'gateway-token');
-  mkdirSync(configDir, { recursive: true });
+  const tokenPath = getGatewayTokenPath();
+  mkdirSync(dirname(tokenPath), { recursive: true });
 
   if (existsSync(tokenPath)) {
     const existing = readFileSync(tokenPath, 'utf8').trim();
@@ -788,7 +787,10 @@ export async function startServer() {
   let sseHealthCheck = null;
   let ownsGateway = false;
 
+  let shuttingDown = false;
   const shutdown = () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
     logInfo('[scopekeep] Shutting down...');
     if (decayTimer) clearInterval(decayTimer);
     if (consolidationTimer) clearInterval(consolidationTimer);
@@ -806,8 +808,13 @@ export async function startServer() {
     }
     sseClients.clear();
 
-    if (httpServer) httpServer.close();
+    try { transport.close?.(); } catch (_) {}
+    if (httpServer) {
+      try { httpServer.closeAllConnections?.(); } catch (_) {}
+      httpServer.close();
+    }
     closeDatabase();
+    process.exit(0);
   };
   process.on('SIGINT', shutdown);
   process.on('SIGTERM', shutdown);

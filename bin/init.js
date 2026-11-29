@@ -199,13 +199,21 @@ function getServerConfig(projectName, workspaceRoot, portable = false) {
   };
 }
 
+function readJsonObject(filePath, label = filePath) {
+  if (!existsSync(filePath)) return {};
+  const raw = readFileSync(filePath, 'utf8').trim();
+  if (!raw) return {};
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`existing ${label} must contain a JSON object`);
+  }
+  return parsed;
+}
+
 export function writeVSCodeConfig(projectName, workspaceRoot) {
   const vscodeMcp = join(workspaceRoot, '.vscode', 'mcp.json');
   try {
-    const config = existsSync(vscodeMcp) ? JSON.parse(readFileSync(vscodeMcp, 'utf8')) : {};
-    if (!config || typeof config !== 'object' || Array.isArray(config)) {
-      throw new Error('existing .vscode/mcp.json must contain a JSON object');
-    }
+    const config = readJsonObject(vscodeMcp, '.vscode/mcp.json');
     config.servers = config.servers || {};
     if (typeof config.servers !== 'object' || Array.isArray(config.servers)) {
       throw new Error('existing .vscode/mcp.json "servers" must be an object');
@@ -234,7 +242,7 @@ export function parseRequestedEditors(args) {
 function writeCursorConfig(projectName, workspaceRoot) {
   const cursorMcp = join(homedir(), '.cursor', 'mcp.json');
   try {
-    const config = existsSync(cursorMcp) ? JSON.parse(readFileSync(cursorMcp, 'utf8')) : {};
+    const config = readJsonObject(cursorMcp, '~/.cursor/mcp.json');
     config.mcpServers = config.mcpServers || {};
     config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
     mkdirSync(dirname(cursorMcp), { recursive: true });
@@ -273,7 +281,7 @@ function writeAiderConfig(projectName, workspaceRoot) {
 function writeClaudeCodeConfig(projectName, workspaceRoot) {
   const claudeJson = join(homedir(), '.claude.json');
   try {
-    const config = existsSync(claudeJson) ? JSON.parse(readFileSync(claudeJson, 'utf8')) : {};
+    const config = readJsonObject(claudeJson, '~/.claude.json');
     config.mcpServers = config.mcpServers || {};
     config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
     writeFileSync(claudeJson, JSON.stringify(config, null, 2));
@@ -286,7 +294,7 @@ function writeClaudeCodeConfig(projectName, workspaceRoot) {
 function writeContinueConfig(projectName, workspaceRoot) {
   const continueConfig = join(homedir(), '.continue', 'config.json');
   try {
-    const config = existsSync(continueConfig) ? JSON.parse(readFileSync(continueConfig, 'utf8')) : {};
+    const config = readJsonObject(continueConfig, '~/.continue/config.json');
     config.mcpServers = config.mcpServers || [];
     // Replace only ScopeKeep's own entry. Legacy Persyst entries are left for manual migration.
     config.mcpServers = config.mcpServers.filter(s => s.name !== 'scopekeep');
@@ -306,7 +314,7 @@ function writeContinueConfig(projectName, workspaceRoot) {
 function writeGeminiConfig(projectName, workspaceRoot) {
   const geminiConfig = join(homedir(), '.gemini', 'config', 'mcp_config.json');
   try {
-    const config = existsSync(geminiConfig) ? JSON.parse(readFileSync(geminiConfig, 'utf8')) : {};
+    const config = readJsonObject(geminiConfig, '~/.gemini/config/mcp_config.json');
     config.mcpServers = config.mcpServers || {};
     config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
     mkdirSync(dirname(geminiConfig), { recursive: true });

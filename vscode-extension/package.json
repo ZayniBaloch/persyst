@@ -52,7 +52,7 @@
       "properties": {
         "scopekeep.package": {
           "type": "string",
-          "default": "scopekeep@next",
+          "default": "scopekeep@latest",
           "description": "npm package spec used to start the local ScopeKeep service."
         },
         "scopekeep.port": {

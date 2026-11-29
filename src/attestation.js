@@ -8,7 +8,6 @@
 import crypto from 'crypto';
 import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'fs';
 import { join } from 'path';
-import { homedir } from 'os';
 import db, {
   stmts,
   appendAttestation,
@@ -16,8 +15,9 @@ import db, {
   redactSecrets,
   WORKSPACE_ID
 } from './database.js';
+import { getKeysDir } from './paths.js';
 
-const KEYS_DIR = join(homedir(), '.persyst', 'keys');
+const KEYS_DIR = getKeysDir();
 
 /**
  * Initialize keypair if it doesn't already exist.

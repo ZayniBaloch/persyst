@@ -1,163 +1,81 @@
-document.addEventListener('DOMContentLoaded', () => {
-  // ==========================================
-  // 1. Copy to Clipboard (Primary Install Box)
-  // ==========================================
-  const copyBtn = document.getElementById('copy-btn');
-  const npmCommand = document.getElementById('npm-command');
+/* ScopeKeep landing - demo terminal + copy button */
+(() => {
+  const out = document.getElementById('term-out');
+  if (!out) return;
 
-  if (copyBtn && npmCommand) {
-    copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(npmCommand.innerText.trim());
-        
-        // Visual feedback using Feather check icon
-        copyBtn.innerHTML = '<i data-feather="check" class="icon-sm" style="color: #10b981;"></i>';
-        feather.replace();
-        
-        setTimeout(() => {
-          copyBtn.innerHTML = '<i data-feather="copy" class="icon-sm"></i>';
-          feather.replace();
-        }, 2000);
-      } catch (err) {
-        console.error('Failed to copy text: ', err);
-      }
-    });
-  }
-
-  // ==========================================
-  // 2. Setup Config code-block copy buttons
-  // ==========================================
-  const copyCodeButtons = document.querySelectorAll('.copy-code-btn');
-  copyCodeButtons.forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const targetId = btn.getAttribute('data-clipboard');
-      const targetCode = document.getElementById(targetId);
-      if (targetCode) {
-        try {
-          await navigator.clipboard.writeText(targetCode.innerText.trim());
-          
-          btn.innerHTML = '<i data-feather="check" class="icon-sm" style="color: #10b981;"></i>';
-          feather.replace();
-          
-          setTimeout(() => {
-            btn.innerHTML = '<i data-feather="copy" class="icon-sm"></i>';
-            feather.replace();
-          }, 2000);
-        } catch (err) {
-          console.error('Failed to copy code: ', err);
-        }
-      }
-    });
-  });
-
-  // ==========================================
-  // 3. Getting Started Tab Switcher
-  // ==========================================
-  const tabButtons = document.querySelectorAll('.tab-btn');
-  const tabPanes = document.querySelectorAll('.tab-pane');
-
-  tabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      tabButtons.forEach(b => b.classList.remove('active'));
-      tabPanes.forEach(p => p.classList.remove('active'));
-
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-tab');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
-      }
-    });
-  });
-
-  // ==========================================
-  // 4. Interactive Terminal Sandbox Switcher
-  // ==========================================
-  const sandboxBtns = document.querySelectorAll('.sandbox-btn');
-  const terminalPanes = document.querySelectorAll('.terminal-pane');
-  const terminalFilename = document.getElementById('terminal-filename');
-
-  const fileMap = {
-    'term-query': 'mcp-rpc-request.json',
-    'term-contradict': 'mcp-rpc-response.json',
-    'term-audit': 'compliance-export.md',
-    'term-remember': 'remember-bypass.log'
+  const OUTPUTS = {
+    init: [
+      ['', '$ npx scopekeep@latest init --mcp=vscode', 'c-blue'],
+      ['600', '\u2713 Workspace boundary locked to this repository root', 'c-green'],
+      ['300', '\u2713 Encrypted database initialized at ~/.scopekeep/workspaces/', 'c-green'],
+      ['300', '\u2713 Ed25519 evidence keypair generated', 'c-green'],
+      ['300', '\u2713 .vscode/mcp.json written (stdio, portable ${workspaceFolder})', 'c-green'],
+      ['500', '', ''],
+      ['0', 'ScopeKeep MCP server ready. Your editor will ask you to trust it.', 'c-orange']
+    ],
+    save: [
+      ['', '// tool call from your agent: add_memory', 'c-dim'],
+      ['400', '{', 'c-pink'],
+      ['80', '  "content": "Deployments must run pnpm build --filter=web first",', 'c-pink'],
+      ['80', '  "agent_id": "claude-code"', 'c-pink'],
+      ['200', '}', 'c-pink'],
+      ['350', '', ''],
+      ['0', '\u2713 Memory #41 stored \u00b7 summary: "Deploy web filter first" \u00b7 ns: shared', 'c-green']
+    ],
+    search: [
+      ['', '// tool call: search_memories("how do we deploy the web app?")', 'c-dim'],
+      ['450', '#41  Deployments must run pnpm build --filter=web first   sim 0.91', ''],
+      ['120', '#17  Never deploy on Fridays \u2014 freeze window policy           sim 0.74', ''],
+      ['120', '#8   CDN cache purge takes ~2min after each release           sim 0.71', ''],
+      ['400', '', ''],
+      ['0', '\u2713 Attestation a-9f3e\u2026 signed \u00b7 chain head verified', 'c-green']
+    ],
+    verify: [
+      ['', '// tool call: verify_attestation("a-9f3e\u2026")', 'c-dim'],
+      ['500', '{', 'c-pink'],
+      ['80', '  "valid": true,', 'c-pink'],
+      ['80', '  "signature": "ed25519 \u2713",', 'c-pink'],
+      ['80', '  "hash_chain": "\u2713 linked to previous entry",', 'c-pink'],
+      ['80', '  "query": "<hashed>", "memories_returned": [41, 17, 8]', 'c-pink'],
+      ['150', '}', 'c-pink'],
+      ['350', '', ''],
+      ['0', 'Evidence holds: what was returned, when, and to which agent.', 'c-orange']
+    ]
   };
 
-  sandboxBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      sandboxBtns.forEach(b => b.classList.remove('active'));
-      terminalPanes.forEach(p => p.classList.remove('active'));
+  let token = 0;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-terminal');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
-      }
-
-      // Update filename in window header
-      if (terminalFilename && fileMap[targetId]) {
-        terminalFilename.textContent = fileMap[targetId];
-      }
-    });
-  });
-
-  // ==========================================
-  // 5. Theme Toggle (Dark / Light Mode)
-  // ==========================================
-  const themeToggle = document.getElementById('theme-toggle');
-  
-  if (themeToggle) {
-    const savedTheme = localStorage.getItem('theme');
-    const initialTheme = savedTheme || 'light';
-    
-    setTheme(initialTheme);
-    
-    themeToggle.addEventListener('click', () => {
-      const currentTheme = document.documentElement.getAttribute('data-theme');
-      const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-      setTheme(newTheme);
-    });
-  }
-
-  function setTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('theme', theme);
-    
-    if (themeToggle) {
-      if (theme === 'dark') {
-        themeToggle.innerHTML = '<i data-feather="sun" class="theme-icon"></i>';
-      } else {
-        themeToggle.innerHTML = '<i data-feather="moon" class="theme-icon"></i>';
-      }
-      feather.replace();
+  async function play(cmd) {
+    const my = ++token;
+    out.textContent = '';
+    out.classList.add('cursor-blink');
+    for (const [delay, text, cls] of OUTPUTS[cmd]) {
+      if (my !== token) return;
+      if (delay) await sleep(delay);
+      if (my !== token) return;
+      if (!text) { out.appendChild(document.createElement('br')); continue; }
+      const line = document.createElement('span');
+      if (cls) line.className = cls;
+      line.textContent = text + '\n';
+      out.appendChild(line);
     }
   }
 
-  // ==========================================
-  // 6. Developer SDK Tab Switcher
-  // ==========================================
-  const sdkTabButtons = document.querySelectorAll('.sdk-tab-btn');
-  const sdkTabPanes = document.querySelectorAll('.sdk-tab-pane');
+  document.querySelectorAll('.preset').forEach((b) =>
+    b.addEventListener('click', () => play(b.dataset.cmd))
+  );
+  play('init');
 
-  sdkTabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      sdkTabButtons.forEach(b => b.classList.remove('active'));
-      sdkTabPanes.forEach(p => p.classList.remove('active'));
-
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-sdk-tab');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
-      }
+  const copyBtn = document.getElementById('copy-install');
+  const snippet = document.getElementById('install-snippet');
+  if (copyBtn && snippet) {
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(snippet.innerText);
+        copyBtn.textContent = 'Copied';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, 1400);
+      } catch (_) {}
     });
-  });
-});
+  }
+})();

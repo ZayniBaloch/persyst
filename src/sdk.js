@@ -1,15 +1,8 @@
 import http from 'http';
-import { existsSync, readFileSync } from 'fs';
-import { join } from 'path';
-import { homedir } from 'os';
+import { readGatewayToken } from './paths.js';
 
 function readDefaultGatewayToken() {
-  const tokenPath = process.env.PERSYST_TOKEN_FILE || join(homedir(), '.persyst', 'gateway-token');
-  try {
-    return existsSync(tokenPath) ? readFileSync(tokenPath, 'utf8').trim() : null;
-  } catch (_) {
-    return null;
-  }
+  return readGatewayToken();
 }
 
 /**
@@ -127,7 +120,7 @@ export class Persyst {
 
     const embedding = await generateEmbedding(redactedContent);
     insertVector(id, embedding);
-    return { success: true, id };
+    return { success: true, id, namespace };
   }
 
   /**

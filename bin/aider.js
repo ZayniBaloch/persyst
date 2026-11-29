@@ -43,7 +43,7 @@ let persystClient = null;
 async function connectToScopeKeep() {
   if (persystClient) return persystClient;
 
-  const persystPath = resolve(__dirname, '..', 'index.js');
+  const scopekeepPath = resolve(__dirname, '..', 'index.js');
 
   const transport = new StdioClientTransport({
     command: 'node',
@@ -51,7 +51,7 @@ async function connectToScopeKeep() {
   });
 
   persystClient = new Client({
-    name: 'persyst-aider',
+    name: 'scopekeep-aider',
     version: '1.0.0'
   });
 

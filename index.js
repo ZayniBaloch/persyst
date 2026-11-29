@@ -83,6 +83,9 @@ const subcommand = process.argv[2];
 
 if (subcommand === 'daemon') {
   await import('./bin/daemon.js');
+} else if (subcommand === 'monitor') {
+  process.argv.splice(2, 1);
+  await import('./bin/monitor.js');
 } else if (subcommand === 'setup') {
   // Delegate to the setup CLI
   await import('./bin/setup.js');

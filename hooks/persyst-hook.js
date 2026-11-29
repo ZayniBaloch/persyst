@@ -31,7 +31,7 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { fileURLToPath } from 'url';
 import { dirname, resolve, join } from 'path';
 import { spawn } from 'child_process';
-import { writeFileSync, readdirSync, mkdirSync, existsSync } from 'fs';
+import { writeFileSync, readdirSync, mkdirSync, existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import http from 'http';
 
@@ -55,8 +55,29 @@ const MAX_HOOK_LATENCY_MS = 500;
 // Maximum active queue jobs before skipping worker spawn
 const MAX_QUEUE_JOBS = 20;
 
-// Queue directory for background extraction jobs
-const QUEUE_DIR = join(homedir(), '.persyst', 'queue');
+// Queue directory for background extraction jobs (matches bin/extract-worker.js)
+const SCOPEKEEP_DIR = process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(homedir(), '.scopekeep');
+const QUEUE_DIR = join(SCOPEKEEP_DIR, 'queue');
+
+function readGatewayToken() {
+  const envToken = process.env.SCOPEKEEP_API_KEY || process.env.PERSYST_API_KEY;
+  if (envToken) return envToken;
+  const candidates = [
+    process.env.PERSYST_TOKEN_FILE,
+    join(SCOPEKEEP_DIR, 'gateway-token'),
+    join(homedir(), '.persyst', 'gateway-token')
+  ].filter(Boolean);
+
+  for (const tokenPath of candidates) {
+    try {
+      if (existsSync(tokenPath)) {
+        const value = readFileSync(tokenPath, 'utf8').trim();
+        if (value) return value;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
 
 // ============================================================
 // STDIN READER
@@ -98,15 +119,18 @@ async function getStdioClient() {
 function callToolViaHttp(toolName, args, timeoutMs = 150) {
   return new Promise((resolve, reject) => {
     const payload = JSON.stringify({ name: toolName, arguments: args });
+    const token = readGatewayToken();
+    const headers = {
+      'Content-Type': 'application/json',
+      'Content-Length': Buffer.byteLength(payload),
+      ...(token ? { Authorization: `Bearer ${token}` } : {})
+    };
     const req = http.request({
       hostname: '127.0.0.1',
-      port: 4321,
+      port: parseInt(process.env.PORT || '4321', 10),
       path: '/tool',
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'Content-Length': Buffer.byteLength(payload)
-      }
+      headers
     });
 
     req.setTimeout(timeoutMs, () => {

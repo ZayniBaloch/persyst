@@ -1,0 +1,161 @@
+\chapter{Design and Architecture}\label{ch:design}
+
+This chapter presents the Software Design Description (SDD) of Persyst across all four modules. Following Pressman's architectural and modelling progression \cite{pressman2020}, it documents the conceptual system architecture, internal layered architecture style, UML component and package structures, class-based and relational data representations with a complete data dictionary, functional activity flow, design-level sequence interactions, object state transitions, and formal mathematical specifications.
+
+\section{System Architecture}\label{sec:arch}
+
+\figref{fig:arch-conceptual} presents the conceptual (external) architecture of Persyst. MCP host clients (Claude Desktop, Cursor, VS Code, Claude Code, and Antigravity) communicate exclusively over local JSON-RPC 2.0 \texttt{stdio} pipes with the Persyst Node.js process. Inside the engine, incoming writes traverse the Write and Governance Pipeline (Zod schema validation, \texttt{SecretScanner}, local \texttt{all-MiniLM-L6-v2} embedding, and the two-stage \texttt{ContradictionDetector}), queries traverse the Hybrid Read Pipeline (independent FTS5 Porter BM25 and \texttt{sqlite-vec} KNN fused via Reciprocal Rank Fusion and filtered by bi-temporal validity), and every retrieval is signed by the Cryptographic Audit Engine into one AES-256 encrypted SQLite database per workspace. \tabref{tab:archtech} summarizes each architectural component, its responsibility, its underlying technology, and its security control.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.74\textheight,keepaspectratio]{arch-conceptual.pdf}
+  \caption{Conceptual system architecture of Persyst}
+  \label{fig:arch-conceptual}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Technologies, components and security mechanisms used in the system architecture}
+  \label{tab:archtech}
+  \footnotesize
+  \begin{tabular}{|L{2.7cm}|L{3.7cm}|L{3.4cm}|L{3.8cm}|}
+    \hline
+    \textbf{Component} & \textbf{Description} & \textbf{Technology used} & \textbf{Security mechanism} \\ \hline
+    MCP Stdio Router & JSON-RPC 2.0 tool registration, handshake instructions, and dispatch & Node.js ESM, \texttt{@modelcontext\allowbreak protocol/sdk}, Zod & Strict Zod input schemas, 10~KB payload cap, workspace path guard \\ \hline
+    Write and Governance Pipeline & Secret scrubbing, local vectorization, and Stage-1/2 supersession & \texttt{secret-\allowbreak scanner.js}, \texttt{contradiction-\allowbreak detector.js} & Pre-write credential redaction and non-destructive interval closure \\ \hline
+    Hybrid RRF Read Pipeline & Independent BM25 and KNN retrieval, RRF ($k = 60$), temporal filter & SQLite FTS5 (Porter), \texttt{sqlite-vec}, \texttt{search.js} & Canonical \texttt{WORKSPACE\_ID} isolation and namespace scoping \\ \hline
+    Encrypted Storage Layer & Single-file ACID relational, full-text, and vector persistence & \texttt{better-sqlite3-\allowbreak multiple-\allowbreak ciphers} (WAL) & AES-256 encryption at rest with \texttt{0600} per-workspace key file \\ \hline
+    Cryptographic Audit Engine & Tamper-evident retrieval attestation ledger & Node \texttt{crypto} (Ed25519 + SHA-256) & RFC~8032 digital signatures and genesis-linked hash chain \\ \hline
+  \end{tabular}
+\end{table}
+
+\section{Architecture Style/Pattern}\label{sec:archstyle}
+
+Internally, Persyst adopts a strict \textbf{4-Tier Layered Architecture} combined with a \textbf{Pipes-and-Filters} processing pattern for its read and write paths (\figref{fig:arch-layered}). Layer~1 (Interface and Transport) exposes MCP \texttt{stdio} tools and CLI subcommands; Layer~2 (Governance and Intelligence) executes credential redaction, local ONNX embedding, deterministic contradiction detection, and cryptographic signing; Layer~3 (Hybrid Retrieval) runs BM25, vector KNN, RRF fusion, and temporal filtering; and Layer~4 (Encrypted Persistence) encapsulates all prepared SQL statements and SQLCipher lifecycle management. Choosing a layered architecture guarantees that security redaction and workspace isolation in Layers~2 and~4 cannot be bypassed by any caller, while enabling the evaluation runner (Module~4) to invoke Layer~3 directly for controlled baseline ablations \cite{sommerville2016}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.72\textheight,keepaspectratio]{arch-layered.pdf}
+  \caption{Internal 4-tier layered architecture of Persyst}
+  \label{fig:arch-layered}
+\end{figure}
+
+To complement the logical layers with physical software modularity, \figref{fig:component} depicts the UML Component Diagram detailing provided and required interfaces across runtime components, and \figref{fig:package} depicts the UML Package Diagram showing the acyclic dependency structure across \texttt{bin/}, \texttt{src/}, and \texttt{test/}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.72\textheight,keepaspectratio]{component.pdf}
+  \caption{UML component diagram showing runtime interfaces and dependencies}
+  \label{fig:component}
+\end{figure}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.88\textwidth,height=0.70\textheight,keepaspectratio]{package.pdf}
+  \caption{UML package diagram of the Persyst source repository}
+  \label{fig:package}
+\end{figure}
+
+\section{Data Representation [Diagram + Description]}\label{sec:datarep}
+
+Persyst maps its information domain onto strongly structured domain objects persisted inside an embedded relational SQLite database. \figref{fig:class} presents the UML Class Diagram of the core engine, showing class attributes, visibility modifiers, typed operations, compositions (\texttt{McpStdioServer} owning \texttt{ToolRouter}; \texttt{MemoryRepository} managing \texttt{0..*} \texttt{MemoryRecord} instances), and directed associations across \texttt{SecretScanner}, \texttt{EmbeddingEngine}, \texttt{ContradictionDetector}, \texttt{HybridSearchEngine}, and \texttt{AttestationLedger}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth,height=0.76\textheight,keepaspectratio]{class.pdf}
+  \caption{UML class diagram of the Persyst core engine}
+  \label{fig:class}
+\end{figure}
+
+Because Persyst uses a relational SQLite database rather than a document NoSQL store, \figref{fig:erd} presents the Relational Data Model Diagram in Crow's Foot notation. Every durable fact resides in \texttt{memories}, synchronized via SQL triggers with \texttt{memories\_fts} (Porter-stemmed FTS5 virtual table) and linked 1-to-0..1 with \texttt{memories\_vec} (384-float \texttt{sqlite-vec} virtual table). Non-destructive supersession pairs are recorded in \texttt{contradictions}, agent and source metadata in \texttt{provenance}, and Ed25519 hash-chained retrieval proofs in \texttt{attestations}. \tabref{tab:datadict} provides the accompanying data dictionary summarizing the key tables and columns.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth,height=0.74\textheight,keepaspectratio]{data-model-relational.pdf}
+  \caption{Relational data model diagram (Crow's Foot ERD) of the encrypted SQLite schema}
+  \label{fig:erd}
+\end{figure}
+
+\begin{table}[H]
+  \centering
+  \caption{Data dictionary of core Persyst relational tables}
+  \label{tab:datadict}
+  \footnotesize
+  \begin{tabular}{|L{3.05cm}|L{3.4cm}|L{2.4cm}|L{4.75cm}|}
+    \hline
+    \textbf{Table} & \textbf{Column} & \textbf{SQL Type / Key} & \textbf{Description} \\ \hline
+    \texttt{memories} & \texttt{id} & \texttt{INTEGER PK} & Auto-incrementing unique identifier of each stored memory record. \\ \hline
+    \texttt{memories} & \texttt{workspace\_id} & \texttt{TEXT NOT NULL} & Canonical SHA-256 hash isolating records to one repository root. \\ \hline
+    \texttt{memories} & \texttt{content}, \texttt{namespace} & \texttt{TEXT NOT NULL} & Sanitized memory text and access scope (\texttt{shared} or agent ID). \\ \hline
+    \texttt{memories} & \texttt{valid\_from}, \texttt{valid\_until} & \texttt{INTEGER} & Valid-time interval bounds in epoch ms (\texttt{NULL} means active). \\ \hline
+    \texttt{memories} & \texttt{assertion\_time} & \texttt{INTEGER NOT NULL} & Transaction-time epoch ms recording when the fact entered the store. \\ \hline
+    \texttt{memories\_fts} & \texttt{content} & \texttt{FTS5 VIRTUAL} & Porter-stemmed inverted index supporting exact BM25 lexical queries. \\ \hline
+    \texttt{memories\_vec} & \texttt{embedding} & \texttt{FLOAT[384]} & Normalized 384-dim \texttt{all-MiniLM-L6-v2} vector keyed by memory \texttt{rowid}. \\ \hline
+    \texttt{contradictions} & \texttt{old\_memory\_id}, \texttt{new\_memory\_id}, \texttt{reason} & \texttt{INTEGER FK}, \texttt{TEXT} & Audit record linking a superseded memory to its replacement and rule reason. \\ \hline
+    \texttt{provenance} & \texttt{memory\_id}, \texttt{source\_type}, \texttt{source\_id} & \texttt{INTEGER FK}, \texttt{TEXT} & Origin tracking (\texttt{agent}, \texttt{git}, or \texttt{manual}) and confidence weight. \\ \hline
+    \texttt{attestations} & \texttt{attestation\_id}, \texttt{previous\_hash}, \texttt{hash}, \texttt{signature} & \texttt{TEXT PK}, \texttt{TEXT} & Hash-chained Ed25519 cryptographic proof of each retrieval event. \\ \hline
+  \end{tabular}
+\end{table}
+
+\section{Process Flow/Representation}\label{sec:process}
+
+Because Persyst follows an object-oriented modular design, process behaviour is modelled through UML activity diagrams rather than structured data flow diagrams. \figref{fig:activity} shows the three-swimlane UML Activity Diagram for hybrid RRF retrieval and bi-temporal filtering across the \emph{MCP Client}, \emph{Persyst Retrieval Engine}, and \emph{Encrypted SQLite Store}. After workspace validation, execution forks into two parallel retrieval paths: FTS5 Porter BM25 search and local MiniLM query vectorization paired with \texttt{sqlite-vec} KNN lookup. Upon joining both ranked lists, Persyst computes fused scores via \eqnref{eq:rrf}, branches according to whether a point-in-time \texttt{as\_of} timestamp $T$ was supplied (\eqnref{eq:bitemporal}), appends an Ed25519 retrieval attestation, and returns the grounded context to the assistant.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.74\textheight,keepaspectratio]{activity.pdf}
+  \caption{UML activity diagram (swimlane model) of hybrid RRF search and temporal filtering}
+  \label{fig:activity}
+\end{figure}
+
+For every candidate memory $d$ ranked at position $r_{\text{bm25}}(d)$ by FTS5 BM25 and position $r_{\text{vec}}(d)$ by \texttt{sqlite-vec} KNN, Persyst computes its fused Reciprocal Rank Fusion score \cite{cormack2009rrf} using \eqnref{eq:rrf}:
+\begin{equation}
+  \text{RRF}(d) = \sum_{m \in \{\text{bm25}, \text{vec}\}} \frac{1}{k + r_m(d)}, \qquad k = 60
+  \label{eq:rrf}
+\end{equation}
+
+Because \texttt{all-MiniLM-L6-v2} outputs unit-normalized embeddings ($\|u\|_2 = \|v\|_2 = 1$), Stage-1 semantic similarity is derived directly from Euclidean L2 distance returned by \texttt{sqlite-vec} using \eqnref{eq:cosine}:
+\begin{equation}
+  \text{sim}(u, v) = \max\!\left(0,\; 1 - \frac{\|u - v\|_2^2}{2}\right)
+  \label{eq:cosine}
+\end{equation}
+
+Post-fusion bi-temporal validity at any historical query instant $T$ is governed by \eqnref{eq:bitemporal}, where default current-state queries enforce $\text{valid\_until} = \text{NULL}$:
+\begin{equation}
+  \begin{aligned}
+    \text{IsValid}(m, T) \iff {} & \bigl(m.\text{valid\_from} \le T\bigr) \land \bigl(m.\text{assertion\_time} \le T\bigr) \\
+    & \land \bigl(m.\text{valid\_until} = \text{NULL} \lor T < m.\text{valid\_until}\bigr)
+  \end{aligned}
+  \label{eq:bitemporal}
+\end{equation}
+
+\section{Design Models [along with descriptions]}\label{sec:designmodels}
+
+This section presents the behavioural design models that refine the analysis-level SSD into concrete internal object collaborations and lifecycle states.
+
+\figref{fig:sequence} presents the design-level UML Sequence Diagram for storing a memory with automatic two-stage contradiction supersession. Every synchronous message (\texttt{addMemory}, \texttt{scanAndSanitize}, \texttt{generateEmbedding}, \texttt{insertMemory}, \texttt{searchVector}, \texttt{evaluateContradictionPair}, and \texttt{logContradiction}) maps directly onto an operation declared in the class diagram of \figref{fig:class}. A \textbf{loop} combined fragment iterates over top-20 vector candidates exceeding the Stage-1 cosine threshold computed by \eqnref{eq:cosine}, while a nested \textbf{alt} fragment closes \texttt{valid\_until} exclusively when Stage-2 conflict rules fire.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.95\textwidth,height=0.74\textheight,keepaspectratio]{sequence.pdf}
+  \caption{Design-level UML sequence diagram of memory write and two-stage supersession}
+  \label{fig:sequence}
+\end{figure}
+
+\figref{fig:state} presents the UML State Machine Diagram modelling the lifecycle of a \texttt{MemoryRecord} instance. Incoming candidate text enters \emph{PendingValidation}, transitions to \emph{Rejected} if empty or oversized, or advances through \emph{Embedded} into \emph{Active} (\texttt{valid\_until = NULL}). When a subsequent memory triggers Stage-2 supersession, the record transitions cleanly to \emph{Superseded (Archived)} (\texttt{valid\_until = t\_now}), remaining queryable via \texttt{get\_memories\_as\_of} and \texttt{get\_memory\_history} until an explicit deletion or confirmation-gated workspace purge transitions it to \emph{Purged}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.70\textheight,keepaspectratio]{state.pdf}
+  \caption{UML state machine diagram of a bi-temporal \texttt{MemoryRecord} object}
+  \label{fig:state}
+\end{figure}
+
+Finally, \figref{fig:deployment} presents the UML 2 Deployment Diagram showing the physical runtime topology on a local developer workstation, where Claude Desktop, AI coding IDEs, and CLI tools connect over local JSON-RPC 2.0 \texttt{stdio} pipes to the Node.js Persyst process with zero runtime cloud egress.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.72\textheight,keepaspectratio]{deployment.pdf}
+  \caption{UML deployment diagram of Persyst on a local developer workstation}
+  \label{fig:deployment}
+\end{figure}

@@ -1,0 +1,18 @@
+%% =====================================================================
+%%  PREAMBLE -- extra packages
+%%  The department formatting (fonts, spacing, headings, captions,
+%%  page numbering, checklist) is in styles/comsats-fyp.cls -- do NOT edit it.
+%% =====================================================================
+%% The document class is loaded in main.tex.
+
+%% Compatibility fix for TeX Live 2025/2026 tocloft + \underline headings
+%% while preserving exact COMSATS 14pt bold underlined ALL CAPS titles [C27].
+\renewcommand\cfttoctitlefont{\hfill\fontsize{14}{17}\selectfont\bfseries}
+\renewcommand\cftloftitlefont{\hfill\fontsize{14}{17}\selectfont\bfseries}
+\renewcommand\cftlottitlefont{\hfill\fontsize{14}{17}\selectfont\bfseries}
+\renewcommand\contentsname{\underline{TABLE OF CONTENTS}}
+\renewcommand\listfigurename{\underline{LIST OF FIGURES}}
+\renewcommand\listtablename{\underline{LIST OF TABLES}}
+
+%% Hide all grey departmental guideline boxes for clean submission output.
+\hideguidelines

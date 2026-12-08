@@ -1,0 +1,232 @@
+\chapter{Requirement Analysis}\label{ch:req}
+
+This chapter presents the Software Requirements Specification (SRS) of Persyst across 100\% of the planned four-module project scope. It specifies the user classes, UML use case diagram, mockup-based requirement identification technique, testable functional requirements with governing business rules, fully dressed use cases, analysis-level system sequence diagram, measurable non-functional requirements, and external interface specifications.
+
+\section{User Classes and Characteristics}\label{sec:userclasses}
+
+Persyst serves three distinct classes of interacting actors across daily development and empirical benchmarking workflows. \tabref{tab:userclasses} details the role, frequency of use, technical profile, and execution environment of each user class.
+
+\begin{table}[H]
+  \centering
+  \caption{User classes and characteristics of Persyst}
+  \label{tab:userclasses}
+  \begin{tabular}{|L{3.4cm}|L{10.6cm}|}
+    \hline
+    \textbf{User class} & \textbf{Characteristics} \\ \hline
+    AI Coding Agent (MCP Host Client) & Autonomous or conversational LLM client (Claude Desktop, Claude Code, Cursor, VS Code, or Antigravity) invoking Persyst tools over JSON-RPC 2.0 \texttt{stdio} multiple times per coding session to proactively store conversation insights and retrieve ranked project context. \\ \hline
+    Software Developer & Technical end user working daily on local Git repositories across Linux, macOS, or Windows workstations. Configures Persyst once through CLI commands (\texttt{init}, \texttt{doctor}, \texttt{status}), interacts naturally inside the assistant, and occasionally audits memory lineage or exports workspace data. \\ \hline
+    Empirical Evaluator / Researcher & FYP team member or academic examiner running deterministic Git corpus ingestion, executing the 3-mode ablation benchmark (BM25-only, vector-only, hybrid RRF), inspecting Recall@$k$/MRR@$k$/leakage logs, and verifying Ed25519 audit chains. \\ \hline
+  \end{tabular}
+\end{table}
+
+\section{Use Case Diagram(s)}\label{sec:usecase}
+
+\figref{fig:usecase} presents the UML 2 use case diagram of Persyst. Primary actors---the \emph{AI Coding Agent} and the \emph{Developer / Evaluator}---appear on the left of the system boundary, whereas the external \emph{Git Repository} secondary system actor appears on the right. Storing a memory (\texttt{UC-01}) mandatorily invokes pre-write credential redaction and local 384-dimensional embedding via \guillemotleft include\guillemotright{} relationships, and conditionally triggers non-destructive interval closure (\emph{Supersede Conflicting Memory}) via an \guillemotleft extend\guillemotright{} arrow pointing from the extending use case to the base use case. Conversational insight capture (\texttt{UC-02}) includes \texttt{UC-01}, while hybrid RRF search (\texttt{UC-03}) includes Ed25519 cryptographic attestation signing. Developer and evaluator actors additionally trigger point-in-time reconstruction (\texttt{UC-04}), audit chain verification (\texttt{UC-05}), Git commit ingestion (\texttt{UC-06}), client setup, and benchmark execution.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.94\textwidth,height=0.76\textheight,keepaspectratio]{usecase.pdf}
+  \caption{UML use case diagram of the Persyst bi-temporal MCP memory engine}
+  \label{fig:usecase}
+\end{figure}
+
+\section{Requirement Identifying Technique}\label{sec:mockup}
+
+Following departmental guidelines, functional requirements were identified using \textbf{mockup-based requirement analysis} adapted to developer infrastructure. Because Persyst intentionally excludes a standalone web dashboard and operates as an embedded MCP server and CLI tool, its user-visible surfaces were decomposed into three concrete interface views (Mock-ups \texttt{M1}, \texttt{M2}, and \texttt{M3}). Numbered red markers on each mockup denote the interactive protocol or CLI elements from which the functional requirements in \tabref{tab:fr-m12} and \tabref{tab:fr-m34} (\secref{sec:fr}) were systematically derived.
+
+\subsubsection{Mockup M1: Claude Desktop MCP Integration View}
+
+\figref{fig:mockup-m1} illustrates Mock-up \texttt{M1}, depicting Claude Desktop connected to the local Persyst MCP server over \texttt{stdio}. Marker~(1) shows the active MCP server status badge, Marker~(2) shows automatic conversational insight persistence and supersession (\texttt{save\_conversation\_insights}), Marker~(3) shows proactive hybrid RRF context recall (\texttt{search\_memories}) excluding stale records, and Marker~(4) shows the grounded assistant reply backed by local encryption and signed attestation.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.72\textheight,keepaspectratio]{mockup-m1.pdf}
+  \caption{Mockup M1: Claude Desktop MCP conversation insight storage and context retrieval}
+  \label{fig:mockup-m1}
+\end{figure}
+
+\subsubsection{Mockup M2: Bi-Temporal Lineage and Cryptographic Audit View}
+
+\figref{fig:mockup-m2} illustrates Mock-up \texttt{M2}, representing the developer CLI and MCP inspection surface. Marker~(1) displays canonical workspace isolation and AES-256 encryption status (\texttt{status}), Marker~(2) shows full version lineage across superseded and active records (\texttt{get\_memory\_history}), Marker~(3) shows point-in-time historical state reconstruction (\texttt{get\_memories\_as\_of}), and Marker~(4) shows Ed25519 signature and SHA-256 chain validation (\texttt{verify\_attestation}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.72\textheight,keepaspectratio]{mockup-m2.pdf}
+  \caption{Mockup M2: Bi-temporal lineage, time-travel reconstruction, and audit verification}
+  \label{fig:mockup-m2}
+\end{figure}
+
+\subsubsection{Mockup M3: Diagnostic Checks and 3-Mode Evaluation Harness View}
+
+\figref{fig:mockup-m3} illustrates Mock-up \texttt{M3}, representing the diagnostic and empirical benchmarking CLI. Marker~(1) displays single-command environment health diagnostics (\texttt{doctor}), Marker~(2) specifies the pinned 400-commit Express.js evaluation corpus with a 30\%/70\% split, and Marker~(3) presents side-by-side Recall@$k$, MRR@$k$, stale-fact leakage, and latency metrics across BM25-only, vector-only, and hybrid RRF modes.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.72\textheight,keepaspectratio]{mockup-m3.pdf}
+  \caption{Mockup M3: Diagnostic checks and 3-mode retrieval evaluation runner}
+  \label{fig:mockup-m3}
+\end{figure}
+
+\section{Functional Requirements}\label{sec:fr}
+
+The twelve feature-level functional requirements derived from Mock-ups \texttt{M1}--\texttt{M3} are organized into two tables so each table fits comfortably within page margins: \tabref{tab:fr-m12} covers Modules~1 and~2 (storage, audit, and hybrid retrieval), while \tabref{tab:fr-m34} covers Modules~3 and~4 (supersession, MCP setup, and evaluation). Governing business rules will be verified via decision-table testing during the implementation and testing phases.
+
+\begin{table}[H]
+  \centering
+  \caption{Functional requirements for Modules M1 and M2 (storage, audit, and retrieval)}
+  \label{tab:fr-m12}
+  \small
+  \begin{tabular}{|L{3.0cm}|L{6.4cm}|L{4.4cm}|}
+    \hline
+    \textbf{Feature (mockup, element)} & \textbf{Functional requirement (ID: statement)} & \textbf{Business rule} \\ \hline
+    Store memory (M1, 2) & FR1.1: The system shall persist memory text, namespace, provenance, 384-dim vector, and bi-temporal timestamps (\texttt{valid\_from}, \texttt{valid\_until}, \texttt{assertion\_time}) in encrypted SQLite. & Content length must be 1--10,000 characters; new active facts initialize \texttt{valid\_until} to \texttt{NULL}. \\ \hline
+    Secret redaction guard (M1, 2) & FR1.2: The system shall scan incoming memory text and redact API keys, bearer tokens, JWTs, database URLs, and PEM private keys before persistence. & Raw secret substrings shall never be stored in \texttt{memories} or \texttt{memories\_fts}. \\ \hline
+    Save conversation insights (M1, 2) & FR1.3: The system shall extract and store durable decisions, rules, config values, and preferences from chats via \texttt{save\_conversation\_\allowbreak insights}. & Exact duplicate text in the same namespace boosts importance instead of creating duplicate rows. \\ \hline
+    Signed retrieval attestation (M1, 4; M2, 4) & FR1.4: The system shall sign every retrieval result set using Ed25519 linked to the prior SHA-256 hash, and \texttt{verify\_attestation} shall detect tampering. & Query strings are SHA-256 hashed by default unless plain query logging is explicitly enabled. \\ \hline
+    Lexical BM25 search (M3, 3) & FR2.1: The system shall index memory text in SQLite FTS5 with the Porter stemmer and rank exact identifier and keyword matches using BM25. & Special SQL or FTS5 syntax characters in queries shall be sanitized safely without raising runtime errors. \\ \hline
+    Dense vector search (M3, 3) & FR2.2: The system shall embed queries locally into 384-dim \texttt{all-MiniLM-L6-v2} vectors and retrieve top-$k$ neighbours via \texttt{sqlite-vec}. & If ONNX model files are unavailable offline, deterministic hash embeddings provide fallback continuity. \\ \hline
+    Reciprocal Rank Fusion (M1, 3; M3, 3) & FR2.3: The system shall merge independent BM25 and vector ranked lists via Reciprocal Rank Fusion ($k = 60$) prior to temporal validity filtering. & Both rankers execute over the workspace corpus before post-fusion temporal filtering is applied. \\ \hline
+    Temporal validity filter (M1, 3; M2, 3) & FR2.4: The system shall return only records with \texttt{valid\_until IS NULL} by default and reconstruct historical state at timestamp $T$ via \texttt{get\_memories\_as\_of}. & A record is valid at $T$ if and only if \texttt{valid\_from} $\le T <$ \texttt{valid\_until} and \texttt{assertion\_time} $\le T$. \\ \hline
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering
+  \caption{Functional requirements for Modules M3 and M4 (supersession, setup, and evaluation)}
+  \label{tab:fr-m34}
+  \small
+  \begin{tabular}{|L{3.0cm}|L{6.4cm}|L{4.4cm}|}
+    \hline
+    \textbf{Feature (mockup, element)} & \textbf{Functional requirement (ID: statement)} & \textbf{Business rule} \\ \hline
+    Two-stage supersession (M1, 2; M2, 2) & FR3.1: The system shall inspect top-20 vector neighbours and automatically close \texttt{valid\_until} on superseded facts when Stage-2 conflict rules match. & Elaborations (high token subset without polarity flip or slot conflict) shall remain active alongside the original fact. \\ \hline
+    Lineage and history diffs (M2, 2) & FR3.2: The system shall expose complete supersession and update version chains with token-level diffs via \texttt{get\_memory\_history}. & Superseded rows are never deleted by supersession; \texttt{contradictions} logs \texttt{old\_id}, \texttt{new\_id}, and \texttt{reason}. \\ \hline
+    Client setup and isolation (M1, 1; M2, 1; M3, 1) & FR4.1: The system shall configure MCP entries for Claude Desktop, VS Code, Cursor, Claude Code, and Antigravity via \texttt{init} and check health via \texttt{doctor}. & Workspace boundaries are isolated by SHA-256 hash of the canonical repository root path. \\ \hline
+    Express.js benchmark runner (M3, 2--3) & FR4.2: The system shall ingest pinned Git commit corpora and evaluate BM25-only, vector-only, and hybrid RRF modes on Recall@$k$, MRR@$k$, leakage, and latency. & Detector threshold tuning is restricted to the 30\% development split while the 70\% test split stays frozen. \\ \hline
+  \end{tabular}
+\end{table}
+
+\section{Detailed Use Case}\label{sec:detaileduc}
+
+\tabref{tab:uc1} and \tabref{tab:uc2} provide fully dressed use case specifications for the two core non-trivial workflows of Persyst: saving conversational insights with automatic bi-temporal supersession (\texttt{UC-02}) and hybrid RRF retrieval with cryptographic attestation (\texttt{UC-03}).
+
+\begin{table}[H]
+  \centering
+  \caption{Detailed use case: Save Conversation Insights with Automatic Supersession}
+  \label{tab:uc1}
+  \begin{tabular}{|L{3.8cm}|L{10.0cm}|}
+    \hline
+    \textbf{Use Case ID} & UC-02 (includes UC-01, extended by Supersede Conflicting Memory) \\ \hline
+    \textbf{Use Case Name} & Save Conversation Insights \\ \hline
+    \textbf{Actor(s)} & AI Coding Agent / Software Developer via Claude Desktop or IDE (primary) \\ \hline
+    \textbf{Pre-condition} & Persyst MCP server is connected over \texttt{stdio} and the workspace SQLite database is open. \\ \hline
+    \textbf{Main Success Scenario} & 1. During a session, the developer states or confirms a durable architectural decision, rule, or configuration value.\newline
+      2. AI Coding Agent proactively invokes \texttt{save\_conversation\_\allowbreak insights} with prefixed insight statements and \texttt{auto\_supersede = true}.\newline
+      3. System validates content length and runs \texttt{SecretScanner} to redact any credentials or PII.\newline
+      4. System generates a 384-dim \texttt{all-MiniLM-L6-v2} embedding and inserts the new active memory (\texttt{valid\_until = NULL}).\newline
+      5. System queries the top-20 nearest active vectors and evaluates Stage-2 deterministic conflict rules.\newline
+      6. When an older conflicting fact matches (for example ``Vue 3'' versus ``React 19''), System closes \texttt{valid\_until} on the older record and logs the link in \texttt{contradictions}.\newline
+      7. System invalidates the search cache, updates workspace rule markers, and returns stored IDs and supersession count. \\ \hline
+    \textbf{Alternate Flow} & 3a. Empty or oversized ($> 10{,}000$ chars) insight: System rejects the item and returns a validation error.\newline
+      4a. Exact duplicate insight already exists in the active namespace: System boosts \texttt{importance\_score} and returns the existing ID.\newline
+      5a. Candidate neighbour is a complementary elaboration: No conflict rule fires and both memories remain active. \\ \hline
+    \textbf{Post-condition} & The new insight is stored in encrypted SQLite, indexed in FTS5 and \texttt{sqlite-vec}, and any superseded memory is excluded from default queries while preserved for \texttt{as\_of} history. \\ \hline
+  \end{tabular}
+\end{table}
+
+\begin{table}[H]
+  \centering
+  \caption{Detailed use case: Search Memories via Hybrid RRF and Signed Attestation}
+  \label{tab:uc2}
+  \begin{tabular}{|L{3.8cm}|L{10.0cm}|}
+    \hline
+    \textbf{Use Case ID} & UC-03 \\ \hline
+    \textbf{Use Case Name} & Search Memories (Hybrid RRF) \\ \hline
+    \textbf{Actor(s)} & AI Coding Agent (primary) \\ \hline
+    \textbf{Pre-condition} & Workspace database contains indexed memories and the local Ed25519 keypair is initialized. \\ \hline
+    \textbf{Main Success Scenario} & 1. At the start of a project task, AI Coding Agent invokes \texttt{search\_memories} with a query string and \texttt{mode = "rrf"}.\newline
+      2. System executes FTS5 Porter-stemmed BM25 search and \texttt{sqlite-vec} KNN search independently.\newline
+      3. System fuses both ranked candidate lists using Reciprocal Rank Fusion ($k = 60$).\newline
+      4. System filters candidates to retain only active records (\texttt{valid\_until IS NULL}) within the caller's allowed workspace and namespace.\newline
+      5. System signs the canonical retrieval record with Ed25519, links \texttt{previous\_hash}, stores the attestation, and returns ranked memories to the agent. \\ \hline
+    \textbf{Alternate Flow} & 2a. Query contains special punctuation or SQL operators: FTS5 sanitizer strips unsafe tokens and completes retrieval without error.\newline
+      4a. No valid memories match the query: System returns an empty result list accompanied by a valid signed zero-hit attestation. \\ \hline
+    \textbf{Post-condition} & The agent receives non-stale ranked project context and a verifiable cryptographic attestation is appended to \texttt{attestations}. \\ \hline
+  \end{tabular}
+\end{table}
+
+\section{System Sequence Diagram (Analysis Level)}\label{sec:ssd}
+
+\figref{fig:ssd} presents the analysis-level System Sequence Diagram (SSD) covering the core interactions of Persyst. Treating \texttt{:PersystServer} as a single black-box lifeline, the diagram traces the typed MCP JSON-RPC system events exchanged with the host client across conversational insight storage with automatic supersession, hybrid RRF context retrieval, point-in-time historical reconstruction, and cryptographic audit verification. Internal domain objects are deliberately omitted at this stage and refined later in the design sequence diagram of \secref{sec:designmodels}.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.92\textwidth,height=0.76\textheight,keepaspectratio]{ssd.pdf}
+  \caption{Analysis-level system sequence diagram (SSD) of primary MCP interactions}
+  \label{fig:ssd}
+\end{figure}
+
+\section{Non-Functional Requirements}\label{sec:nfr}
+
+Every non-functional quality attribute of Persyst is specified as a measurable, verifiable constraint rather than a qualitative claim. \tabref{tab:nfr} summarizes all ten non-functional requirements across performance, security, reliability, usability, maintainability, and experimental reproducibility.
+
+\begin{table}[H]
+  \centering
+  \caption{Non-functional requirements}
+  \label{tab:nfr}
+  \small
+  \begin{tabular}{|c|L{2.8cm}|L{9.2cm}|}
+    \hline
+    \textbf{ID} & \textbf{Category} & \textbf{Requirement} \\ \hline
+    NFR-01 & Performance & Median end-to-end hybrid RRF query latency (excluding one-time cold ONNX load) shall target $\le 15$~ms on laptop CPU for workspaces up to 1,000 memories. \\ \hline
+    NFR-02 & Performance & Peak resident memory usage of the Node.js MCP server process shall remain $\le 300$~MB during normal interactive Claude Desktop or IDE operation. \\ \hline
+    NFR-03 & Security & Workspace SQLite databases shall be encrypted at rest using AES-256 (SQLCipher) by default with key file permissions restricted to \texttt{0600} on POSIX systems. \\ \hline
+    NFR-04 & Security & The server shall perform zero network egress during runtime memory storage and retrieval unless explicitly overridden. \\ \hline
+    NFR-05 & Security & The credential scanner shall achieve 100\% redaction across all 18 seeded secret patterns (OpenAI, GitHub PAT, AWS, JWT, PEM, database URLs) prior to persistence. \\ \hline
+    NFR-06 & Security & Any single-byte modification to a stored memory hash or attestation row shall be detected with 100\% accuracy by \texttt{verify\_attestation}. \\ \hline
+    NFR-07 & Reliability & All multi-table writes (\texttt{memories}, \texttt{memories\_fts}, \texttt{memories\_vec}, \texttt{contradictions}) shall preserve ACID consistency under SQLite WAL mode with zero corrupted rows on process shutdown. \\ \hline
+    NFR-08 & Usability & A developer unfamiliar with the codebase shall configure Persyst in Claude Desktop or VS Code in $\le 2$ CLI commands (\texttt{init} and \texttt{doctor}) within 5 minutes. \\ \hline
+    NFR-09 & Maintainability & Automated sequential regression tests (\texttt{npm test}, 33+ test cases across 32+ test files) shall execute deterministically via one command across Linux, macOS, and Windows. \\ \hline
+    NFR-10 & Reproducibility & The Express.js benchmark shall reproduce identical development/test splits and metric tables from a pinned commit hash and fixed random seed in one command. \\ \hline
+  \end{tabular}
+\end{table}
+
+\subsection{Reliability}
+
+Reliability is guaranteed through SQLite Write-Ahead Logging (WAL) for crash-safe atomic transactions, strict canonical \texttt{WORKSPACE\_ID} predicates on every query, graceful \texttt{SIGINT}/\texttt{SIGTERM} shutdown handlers that close database handles cleanly, and an offline deterministic 384-dimensional hash embedding fallback when ONNX weights cannot be downloaded (\texttt{NFR-07}).
+
+\subsection{Usability}
+
+Usability focuses on frictionless setup and zero manual maintenance during daily coding. Running \texttt{node index.js init --mcp=claude-desktop} automatically configures Claude Desktop while preserving existing user settings, and Persyst sends MCP initialization instructions so assistants automatically search and save durable decisions without requiring repetitive user commands (\texttt{NFR-08}).
+
+\subsection{Performance}
+
+By executing SQLite, FTS5, and \texttt{sqlite-vec} in-process via native C bindings rather than over network sockets, Persyst eliminates serialization and round-trip latency, targeting sub-15~ms median warm query execution and under 300~MB peak resident RAM on standard laptop CPUs (\texttt{NFR-01}, \texttt{NFR-02}).
+
+\subsection{Security}
+
+Security enforces defense-in-depth across four layers: zero runtime cloud egress by default, pre-persistence credential redaction across 18 secret patterns, AES-256 database encryption at rest with \texttt{0600} key permissions, and Ed25519-signed SHA-256 hash-chained retrieval attestations capable of detecting any post-hoc tampering (\texttt{NFR-03}--\texttt{NFR-06}).
+
+\section{External Interface Requirements}\label{sec:interfaces}
+
+This section defines how Persyst interacts with developers, MCP host software, local workstation hardware, and inter-process communication channels.
+
+\subsection{User Interface Requirements}
+
+Persyst intentionally omits a standalone web GUI to stay lightweight and tool-agnostic. Developers interact through concise ANSI-formatted CLI subcommands (\texttt{init}, \texttt{doctor}, \texttt{status}, \texttt{export}, \texttt{import}, \texttt{privacy-export}, \texttt{purge-workspace}) and naturally through conversational prompts inside MCP host applications (\figref{fig:mockup-m1}--\figref{fig:mockup-m3}). Note that Mock-ups \texttt{M1}--\texttt{M3} communicate logical interaction requirements and diagnostic layout rather than prescribing host-application chrome owned by third-party vendors.
+
+\subsection{Software Interfaces}
+
+Persyst integrates directly with four local software interfaces listed below.
+
+\textbf{SI-1 (MCP Host Clients):} Communicates with Claude Desktop, Cursor, VS Code, Claude Code, and Antigravity through JSON-RPC 2.0 over \texttt{stdio} using \texttt{@modelcontextprotocol/sdk} v1.29.0.\\
+\textbf{SI-2 (Embedded Storage and Vector Engine):} Interfaces in-process with \texttt{better-sqlite3-multiple-ciphers} v12.11.1 (SQLite 3, SQLCipher, and FTS5) and \texttt{sqlite-vec} v0.1.9.\\
+\textbf{SI-3 (Local ONNX Inference Engine):} Executes quantized \texttt{Xenova/all-MiniLM-L6-v2} sentence embeddings through \texttt{@huggingface/transformers} v4.2.0 on local CPU threads.\\
+\textbf{SI-4 (Git Command-Line Interface):} Invokes local \texttt{git log} subprocesses in read-only mode for workspace commit ingestion and Express.js benchmark corpus extraction.
+
+\subsection{Hardware Interfaces}
+
+Persyst targets standard x86\_64 and ARM64 desktop or laptop workstations equipped with at least 4~GB RAM (8~GB recommended) and local POSIX or NTFS disk storage. No GPU, TPU, or specialized peripheral hardware interface is required.
+
+\subsection{Communications Interfaces}
+
+Primary runtime communication operates over operating-system anonymous pipes (\texttt{stdin} and \texttt{stdout}) carrying newline-delimited JSON-RPC 2.0 MCP messages, ensuring strict local process isolation with zero open network ports. An optional loopback-only (\texttt{127.0.0.1}) HTTP and Server-Sent Events gateway remains disabled by default in production and enforces \texttt{Authorization: Bearer} token authentication whenever explicitly enabled.

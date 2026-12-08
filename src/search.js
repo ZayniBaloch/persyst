@@ -35,6 +35,107 @@ let lastDataVersion = 0;
  * @param {string|null} sessionId - Session identifier
  * @returns {Promise<Array>} Ranked search results (with .attestation property attached)
  */
+/**
+ * Reciprocal Rank Fusion (RRF) & Single-Method Baseline Search (M2 / M4).
+ * Supports modes: 'rrf' (BM25 + Vector fused with 1/(k + rank)), 'bm25', and 'vector'.
+ * Applies temporal validity filter after candidate fusion so current-state and as-of-T queries work uniformly.
+ */
+export async function searchRRF(queryText, limit = 5, options = {}) {
+  const {
+    mode = 'rrf',
+    k = 60,
+    namespace = 'shared',
+    asOf = null,
+    applyValidityFilter = true,
+    agentId = null,
+    sessionId = null,
+    skipAttestation = false
+  } = options;
+
+  const parsedLimit = Math.max(1, Math.floor(limit));
+  const poolSize = Math.max(parsedLimit * 4, 20);
+  const scores = new Map();
+  const bm25Ranks = new Map();
+  const vectorRanks = new Map();
+  const similarities = new Map();
+
+  if (mode === 'rrf' || mode === 'bm25') {
+    const keywordHits = queryText && queryText.trim()
+      ? searchKeyword(queryText, poolSize, namespace)
+      : [];
+    keywordHits.forEach((hit, idx) => {
+      const id = Number(hit.id);
+      const rank = idx + 1;
+      bm25Ranks.set(id, rank);
+      scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
+    });
+  }
+
+  if (mode === 'rrf' || mode === 'vector') {
+    const queryEmbedding = await generateEmbedding(queryText || '');
+    const vecHits = searchVector(queryEmbedding, poolSize, namespace);
+    vecHits.forEach((hit, idx) => {
+      const id = Number(hit.rowid);
+      const rank = idx + 1;
+      const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
+      vectorRanks.set(id, rank);
+      similarities.set(id, sim);
+      if (mode === 'vector' || sim >= 0.25 || bm25Ranks.has(id)) {
+        scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
+      }
+    });
+  }
+
+  const candidateIds = Array.from(scores.keys()).sort((a, b) => scores.get(b) - scores.get(a));
+  const results = [];
+
+  for (const id of candidateIds) {
+    const row = db.prepare('SELECT * FROM memories WHERE id = ? AND workspace_id = ?').get(id, WORKSPACE_ID);
+    if (!row) continue;
+
+    if (applyValidityFilter) {
+      if (asOf !== null && asOf !== undefined) {
+        const validFrom = Number(row.valid_from || 0);
+        const validUntil = row.valid_until === null ? Infinity : Number(row.valid_until);
+        const assertedAt = Number(row.assertion_time || validFrom);
+        if (!(validFrom <= asOf && asOf < validUntil && assertedAt <= asOf)) continue;
+      } else if (row.valid_until !== null) {
+        continue;
+      }
+    }
+
+    const prov = getProvenance(id);
+    results.push({
+      id: row.id,
+      content: row.content,
+      summary: row.summary || null,
+      importance_score: row.importance_score,
+      created_at: row.created_at,
+      last_accessed: row.last_accessed,
+      valid_from: row.valid_from,
+      valid_until: row.valid_until,
+      similarity: Number((similarities.get(id) ?? 0).toFixed(4)),
+      rrf_score: Number(scores.get(id).toFixed(6)),
+      hybrid_score: Number(scores.get(id).toFixed(6)),
+      bm25_rank: bm25Ranks.get(id) ?? null,
+      vector_rank: vectorRanks.get(id) ?? null,
+      keyword_match: bm25Ranks.has(id),
+      mode,
+      provenance: prov || null
+    });
+
+    if (results.length >= parsedLimit) break;
+  }
+
+  if (!skipAttestation) {
+    results.attestation = createAttestation(queryText, results, agentId, sessionId);
+  } else {
+    results.attestation = null;
+  }
+
+  return results;
+}
+
 export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false) {
   if (typeof limit !== 'number' || isNaN(limit) || limit <= 0) {
     throw new Error('Limit must be a positive integer.');

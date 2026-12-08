@@ -43,6 +43,7 @@ import { verifyChainIntegrity } from './attestation.js';
 import { memoryEventBus } from './events.js';
 import { logInfo } from './text-utils.js';
 import { getGatewayTokenPath } from './paths.js';
+import { PERSYST_SERVER_INSTRUCTIONS } from './server-instructions.js';
 
 const require = createRequire(import.meta.url);
 const { version: SERVER_VERSION } = require('../package.json');
@@ -110,20 +111,20 @@ function formatSystemPrompt(contextData, format, agentId) {
 
   // Group memories by category prefix
   const groups = {
-    'Rules & Conventions':   [],
-    'Architecture & Stack':  [],
-    'Decisions':             [],
-    'Preferences':           [],
-    'Context':               []
+    'Rules & Conventions': [],
+    'Architecture & Stack': [],
+    'Decisions': [],
+    'Preferences': [],
+    'Context': []
   };
 
   for (const m of memories) {
     const c = m.content;
-    if (/^(?:Rule|Config):/i.test(c))          groups['Rules & Conventions'].push(c);
+    if (/^(?:Rule|Config):/i.test(c)) groups['Rules & Conventions'].push(c);
     else if (/^(?:Stack|Architecture):/i.test(c)) groups['Architecture & Stack'].push(c);
-    else if (/^Decision:/i.test(c))              groups['Decisions'].push(c);
-    else if (/^Preference:/i.test(c))            groups['Preferences'].push(c);
-    else                                          groups['Context'].push(c);
+    else if (/^Decision:/i.test(c)) groups['Decisions'].push(c);
+    else if (/^Preference:/i.test(c)) groups['Preferences'].push(c);
+    else groups['Context'].push(c);
   }
 
   if (format === 'markdown') {
@@ -204,10 +205,10 @@ async function handleGetRequest(req, res, url) {
   // ----------------------------------------------------------
   if (path === '/stats') {
     try {
-      const namespaces  = getNamespaceContentStats(); // exact chars + tokens per namespace
-      const content     = getContentStats();           // exact global char/token totals
-      const agents      = getAllAgentStats();
-      const uptime      = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
+      const namespaces = getNamespaceContentStats(); // exact chars + tokens per namespace
+      const content = getContentStats();           // exact global char/token totals
+      const agents = getAllAgentStats();
+      const uptime = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ uptime_seconds: uptime, namespaces, content, agents }));
     } catch (err) {
@@ -756,10 +757,12 @@ async function handlePostRequest(req, res, payload) {
 
 export async function startServer() {
   // --- Create MCP server ---
-  const server = new McpServer({
-    name: 'scopekeep',
-    version: SERVER_VERSION
-  });
+  const server = new McpServer(
+    { name: 'scopekeep', version: SERVER_VERSION },
+    // Sent in the MCP initialize result; clients inject it into the model context
+    // so the model recalls and saves memory proactively without explicit prompts.
+    { instructions: PERSYST_SERVER_INSTRUCTIONS }
+  );
 
   // --- Register all tools ---
   const registeredCount = registerTools(server);
@@ -808,9 +811,9 @@ export async function startServer() {
     }
     sseClients.clear();
 
-    try { transport.close?.(); } catch (_) {}
+    try { transport.close?.(); } catch (_) { }
     if (httpServer) {
-      try { httpServer.closeAllConnections?.(); } catch (_) {}
+      try { httpServer.closeAllConnections?.(); } catch (_) { }
       httpServer.close();
     }
     closeDatabase();
@@ -935,7 +938,7 @@ export async function startServer() {
               try {
                 res.writeHead(500, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ error: err.message }));
-              } catch (_) {}
+              } catch (_) { }
             });
           } catch (err) {
             res.writeHead(400, { 'Content-Type': 'application/json' });

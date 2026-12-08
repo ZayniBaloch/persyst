@@ -1,0 +1,17 @@
+\chapter{Conclusion and Future Work}\label{ch:conclusion}
+
+This chapter reflects on the achievements completed through the 30\% Final Year Project milestone relative to the objectives established in \chapref{ch:intro} and outlines the planned experimental work and long-term extensions.
+
+\section{Conclusion}
+
+Persyst was motivated by four practical weaknesses in contemporary AI coding assistant workflows: recurring prompt overhead across stateless chat sessions, stale-fact leakage when architectural decisions evolve, lexical blindness of pure dense vector search on exact code identifiers, and confidentiality risks posed by cloud-hosted memory APIs. Through a local-first, single-file AES-256 encrypted SQLite architecture exposed over the open Model Context Protocol (\texttt{stdio}), Persyst eliminates third-party cloud egress while uniting sparse FTS5 BM25 indexing, local 384-dimensional \texttt{all-MiniLM-L6-v2} embeddings, Reciprocal Rank Fusion ($k = 60$), deterministic two-stage contradiction supersession, point-in-time historical queries, and Ed25519 hash-chained retrieval attestations.
+
+At the 30\% evaluation milestone, the complete Software Requirements Specification and Software Design Description covering 100\% of Modules~1--4 have been finalized alongside a working Minimum Viable Product. In alignment with \textbf{OB-1} through \textbf{OB-4}, the MVP connects cleanly with Claude Desktop and MCP IDEs via a single CLI setup command, sends proactive auto-save and auto-recall instructions during the MCP handshake, redacts sensitive credentials prior to persistence, supersedes conflicting framework decisions non-destructively while retaining historical lineage, retrieves exact identifiers and semantic matches via RRF, and passes 33 automated unit, functional, business-rule, and end-to-end stdio integration tests. The primary limitation at this stage is that large-scale quantitative ablation metrics on the 400-commit Express.js corpus remain scheduled for the upcoming 60\% milestone rather than being pre-claimed without verified human labels.
+
+\section{Future Work}
+
+Development beyond the 30\% milestone follows a disciplined two-phase roadmap followed by post-FYP research extensions.
+
+During the upcoming \textbf{60\% milestone}, the team will complete deterministic extraction of 400 non-merge commits from \texttt{expressjs/express} \cite{expressjsrepo}, perform double-verified human annotation of 50 lexical and semantic queries plus verified supersession and elaboration pairs, tune deterministic Stage-2 detector thresholds strictly on the 30\% development split, execute single-command baseline ablations comparing BM25-only, vector-only, and hybrid RRF with 95\% bootstrap confidence intervals, and publish CPU latency and failure-mode analyses.
+
+During the \textbf{100\% milestone}, the team will conduct a 3-task IDE refactoring demonstration comparing stateless versus Persyst-backed coding sessions, finalize empirical results tables in Chapters~4 and~5, and attach the library-verified Turnitin similarity report in \chapref{ch:plagiarism}. Beyond graduation scope, promising technical extensions include multi-hop entity knowledge-graph traversal, cross-agent reputation weighting for multi-agent swarms, and cross-repository generalization benchmarks such as LongMemEval.

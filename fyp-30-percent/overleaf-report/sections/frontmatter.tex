@@ -1,0 +1,123 @@
+%% =====================================================================
+%%  FRONT MATTER -- title pages, declaration, approval, executive summary,
+%%  abstract, acknowledgement, abbreviations, table of contents and lists.
+%% =====================================================================
+\maketitle
+\frontmatter
+
+%% ---------------- Declaration ----------------
+\frontpage{Declaration}
+
+We hereby declare that this software, neither whole nor as a part has been
+copied out from any source. It is further declared that we have developed this
+software and accompanied report entirely on the basis of our personal efforts.
+If any part of this project is proved to be copied out from any source or found
+to be reproduction of some other, we will stand by the consequences. No portion
+of the work presented has been submitted of any application for any other
+degree or qualification of this or any other university or institute of
+learning.
+
+\vspace{1cm}
+\studentsignatures
+
+%% ---------------- Certificate of Approval ----------------
+\frontpage{Certificate of Approval}
+
+It is to certify that the final year project of \thedegreeshort{}
+``\theprojecttitle'' was developed by \studentnames{} under the supervision of
+``\MakeUppercase{\thesupervisor}''%
+\ifdefempty{\thecosupervisor}{}{ and co-supervisor ``\MakeUppercase{\thecosupervisor}''}
+and that in their opinion; it is fully adequate, in scope and quality for the
+degree of \thedegree.
+
+\vspace{2cm}
+\begin{center}
+\rule{6cm}{0.4pt}\\ \textbf{Supervisor}\\[2.2cm]
+\rule{6cm}{0.4pt}\\ \textbf{External Examiner}\\[2.2cm]
+\rule{6cm}{0.4pt}\\ \textbf{Head of Department}\\ \textbf{(Department of Computer Science)}
+\end{center}
+
+%% ---------------- Executive Summary ----------------
+\frontpage{Executive Summary}
+
+Autonomous artificial intelligence coding assistants such as Claude Desktop, Claude Code, Cursor, Windsurf, and Antigravity have become integral to modern software engineering workflows, yet their underlying language-model sessions remain fundamentally stateless. Because project knowledge does not persist reliably across sessions, developers repeatedly supply architectural conventions, framework decisions, and repository constraints in every new prompt, incurring substantial token consumption, context drift, and wasted engineering time.
+
+Existing memory extensions and static instruction files suffer from three recurring weaknesses. Manual rule files are editor-specific, unindexed, and injected verbatim without ranking, while external cloud memory services transmit confidential repository context to third-party servers and invoke additional language-model calls on the write path. Furthermore, purely dense vector stores blur exact software identifiers such as \texttt{getUserById} versus \texttt{getUserByEmail}, and naive append-only or overwrite-based databases either leak retired decisions alongside active ones or destroy historical audit trails.
+
+This Final Year Project presents Persyst, a local-first, bi-temporal memory engine exposed to any compatible coding assistant through the open Model Context Protocol (MCP) over standard input/output (\texttt{stdio}). Persyst runs entirely on the developer's workstation with zero runtime cloud egress, persisting durable conversation insights, local embeddings, provenance metadata, contradiction lineages, and signed retrieval evidence inside a single AES-256 encrypted SQLite database operating in Write-Ahead Logging (WAL) mode.
+
+The complete system architecture comprises four integrated modules: bi-temporal encrypted storage with credential redaction and Ed25519 hash-chained audit logging (Module~1), hybrid lexical-semantic retrieval combining SQLite FTS5 BM25 and 384-dimensional on-device \texttt{all-MiniLM-L6-v2} vectors via Reciprocal Rank Fusion with $k = 60$ (Module~2), deterministic two-stage rule-based contradiction detection that closes superseded \texttt{valid\_until} intervals non-destructively (Module~3), and an MCP \texttt{stdio} interface paired with a reproducible Express.js Git-history evaluation suite (Module~4).
+
+By uniting exact lexical matching, semantic paraphrase recall, explicit temporal validity, and verifiable cryptographic provenance on commodity laptop CPU hardware, Persyst reduces redundant prompt overhead, prevents stale-fact code generation, preserves full point-in-time historical reconstructability, and keeps sensitive software engineering knowledge strictly private on the local machine.
+
+%% ---------------- Abstract ----------------
+\frontpage{Abstract}
+
+Autonomous AI coding assistants require persistent, private, and temporally consistent project memory across multi-session software development workflows. Existing developer workflows rely either on unindexed static markdown instruction files tied to a single editor or on cloud-hosted agent-memory frameworks that invoke additional language-model calls on every write. Purely dense vector memory stores further degrade accuracy on exact code identifiers and version constants, while naive update strategies leak outdated architectural decisions or erase historical lineage. Consequently, developers lack an embedded, tool-agnostic memory engine capable of reconciling evolving repository facts without cloud exposure or non-deterministic write-path overhead. This project designs, implements, and evaluates Persyst, a local-first bi-temporal memory server accessible to Claude Desktop, Cursor, VS Code, Claude Code, and Antigravity over JSON-RPC \texttt{stdio} via the Model Context Protocol. First, Persyst encrypts workspace-isolated SQLite databases with AES-256, redacts credentials prior to persistence, and records Ed25519-signed, SHA-256 hash-chained retrieval attestations. Second, it fuses SQLite FTS5 Porter-stemmed BM25 ranking with local 384-dimensional \texttt{all-MiniLM-L6-v2} \texttt{sqlite-vec} search through Reciprocal Rank Fusion ($k = 60$) and bi-temporal validity filtering supporting both current-state and point-in-time (\texttt{as\_of}) reconstruction. Third, it applies a deterministic two-stage contradiction detector using cosine neighbourhood search and polarity, antonym, and slot-substitution rules to close superseded \texttt{valid\_until} intervals non-destructively, validated through automated functional tests, live Claude Desktop integration, and a reproducible 400-commit Express.js benchmark. Ultimately, Persyst equips engineering teams with auditable, offline, low-latency agent memory that eliminates repetitive context re-prompting and stale code synthesis.
+
+%% ---------------- Acknowledgement ----------------
+\frontpage{Acknowledgement}
+
+All praise is to Almighty Allah who bestowed upon us a minute portion of His
+boundless knowledge by virtue of which we were able to accomplish this
+challenging task.
+
+We are greatly indebted to our project supervisor ``\thesupervisor''%
+\ifdefempty{\thecosupervisor}{}{ and our co-supervisor ``\thecosupervisor''}.
+Without their personal supervision, advice and valuable guidance, completion of
+this project would have been doubtful. We are deeply indebted to them for their
+encouragement and continual help during this work.
+
+We are also thankful to our parents and family who have been a constant source
+of encouragement for us and brought us the values of honesty and hard work.
+
+\vspace{1cm}
+\studentsignatures
+
+%% ---------------- Abbreviations ----------------
+\frontpage{Abbreviations}
+
+%% Entries listed in strict alphabetical order; only abbreviations used in this report.
+\begin{center}
+\begin{tabular}{|p{3cm}|p{10cm}|}
+\hline
+\textbf{ACID}     & Atomicity, Consistency, Isolation, Durability \\ \hline
+\textbf{AES}      & Advanced Encryption Standard \\ \hline
+\textbf{AI}       & Artificial Intelligence \\ \hline
+\textbf{API}      & Application Programming Interface \\ \hline
+\textbf{BM25}     & Best Matching 25 Probabilistic Ranking Function \\ \hline
+\textbf{CLI}      & Command-Line Interface \\ \hline
+\textbf{CPU}      & Central Processing Unit \\ \hline
+\textbf{Ed25519}  & Edwards-Curve Digital Signature Algorithm (Curve25519) \\ \hline
+\textbf{ERD}      & Entity--Relationship Diagram \\ \hline
+\textbf{FR}       & Functional Requirement \\ \hline
+\textbf{FTS5}     & SQLite Full-Text Search Version 5 \\ \hline
+\textbf{FYP}      & Final Year Project \\ \hline
+\textbf{IDE}      & Integrated Development Environment \\ \hline
+\textbf{JSON-RPC} & JavaScript Object Notation Remote Procedure Call \\ \hline
+\textbf{KNN}      & $k$-Nearest Neighbours \\ \hline
+\textbf{LLM}      & Large Language Model \\ \hline
+\textbf{MCP}      & Model Context Protocol \\ \hline
+\textbf{MRR}      & Mean Reciprocal Rank \\ \hline
+\textbf{MVP}      & Minimum Viable Product \\ \hline
+\textbf{NFR}      & Non-Functional Requirement \\ \hline
+\textbf{ONNX}     & Open Neural Network Exchange \\ \hline
+\textbf{PII}      & Personally Identifiable Information \\ \hline
+\textbf{RRF}      & Reciprocal Rank Fusion \\ \hline
+\textbf{SDD}      & Software Design Description \\ \hline
+\textbf{SDK}      & Software Development Kit \\ \hline
+\textbf{SQL}      & Structured Query Language \\ \hline
+\textbf{SRS}      & Software Requirements Specification \\ \hline
+\textbf{SSD}      & System Sequence Diagram \\ \hline
+\textbf{UML}      & Unified Modeling Language \\ \hline
+\textbf{WAL}      & Write-Ahead Logging \\ \hline
+\end{tabular}
+\end{center}
+
+%% ---------------- Table of contents and lists (automatic) ----------------
+\clearpage
+\tableofcontents
+\clearpage
+\listoffigures
+\clearpage
+\listoftables

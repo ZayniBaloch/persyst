@@ -156,6 +156,12 @@ function detectEditors() {
   if (existsSync(claudeDir) || existsSync('/Applications/Claude Code.app')) {
     editors.push('claude-code');
   }
+
+  // Claude Desktop App
+  const claudeDesktopPath = getClaudeDesktopConfigPath(home);
+  if (existsSync(dirname(claudeDesktopPath)) || existsSync('/Applications/Claude.app') || existsSync('/usr/lib/claude-desktop')) {
+    editors.push('claude-desktop');
+  }
   
   // Continue.dev
   const continueConfig = join(home, '.continue', 'config.json');
@@ -275,6 +281,56 @@ function writeAiderConfig(projectName, workspaceRoot) {
     }
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Aider: ${err.message}`);
+  }
+}
+
+export function getClaudeDesktopConfigPath(home = homedir()) {
+  if (process.env.CLAUDE_DESKTOP_CONFIG_PATH) {
+    return process.env.CLAUDE_DESKTOP_CONFIG_PATH;
+  }
+  if (process.platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming');
+    return join(appData, 'Claude', 'claude_desktop_config.json');
+  }
+  return join(home, '.config', 'Claude', 'claude_desktop_config.json');
+}
+
+export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath = getClaudeDesktopConfigPath()) {
+  try {
+    const config = readJsonObject(configPath, 'claude_desktop_config.json');
+    config.mcpServers = config.mcpServers || {};
+    const isDevMode = existsSync(join(dirname(__dirname), '.git'));
+    const localEntry = resolve(dirname(__dirname), 'index.js').replace(/\\/g, '/');
+    config.mcpServers.persyst = isDevMode
+      ? {
+          command: process.execPath || 'node',
+          args: [localEntry],
+          env: {
+            PERSYST_PROJECT: projectName,
+            SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
+            PERSYST_AUTO_SUPERSEDE: '1',
+            PERSYST_SEARCH_MODE: 'rrf'
+          }
+        }
+      : {
+          command: 'npx',
+          args: ['-y', 'scopekeep'],
+          env: {
+            PERSYST_PROJECT: projectName,
+            SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
+            PERSYST_AUTO_SUPERSEDE: '1',
+            PERSYST_SEARCH_MODE: 'rrf'
+          }
+        };
+    mkdirSync(dirname(configPath), { recursive: true });
+    writeFileSync(configPath, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    try { chmodSync(configPath, 0o600); } catch (_) {}
+    console.log(`     [OK] Claude Desktop MCP config written to ${configPath}`);
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure Claude Desktop: ${err.message}`);
   }
 }
 
@@ -428,6 +484,7 @@ fi
   if (editors.includes('cursor')) writeCursorConfig(projectName, cwd);
   if (editors.includes('aider')) writeAiderConfig(projectName, cwd);
   if (editors.includes('claude-code')) writeClaudeCodeConfig(projectName, cwd);
+  if (editors.includes('claude-desktop') || editors.includes('claude')) writeClaudeDesktopConfig(projectName, cwd);
   if (editors.includes('continue')) writeContinueConfig(projectName, cwd);
   if (editors.includes('gemini')) writeGeminiConfig(projectName, cwd);
 

@@ -3,19 +3,19 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>ScopeKeep - Governed Memory for AI Coding Agents</title>
-  <meta name="description" content="ScopeKeep is a local-first, project-scoped memory layer for Claude Code, Cursor, VS Code and every MCP client. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
-  <meta name="theme-color" content="#f7f2ea">
+  <title>ScopeKeep — Governed Memory for AI Coding Agents</title>
+  <meta name="description" content="ScopeKeep is a local-first, project-scoped memory layer for Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, OpenCode, and every MCP client. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
+  <meta name="theme-color" content="#f8f4ed">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://zaynibaloch.github.io/persyst/">
   <meta property="og:site_name" content="ScopeKeep">
-  <meta property="og:title" content="ScopeKeep - Governed Memory for AI Coding Agents">
+  <meta property="og:title" content="ScopeKeep — Governed Memory for AI Coding Agents">
   <meta property="og:description" content="Local-first project memory for AI coding agents. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
   <meta property="og:image" content="https://zaynibaloch.github.io/persyst/hero-keeper.png">
   <meta property="og:image:width" content="2048">
   <meta property="og:image:height" content="1152">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:title" content="ScopeKeep - Governed Memory for AI Coding Agents">
+  <meta name="twitter:title" content="ScopeKeep — Governed Memory for AI Coding Agents">
   <meta name="twitter:description" content="Local-first project memory for AI coding agents. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
   <meta name="twitter:image" content="https://zaynibaloch.github.io/persyst/hero-keeper.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
@@ -24,25 +24,55 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ScopeKeep","url":"https://github.com/ZayniBaloch/persyst","applicationCategory":"DeveloperApplication","operatingSystem":"Cross-platform","description":"Governed, project-scoped memory and context for AI coding agents.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ScopeKeep","url":"https://github.com/ZayniBaloch/persyst","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Governed, project-scoped memory and context for AI coding agents.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
   </script>
 </head>
 <body>
 
-  <header><nav class="container nav" aria-label="Primary navigation">
-    <a class="brand" href="/" aria-label="ScopeKeep home"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/><path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/><circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/></svg></span>SCOPEKEEP</a>
-    <div class="nav-links">
-      <a href="#specs">Specs</a>
-      <a href="#reference">Reference</a>
-      <a href="#use-cases">Use cases</a>
-      <a href="#governance">Governance</a>
-      <a href="#faq">FAQ</a>
+  <header>
+    <nav class="container nav" aria-label="Primary navigation">
+      <a class="brand" href="index.html" aria-label="ScopeKeep home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 64 64" width="22" height="22">
+            <rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/>
+            <path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/>
+            <circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/>
+            <circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/>
+          </svg>
+        </span>SCOPEKEEP
+      </a>
+      <div class="nav-links">
+        <a href="#how-it-works">How it connects</a>
+        <a href="#quickstart">Quick start</a>
+        <a href="#specs">Specs</a>
+        <a href="#reference">Stack</a>
+        <a href="#governance">Governance</a>
+        <a href="#faq">FAQ</a>
+        <a href="docs.html">Documentation</a>
+      </div>
+      <div class="nav-actions">
+        <a class="button dark" href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a>
+        <a class="button blue" href="docs.html">Read Docs <span class="arrow">&rarr;</span></a>
+        <button class="menu-toggle" id="menu-toggle" aria-label="Toggle navigation menu" aria-expanded="false">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+        </button>
+      </div>
+    </nav>
+  </header>
+
+  <div class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation">
+    <a href="#how-it-works">How it connects</a>
+    <a href="#quickstart">Quick start</a>
+    <a href="#specs">Specs</a>
+    <a href="#reference">Stack reference</a>
+    <a href="#governance">Governance</a>
+    <a href="#faq">FAQ</a>
+    <a href="docs.html">Full Documentation</a>
+    <div class="mobile-drawer-actions">
+      <a class="button blue sm" href="docs.html">Open Documentation &rarr;</a>
+      <a class="button dark sm" href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a>
     </div>
-    <div class="nav-actions">
-      <a class="button dark" href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a>
-      <a class="button blue" href="#quickstart">Get Started <span class="arrow">&rarr;</span></a>
-    </div>
-  </nav></header>
+  </div>
 
   <main>
     <section class="hero">
@@ -54,12 +84,17 @@
         <div class="mono eyebrow">LOCAL-FIRST MEMORY OVER MCP</div>
         <h1>Memory that survives<span>the session.</span>And the audit.</h1>
         <p class="hero-slogan">Project-scoped memory for AI coding agents &mdash; stored locally, retrieved by meaning, proven by signature.</p>
-        <p class="hero-desc">ScopeKeep gives Claude Code, Cursor, VS Code and any MCP client a shared, encrypted memory per workspace. Hybrid search surfaces the right fact. An Ed25519-signed ledger records exactly what context was returned.</p>
+        <p class="hero-desc">ScopeKeep gives Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, OpenCode, and any MCP client a shared, AES-256 encrypted memory per workspace. Runs on-demand over stdio with zero 24/7 background daemons.</p>
         <div class="hero-buttons">
-          <a class="button blue" href="#quickstart">Start in one command <span class="arrow">&rarr;</span></a>
-          <a class="button light" href="#governance">How governance works</a>
+          <a class="button blue" href="#quickstart">Start in 60 seconds <span class="arrow">&rarr;</span></a>
+          <a class="button light" href="docs.html">Full Documentation &rarr;</a>
         </div>
-        <div class="hero-trust"><span><b>100%</b> local execution</span><span><b>Ed25519</b> signed evidence</span><span><b>Encrypted</b> at rest</span><span><b>MIT</b> core</span><span><b>Public</b> alpha</span></div>
+        <div class="hero-trust">
+          <span><b>Zero</b> open ports by default</span>
+          <span><b>AES-256</b> encrypted at rest</span>
+          <span><b>Ed25519</b> signed evidence</span>
+          <span><b>Linux · macOS · Windows</b></span>
+        </div>
       </div></div>
     </section>
 
@@ -67,31 +102,103 @@
       <div class="try-intro">
         <div class="mono">SEE IT WORK</div>
         <h2>Your agent stops re-learning your codebase.</h2>
-        <p>Durable facts go in once. Every session starts with what was already decided &mdash; conventions, gotchas, architecture calls, failed approaches.</p>
-        <div class="try-note"><strong>&rsaquo;_</strong><span>This is an illustrative demo of real CLI output. Run the commands yourself after installing &mdash; everything below executes on your machine only.</span></div>
+        <p>Durable facts go in once. Every new chat starts with what was already decided &mdash; conventions, architecture shifts, rate limits, and past failures &mdash; without manual copy-pasting.</p>
+        <div class="try-note"><strong>&rsaquo;_</strong><span>Click any command below to preview real CLI &amp; MCP tool output. Everything runs locally on your device.</span></div>
       </div>
       <div class="playground">
         <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
         <div class="presets" role="group" aria-label="Demo commands">
-          <button class="preset" data-cmd="init">scopekeep init --mcp=vscode</button>
-          <button class="preset" data-cmd="save">add_memory</button>
+          <button class="preset active" data-cmd="init">init --mcp=claude-desktop</button>
+          <button class="preset" data-cmd="save">save_conversation_insights</button>
           <button class="preset" data-cmd="search">search_memories</button>
+          <button class="preset" data-cmd="status">status</button>
           <button class="preset" data-cmd="verify">verify_attestation</button>
         </div>
         <div class="result" id="term-out" aria-live="polite"></div>
       </div>
     </div></div></section>
 
+    <section class="flow-section" id="how-it-works" aria-labelledby="flow-title">
+      <div class="container">
+        <div class="mono section-kicker">ON-DEMAND STDIO LIFECYCLE</div>
+        <h2 class="section-title" id="flow-title">No 24/7 daemon. Opens when your AI app opens.</h2>
+        <p class="section-copy">ScopeKeep connects via <strong>MCP over stdio</strong> (standard input/output pipes), not an always-on HTTP server. When no AI client is open, zero processes run and zero ports are exposed.</p>
+        <div class="flow-grid">
+          <article class="flow-step">
+            <div class="flow-num">01</div>
+            <h3>App starts ScopeKeep</h3>
+            <p>When you open Claude Desktop, Antigravity, VS Code, Cursor, or OpenCode, the app spawns <code>node index.js</code> automatically as a child process.</p>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">02</div>
+            <h3>Direct stdio pipe</h3>
+            <p>JSON-RPC tool calls travel directly over stdin/stdout with &lt;10ms handshake. No localhost ports are opened unless you opt in to HTTP mode.</p>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">03</div>
+            <h3>Shared encrypted DB</h3>
+            <p>Multiple clients open at once safely share the same AES-256 SQLite database in WAL mode under <code>~/.scopekeep/workspaces/</code>.</p>
+          </article>
+          <article class="flow-step">
+            <div class="flow-num">04</div>
+            <h3>Clean shutdown on exit</h3>
+            <p>Close your AI app and the Node process exits cleanly, checkpointing SQLite. Zero idle CPU, zero idle RAM, 100% persisted on disk.</p>
+          </article>
+        </div>
+        <div class="flow-pill-row">
+          <span class="pill"><b>Default:</b> MCP stdio (on-demand)</span>
+          <span class="pill"><b>Optional:</b> <code>PERSYST_HTTP_ENABLED=1</code> for live monitor &amp; swarms</span>
+          <a class="pill" href="docs.html#connection-lifecycle" style="color:var(--blue);border-color:#bfd9fc;background:var(--blue-soft)">Read connection &amp; shutdown guide &rarr;</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="api-section" id="quickstart" aria-labelledby="qs-title">
+      <div class="container"><div class="api-layout">
+        <div class="api-copy">
+          <div class="mono">STREAMLINED QUICK START</div>
+          <h2 id="qs-title">Pick your client. Paste once.</h2>
+          <p>Select your AI tool and operating system below for the exact setup command and config location. Everything runs locally on Node.js 20.19+.</p>
+          <div class="os-toggle" role="group" aria-label="Operating system">
+            <button class="os-btn active" data-qs-os="unix">Linux / macOS</button>
+            <button class="os-btn" data-qs-os="win">Windows (PowerShell)</button>
+          </div>
+          <div style="display:flex;gap:14px;margin-top:16px;flex-wrap:wrap">
+            <a class="button blue sm" href="docs.html#clients">All client guides &rarr;</a>
+            <a class="button light sm" href="docs.html#cross-platform">Windows &amp; macOS checklist</a>
+          </div>
+        </div>
+        <div>
+          <div class="tab-bar" role="tablist" aria-label="Select MCP client">
+            <button class="tab-btn active" data-qs-client="claude-desktop">Claude Desktop</button>
+            <button class="tab-btn" data-qs-client="vscode">VS Code</button>
+            <button class="tab-btn" data-qs-client="cursor">Cursor</button>
+            <button class="tab-btn" data-qs-client="antigravity">Antigravity</button>
+            <button class="tab-btn" data-qs-client="opencode">OpenCode</button>
+            <button class="tab-btn" data-qs-client="claude-code">Claude Code</button>
+          </div>
+          <div class="code-panel">
+            <div class="code-head">
+              <span id="qs-panel-label">CLAUDE DESKTOP (STDIO) &middot; LINUX / MACOS</span>
+              <button class="copy-button" data-target="install-snippet">Copy</button>
+            </div>
+            <pre><code id="install-snippet"></code></pre>
+          </div>
+          <p class="config-note" id="qs-note"></p>
+        </div>
+      </div></div>
+    </section>
+
     <section class="specs" id="specs" aria-labelledby="spec-title">
       <div class="container">
         <div class="mono section-kicker">PRODUCT SPECIFICATIONS</div>
         <h2 class="section-title" id="spec-title">Built for durable, provable context.</h2>
-        <p class="section-copy">Numbers describe the shipped engine on its own hardware. Retrieval quality depends on your facts, not our marketing &mdash; run the included benchmark suite yourself.</p>
+        <p class="section-copy">Everything ships inside one local package &mdash; no cloud sync, no external vector DB, no accounts. Run the bundled verification suite on your own machine anytime.</p>
         <div class="spec-grid">
-          <article class="spec"><div class="spec-number">100%</div><div class="spec-label">Local-first</div><div class="spec-detail">SQLite + on-device embeddings. No cloud sync, no telemetry, no accounts. One-time embedding-model download; deterministic offline fallback.</div></article>
-          <article class="spec"><div class="spec-number">Recall@5&nbsp;1.0</div><div class="spec-label">Bundled retrieval benchmark</div><div class="spec-detail">500-fact needle-in-haystack suite ships in the repo &mdash; run it yourself. MRR &ge; 0.80 asserted in CI.</div></article>
-          <article class="spec"><div class="spec-number">Ed25519</div><div class="spec-label">Signed retrieval evidence</div><div class="spec-detail">SHA-256 chained attestations record what was returned, when, to which agent.</div></article>
-          <article class="spec"><div class="spec-number">$0</div><div class="spec-label">Core license &amp; price</div><span class="free-badge">Freemium &mdash; free core</span><div class="spec-detail">MIT-licensed core today. Team &amp; sync tiers planned; specifics announced later.</div></article>
+          <article class="spec"><div class="spec-number">100%</div><div class="spec-label">Local-first</div><div class="spec-detail">SQLite + 384-dim on-device MiniLM embeddings. One-time ~50 MB model cache; deterministic offline fallback.</div></article>
+          <article class="spec"><div class="spec-number">21 Tools</div><div class="spec-label">Full MCP tool surface</div><div class="spec-detail">Auto-recall, auto-save, hybrid RRF search, bi-temporal time travel, git ingest, knowledge graph, and audit verification.</div></article>
+          <article class="spec"><div class="spec-number">Ed25519</div><div class="spec-label">Signed retrieval evidence</div><div class="spec-detail">SHA-256 hash-chained attestations prove what was returned, when, and to which agent.</div></article>
+          <article class="spec"><div class="spec-number">$0</div><div class="spec-label">MIT-licensed core</div><span class="free-badge">Open core &middot; Zero telemetry</span><div class="spec-detail">Free local engine today with complete JSONL &amp; privacy exports and verified workspace purge.</div></article>
         </div>
       </div>
     </section>
@@ -100,60 +207,33 @@
       <div class="container">
         <div class="mono section-kicker">AT-A-GLANCE REFERENCE</div>
         <h2 class="section-title" id="ref-title">The stack behind the memory.</h2>
-        <p class="section-copy">Everything below runs inside the single npm package. No external services, no vector cloud, no sidecar database to babysit.</p>
+        <p class="section-copy">Need CLI flags, environment variables, HTTP endpoints, or all 21 MCP tools? Jump straight into the <a href="docs.html" style="color:var(--blue);font-weight:800">complete searchable documentation &rarr;</a></p>
         <div class="table-wrap"><table class="model-table">
           <caption>ScopeKeep technical reference</caption>
           <thead><tr><th scope="col">Component</th><th scope="col">Details</th></tr></thead>
           <tbody>
-            <tr><td>Storage</td><td>One encrypted SQLite database per workspace under <code>~/.scopekeep/workspaces/</code>. AES encryption via SQLCipher multiple-ciphers; plaintext databases are rekeyed automatically on first open.</td></tr>
-            <tr><td>Temporal model</td><td>Bi-temporal records with validity and assertion windows. Point-in-time review via <code>get_memories_as_of</code>; updates are versioned, never overwritten silently.</td></tr>
-            <tr><td>Retrieval</td><td>Hybrid FTS5 (BM25) + sqlite-vec KNN over 384-dim MiniLM embeddings, merged with keyword boost, reputation weighting and MMR diversification. Falls back to deterministic hash embeddings offline.</td></tr>
-            <tr><td>Evidence</td><td>Optional signed attestation per retrieval: Ed25519 signature appended to a SHA-256 hash chain, query text hashed by default. Verifiable with <code>verify_attestation</code>.</td></tr>
-            <tr><td>Safety</td><td>Credential redaction applied when memories are stored; contradiction handling proposes reviews instead of mutating history; workspace purge verifies zero remaining rows, checkpoints the WAL and vacuums.</td></tr>
-            <tr><td>Maturity</td><td><strong>Public alpha.</strong> Direct MCP retrieval is the reliable path. Passive editor transcript capture is opt-in and not launch-grade on Windows. Known limitations are documented in the README &mdash; nothing here hides them.</td></tr>
-            <tr><td>Transport</td><td>MCP over stdio for VS Code, Cursor, Claude Code, Windsurf and friends. Optional loopback HTTP gateway, authenticated, disabled by default in production.</td></tr>
-            <tr><td>Clients</td><td>Any MCP-compatible client. Generated configs for VS Code, Cursor and Claude Code via <code>scopekeep init --mcp=&lt;client&gt;</code>.</td></tr>
+            <tr><td>Storage &amp; Isolation</td><td>One AES-256 encrypted SQLite database per workspace under <code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code> using <code>better-sqlite3-multiple-ciphers</code> (SQLCipher) in WAL mode.</td></tr>
+            <tr><td>Bi-Temporal Model</td><td>Tracks <code>valid_from</code>, <code>valid_until</code>, and <code>assertion_time</code>. Reconstruct historical knowledge with <code>get_memories_as_of</code>; superseded facts remain intact in version chains.</td></tr>
+            <tr><td>Hybrid Retrieval</td><td>FTS5 (BM25) + <code>sqlite-vec</code> KNN over 384-dim MiniLM embeddings with 4 modes (<code>hybrid</code>, <code>rrf</code> k=60, <code>bm25</code>, <code>vector</code>), keyword boost, importance decay, and MMR diversification.</td></tr>
+            <tr><td>Contradiction Handling</td><td>Two-stage semantic + deterministic polarity/antonym/key-term detector. Proposal mode (&gt;0.70 cosine) returns review proposals; auto-supersede mode (&gt;0.50 cosine with <code>PERSYST_AUTO_SUPERSEDE=1</code>) closes <code>valid_until</code> non-destructively.</td></tr>
+            <tr><td>Evidence &amp; Safety</td><td>Ed25519 signatures chained with SHA-256 (<code>verify_attestation</code>), automatic secret/credential redaction before persistence, full JSON privacy export, and confirmation-gated <code>VACUUM</code> purge.</td></tr>
+            <tr><td>Transport</td><td>MCP over stdio (default, on-demand per client, zero open ports). Optional loopback HTTP/SSE gateway on port <code>4321</code> gated behind <code>PERSYST_HTTP_ENABLED=1</code> + bearer token auth.</td></tr>
+            <tr><td>Supported Clients</td><td>Claude Desktop, VS Code, Cursor, Claude Code, Antigravity / Gemini, OpenCode, Aider, Continue.dev, and any standard MCP client across Linux, macOS, and Windows.</td></tr>
           </tbody>
         </table></div>
       </div>
-    </section>
-    <section class="api-section" id="quickstart" aria-labelledby="qs-title">
-      <div class="container"><div class="api-layout">
-        <div class="api-copy">
-          <div class="mono">QUICK START</div>
-          <h2 id="qs-title">One command. Any MCP client.</h2>
-          <p>Install, generate your editor's MCP config, and start saving facts. Works from source checkouts too &mdash; clone, <code>npm install</code>, <code>node index.js</code>.</p>
-          <div class="link-row" style="display:flex;gap:15px;margin-top:21px;flex-wrap:wrap">
-            <a class="text-link" style="color:var(--blue);font-size:11px;font-weight:800" href="https://github.com/ZayniBaloch/persyst#readme" target="_blank" rel="noopener">Full documentation &rarr;</a>
-          </div>
-        </div>
-        <div class="code-panel">
-          <div class="code-head"><span>TERMINAL</span><button class="copy-button" id="copy-install">Copy</button></div>
-          <code id="install-snippet"><span class="c-dim"># Install and wire up your editor (VS Code shown)</span>
-npx scopekeep@latest init --mcp=vscode
-
-<span class="c-dim"># Check health, then talk to it from your agent</span>
-npx scopekeep@latest doctor
-npx scopekeep@latest status
-
-<span class="c-dim"># Optional: export or purge everything, verifiably</span>
-node index.js privacy-export workspace-data.json
-node index.js purge-workspace --confirm=&lt;workspace-id&gt;</code>
-        </div>
-        <p style="max-width:640px;margin:14px 2px 0;color:#817e77;font-size:11px;line-height:1.6;text-align:left">Requires Node.js 20.19+ and Git. ScopeKeep is <strong style="color:var(--ink)">public alpha</strong>: direct MCP retrieval is the reliable path; passive transcript capture is opt-in and not launch-grade on Windows. Known limitations are listed in the README.</p>
-      </div></div>
     </section>
 
     <section class="scenes" id="use-cases" aria-labelledby="scene-title">
       <div class="container">
         <div class="scene-heading">
-          <div><div class="mono">DESIGNED FOR THE WORK AHEAD</div><h2 id="scene-title">One store. Three ways it pays off.</h2></div>
-          <p>From solo side projects to regulated teams, the value compounds the longer your agents share one memory.</p>
+          <div><div class="mono">DESIGNED FOR REAL WORKFLOWS</div><h2 id="scene-title">One store. Three ways it pays off.</h2></div>
+          <p>Switch between Claude Desktop, VS Code, Cursor, Antigravity, or OpenCode without losing project context.</p>
         </div>
         <div class="scene-grid">
-          <article class="scene"><span class="scene-icon" aria-hidden="true">&#8984;</span><span class="mono">01 / SOLO DEVS</span><h3>Stop re-explaining.</h3><p>Your preferences, project conventions and past failures follow every new session of Claude Code, Cursor or Aider.</p></article>
-          <article class="scene"><span class="scene-icon" aria-hidden="true">&#9671;</span><span class="mono">02 / TEAMS</span><h3>Onboard agents like people.</h3><p>Decisions made last sprint are retrievable this sprint. Workspace hashing keeps repos isolated; namespaces keep agents honest.</p></article>
-          <article class="scene"><span class="scene-icon" aria-hidden="true">&Phi;</span><span class="mono">03 / REGULATED TEAMS</span><h3>Prove what the AI knew.</h3><p>Signed evidence, verified purge and audit exports give compliance teams something concrete instead of vibes.</p></article>
+          <article class="scene"><span class="scene-icon" aria-hidden="true">&#8984;</span><span class="mono">01 / SOLO DEVS</span><h3>Stop re-explaining.</h3><p>Your preferences, project conventions, and past architecture changes follow every new chat across every editor.</p></article>
+          <article class="scene"><span class="scene-icon" aria-hidden="true">&#9671;</span><span class="mono">02 / MULTI-TOOL TEAMS</span><h3>Portable, isolated memory.</h3><p>Canonical workspace hashing isolates repos; JSONL export/import moves curated knowledge cleanly between Linux, macOS, and Windows.</p></article>
+          <article class="scene"><span class="scene-icon" aria-hidden="true">&Phi;</span><span class="mono">03 / AUDITS &amp; GOVERNANCE</span><h3>Prove what the AI knew.</h3><p>Signed retrieval evidence, bi-temporal point-in-time queries, and verifiable workspace purge replace guesswork with cryptographic records.</p></article>
         </div>
       </div>
     </section>
@@ -161,50 +241,54 @@ node index.js purge-workspace --confirm=&lt;workspace-id&gt;</code>
     <section class="use-case-detail" id="governance" aria-labelledby="gov-title">
       <div class="container">
         <div class="mono">GOVERNED MEMORY, NOT SILENT MUTATION</div>
-        <h2 id="gov-title">Conflicts become proposals. History stays honest.</h2>
-        <p>When a new fact contradicts a stored one, most memory tools quietly overwrite. ScopeKeep versions both sides, links them in a contradiction chain, and returns a <strong>review proposal</strong> &mdash; you decide which version is true. Consolidation candidates are proposed the same way, never auto-merged into Frankenstein summaries.</p>
-        <p>Every retrieval can be recorded as an attestation: who asked, what query, which memories came back, signed with Ed25519 and chained so nothing can be removed retroactively. Combined with point-in-time reconstruction (<code>get_memories_as_of</code>), you can answer the question auditors actually ask: <strong>what did the agent know at the moment it acted?</strong></p>
-        <p><strong>Purge is verifiable, not promised.</strong> Deleting a workspace requires typing its exact ID, deletes all owned rows, verifies none remain, checkpoints the WAL and vacuums the file. The privacy export produces a complete, human-readable record of everything the workspace owns first.</p>
+        <h2 id="gov-title">Conflicts stay auditable. History stays honest.</h2>
+        <p>When a project switches from Vue 3 to React 19, naive memory tools either return stale contradictions or erase history. ScopeKeep detects the conflict, closes <code>valid_until</code> on the superseded record (or returns a review proposal), and keeps the full lineage inspectable via <code>get_memory_history</code>.</p>
+        <p>Every retrieval can be recorded as an Ed25519-signed attestation chained by SHA-256. Paired with <code>get_memories_as_of</code>, you can answer the exact question engineers and auditors ask: <strong>what did the agent know at the moment it acted?</strong></p>
+        <p><strong>Inspect, export, or purge cleanly.</strong> Because the SQLite database is encrypted at rest, use <code>node index.js export</code>, <code>privacy-export</code>, <code>monitor</code>, or <code>purge-workspace --confirm=&lt;workspace-id&gt;</code> &mdash; every command is documented in the <a href="docs.html#memory-ops" style="color:var(--blue);font-weight:800">Memory &amp; Export Guide &rarr;</a>.</p>
       </div>
     </section>
-
 
     <section class="faq-section" id="faq" aria-labelledby="faq-title">
       <div class="container"><div class="faq-layout">
         <div class="faq-intro">
           <div class="mono">QUESTIONS, ANSWERED</div>
-          <h2 id="faq-title">Questions about storage, evidence, and control.</h2>
-          <p>Straight answers, including the limits. The README documents known alpha issues in the same spirit.</p>
+          <h2 id="faq-title">Clear answers on how it runs, connects, and stays safe.</h2>
+          <p>Looking for step-by-step commands? Open the <a href="docs.html" style="color:var(--blue);font-weight:800">full searchable docs &rarr;</a>.</p>
         </div>
         <div class="faq-list">
-          <details open><summary>What is ScopeKeep?</summary><p>A local-first memory layer for AI coding tools. Durable project facts live in an encrypted SQLite database per workspace and are exposed to any MCP client &mdash; Claude Code, Cursor, VS Code, Windsurf and others.</p></details>
-          <details><summary>Is it free? What does freemium mean here?</summary><p>The core is free and MIT-licensed &mdash; the full local engine, no account, no telemetry. ScopeKeep is freemium: optional paid tiers (team features, sync, managed policy controls) are planned for later; specifics and pricing will be announced when they exist. The local core stays free.</p></details>
-          <details><summary>How mature is it?</summary><p>Public alpha. The retrieval engine, storage, encryption, evidence chain and CLI are tested by a 30-file suite that runs in CI. Passive editor transcript capture is opt-in and not launch-grade on Windows &mdash; use direct MCP calls. The README's "Known alpha limitations" section is the honest list.</p></details>
-          <details><summary>How is this different from CLAUDE.md or Cursor Memories?</summary><p>Rule files are static text you maintain by hand; editor memories stay inside one editor. ScopeKeep is a store your agents read and write across tools &mdash; with hybrid semantic search, versioning, conflict proposals and signed evidence. Most teams use rule files for stable conventions and ScopeKeep for accumulated knowledge.</p></details>
-          <details><summary>Where does my data live, exactly?</summary><p>In one encrypted database per workspace under <code>~/.scopekeep/workspaces/&lt;id&gt;/scopekeep.db</code>, keyed by a canonical repository-root hash. Keys stay on your machine; nothing syncs anywhere unless you export it yourself.</p></details>
-          <details><summary>What do the signed attestations actually prove?</summary><p>That a specific retrieval happened: the query (hashed by default), the memories returned, the agent identity and timestamp &mdash; signed with Ed25519 and chained so entries cannot be dropped later. It is audit evidence, not a certification of anything.</p></details>
-          <details><summary>Does ScopeKeep make me GDPR or HIPAA compliant?</summary><p>No blanket claim is made, on purpose. It provides technical controls &mdash; verified purge, exports, audit chains &mdash; that can support your own compliance program. Legal classification depends on your deployment. See the privacy manifest in the repo.</p></details>
+          <details open><summary>Does ScopeKeep run 24/7 in the background or use an HTTP server?</summary><p><strong>No.</strong> By default it runs on-demand over <strong>MCP stdio</strong>. Your AI app (Claude Desktop, Antigravity, VS Code, Cursor, OpenCode) launches <code>node index.js</code> when you open the app and closes it when you quit. When no client is open, nothing is running and no ports are open. The HTTP gateway on port <code>4321</code> is strictly opt-in (<code>PERSYST_HTTP_ENABLED=1</code>).</p></details>
+          <details><summary>Can multiple AI apps share the same memory at the same time?</summary><p>Yes. Each open client spawns its own lightweight stdio process pointing at the same canonical workspace directory. SQLite WAL mode safely coordinates concurrent reads and writes to <code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code>.</p></details>
+          <details><summary>How do I inspect or export what is currently stored in memory?</summary><p>Because the database is AES-256 encrypted at rest, plain <code>sqlite3</code> cannot read it directly. Use <code>node index.js status</code> for counts, <code>node index.js export memories.jsonl</code> (add <code>--all</code> for archived history), <code>node index.js privacy-export backup.json</code> for a complete workspace dump, or ask your AI client to run <code>get_recent_memories</code>. See <a href="docs.html#memory-ops">Memory Inspection &amp; Export</a>.</p></details>
+          <details><summary>How do I run ScopeKeep on Windows or macOS?</summary><p>Clone the repo on the target machine and run a fresh <code>npm install</code> using Node.js 20 LTS or 22 LTS (never copy Linux <code>node_modules</code> across operating systems). Then run <code>node index.js init --mcp=&lt;client&gt;</code>. To move memories across machines, export JSONL and run <code>node index.js import</code>. See <a href="docs.html#cross-platform">Cross-Platform Guide</a>.</p></details>
+          <details><summary>How do I stop or completely uninstall it?</summary><p>Quit your AI client (or press <code>Ctrl+C</code> if started manually in a terminal). To remove editor/rule wiring without touching memories, run <code>node index.js uninstall</code>. To permanently erase all workspace data, run <code>node index.js purge-workspace --confirm=&lt;workspace-id&gt;</code>.</p></details>
+          <details><summary>What do the signed attestations actually prove?</summary><p>Each attestation records the hashed query, returned memory IDs and content hashes, agent identity, and timestamp &mdash; signed with your local Ed25519 key and SHA-256 chained so past entries cannot be silently dropped or altered. It is cryptographic audit evidence, not a legal compliance certification.</p></details>
         </div>
       </div></div>
     </section>
 
     <div class="container cta">
-      <div><h2>Ready to give your agents a memory?</h2><p>One command wires up your editor. Everything stays on your machine.</p></div>
-      <a class="button blue" href="#quickstart">Start now <span class="arrow">&rarr;</span></a>
+      <div>
+        <h2>Ready for the full operations manual?</h2>
+        <p>Every CLI command, all 21 MCP tools, client configs, HTTP gateway API, and Linux/macOS/Windows instructions in one searchable page.</p>
+      </div>
+      <div class="cta-actions">
+        <a class="button blue" href="docs.html">Open Full Docs <span class="arrow">&rarr;</span></a>
+        <a class="button light" href="#quickstart">Quick Start</a>
+      </div>
     </div>
   </main>
 
   <footer><div class="container">
     <div class="footer-grid">
       <div class="footer-brand">
-        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/><path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/><circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/></svg></span>SCOPEKEEP</a>
-        <p>Governed, project-scoped memory for AI coding agents. Local-first by architecture, not by policy. Public alpha &mdash; freemium: free MIT core, paid tiers planned.</p>
-        <div class="socials"><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a></div>
+        <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/><path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/><circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/></svg></span>SCOPEKEEP</a>
+        <p>Governed, project-scoped memory for AI coding agents. Local-first by architecture, encrypted at rest, provable by signature.</p>
+        <div class="socials"><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a><a href="docs.html">Docs</a></div>
       </div>
-      <div class="footer-col"><h4>Product</h4><a href="#specs">Specifications</a><a href="#reference">Tech reference</a><a href="#use-cases">Use cases</a></div>
-      <div class="footer-col"><h4>Governance</h4><a href="#governance">Audit evidence</a><a href="#faq">FAQ</a></div>
-      <div class="footer-col"><h4>Developers</h4><a href="https://github.com/ZayniBaloch/persyst#readme" target="_blank" rel="noopener">Documentation</a><a href="https://github.com/ZayniBaloch/persyst/issues" target="_blank" rel="noopener">Issues</a></div>
-      <div class="footer-col"><h4>Legal</h4><a href="https://github.com/ZayniBaloch/persyst/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
+      <div class="footer-col"><h4>Documentation</h4><a href="docs.html#connection-lifecycle">How It Connects</a><a href="docs.html#clients">Client Setup</a><a href="docs.html#cross-platform">Linux / macOS / Windows</a><a href="docs.html#memory-ops">Inspect &amp; Export</a></div>
+      <div class="footer-col"><h4>Reference</h4><a href="docs.html#cli-reference">CLI Commands</a><a href="docs.html#mcp-tools">21 MCP Tools</a><a href="docs.html#http-gateway">HTTP Gateway &amp; Monitor</a><a href="docs.html#env-vars">Environment Variables</a></div>
+      <div class="footer-col"><h4>Architecture</h4><a href="docs.html#architecture">Encryption &amp; Bi-Temporal</a><a href="#governance">Governance &amp; Audits</a><a href="docs.html#troubleshooting">Troubleshooting</a></div>
+      <div class="footer-col"><h4>Project</h4><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">Repository</a><a href="https://github.com/ZayniBaloch/persyst/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/ZayniBaloch/persyst/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
     </div>
     <div class="copyright"><span>&copy; 2026 ScopeKeep contributors.</span><span>Public alpha &middot; Local-first memory &middot; Provable context</span></div>
   </div></footer>

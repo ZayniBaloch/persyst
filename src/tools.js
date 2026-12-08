@@ -50,13 +50,17 @@ import db, {
   WORKSPACE_ID,
   WORKSPACE_ROOT
 } from './database.js';
-import { searchHybrid, getOptimizedContext, consolidateMemories } from './search.js';
+import { searchHybrid, searchRRF, getOptimizedContext, consolidateMemories } from './search.js';
 import { jaccardDistance } from './text-utils.js';
+import { evaluateContradictionPair } from './contradiction-detector.js';
+import { extractHeuristic } from './extractor-heuristic.js';
+import { updateWorkspaceRules } from './rules-updater.js';
 import { getRecentCommits } from './git.js';
 import { verifyChainIntegrity } from './attestation.js';
 import { searchCache } from './cache.js';
 import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
+import { SAVE_REMINDER } from './server-instructions.js';
 
 // ============================================================
 // CONSTANTS
@@ -141,7 +145,7 @@ function validateMemoryContent(content) {
  * Internal logic for storing a new memory (dedup, vector creation, contradiction detection).
  * Shared by both the stdio MCP tool and the HTTP Gateway server.
  */
-export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true }) {
+export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false }) {
   try {
     const normalizedAgentId = agent_id ? agent_id.toLowerCase() : null;
 
@@ -204,13 +208,17 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
         if (hitId === id) continue; // Skip self
 
         const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-        if (sim > 0.70) {
+        const autoMode = Boolean(auto_supersede || process.env.PERSYST_AUTO_SUPERSEDE === '1');
+        if (sim > (autoMode ? 0.50 : 0.70)) {
           const existingMemory = getMemoryById(hitId, namespace);
           if (!existingMemory) continue;
 
           const jaccard = jaccardDistance(redactedContent, existingMemory.content);
-          // Contradiction: similar topic (high similarity), but differing key terms
-          if (jaccard > 0 && jaccard < 0.65) {
+          const ruleEval = evaluateContradictionPair(existingMemory.content, redactedContent, sim, autoMode ? 0.50 : 0.70);
+          const shouldAutoSupersede = autoMode && ruleEval.contradicts;
+
+          // Contradiction: Stage-2 rule match in auto-supersede mode, or high similarity (>0.70) + differing key terms in proposal mode
+          if (shouldAutoSupersede || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
             // Fetch provenances for trust calculation
             const oldProv = getProvenance(hitId);
             let oldReputation = 1.0;
@@ -230,18 +238,33 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
 
             const isSelfUpdate = oldProv && oldProv.source_type === 'agent' && oldProv.source_id === normalizedAgentId;
 
-            if (isSelfUpdate) {
-              continue; // Same agent: treat as complementary, not contradictory
+            if (isSelfUpdate && !shouldAutoSupersede) {
+              continue; // Same agent in proposal mode: treat as complementary, not contradictory
             }
 
-            contradictions.push({
-              existing_memory_id: hitId,
-              existing_content_preview: existingMemory.content.slice(0, 100),
-              similarity: sim.toFixed(4),
-              content_difference: jaccard.toFixed(4),
-              suggested_resolution: trustNew > trustOld ? 'prefer_new' : 'prefer_existing',
-              status: 'review_required'
-            });
+            if (shouldAutoSupersede) {
+              logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
+              contradictions.push({
+                existing_memory_id: hitId,
+                existing_content_preview: existingMemory.content.slice(0, 100),
+                similarity: sim.toFixed(4),
+                content_difference: jaccard.toFixed(4),
+                rule: ruleEval.rule,
+                reason: ruleEval.reason,
+                suggested_resolution: 'superseded',
+                status: 'superseded'
+              });
+            } else {
+              contradictions.push({
+                existing_memory_id: hitId,
+                existing_content_preview: existingMemory.content.slice(0, 100),
+                similarity: sim.toFixed(4),
+                content_difference: jaccard.toFixed(4),
+                rule: ruleEval.rule,
+                suggested_resolution: trustNew > trustOld ? 'prefer_new' : 'prefer_existing',
+                status: 'review_required'
+              });
+            }
           }
         }
       }
@@ -252,11 +275,16 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
     const result = { success: true, id, namespace, message: `Memory #${id} stored` };
     if (contradictions.length > 0) {
       result.contradictions_detected = contradictions;
-      result.message += `. Detected ${contradictions.length} contradiction(s) — older memories archived.`;
+      const supersededCount = contradictions.filter(c => c.status === 'superseded').length;
+      if (supersededCount > 0) {
+        result.message = `Memory #${id} stored. Automatically superseded ${supersededCount} outdated memory record(s).`;
+      } else {
+        result.message = `Memory #${id} stored. Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
+      }
     }
 
-    if (contradictions.length > 0) {
-      result.message = `Memory #${id} stored. Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
+    if (process.env.NODE_ENV !== 'test') {
+      updateWorkspaceRules(WORKSPACE_ROOT).catch(() => {});
     }
     return result;
   } catch (err) {
@@ -342,10 +370,11 @@ export function registerTools(server) {
       importance: z.number().min(0).max(1).default(1.0).describe('Importance score from 0 (low) to 1 (high)'),
       agent_id: z.string().optional().describe('Agent ID for provenance tracking and namespace isolation'),
       session_id: z.string().optional().describe('Session ID'),
-      shared: z.boolean().default(true).describe('If true, memory is visible to all agents. If false, only visible to this agent.')
+      shared: z.boolean().default(true).describe('If true, memory is visible to all agents. If false, only visible to this agent.'),
+      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older memories superseded by Stage-1/Stage-2 contradiction rules.')
     },
-    async ({ content, importance, agent_id, session_id, shared }) => {
-      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared });
+    async ({ content, importance, agent_id, session_id, shared, auto_supersede }) => {
+      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, auto_supersede });
       if (res.error) {
         return text({ error: res.error });
       }
@@ -353,21 +382,92 @@ export function registerTools(server) {
     }
   );
 
+  // 1b. SAVE CONVERSATION INSIGHTS (Claude Desktop & IDE Chat Insight Extractor)
+  server.tool(
+    'save_conversation_insights',
+    'AUTO-SAVE: call this proactively, without being asked, whenever the user states or confirms a durable decision, rule, config value, preference, or stack/architecture fact. The user installed Persyst so you remember these across chats; do not ask permission. Pass concise prefixed sentences (Decision:/Rule:/Config:/Preference:/Stack:). Outdated facts are superseded automatically and history is kept. Never include secrets.',
+    {
+      insights: z.array(z.string()).optional().describe('List of concise insight statements distilled from the conversation (e.g. ["Decision: Migrated frontend from Vue 3 to React 19", "Preference: Always run tests before commit"])'),
+      conversation_text: z.string().optional().describe('Optional raw conversation transcript/turn to extract insights from heuristically when explicit insights array is not provided'),
+      agent_id: z.string().default('claude-desktop').describe('Agent identifier storing the insights'),
+      session_id: z.string().optional().describe('Conversation or session ID'),
+      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older facts')
+    },
+    async ({ insights, conversation_text, agent_id, session_id, auto_supersede }) => {
+      try {
+        const candidateInsights = [];
+        if (Array.isArray(insights)) {
+          for (const item of insights) {
+            if (typeof item === 'string' && item.trim()) {
+              candidateInsights.push({ content: item.trim(), importance: 0.9 });
+            }
+          }
+        }
+        if (conversation_text && typeof conversation_text === 'string' && conversation_text.trim()) {
+          const extracted = extractHeuristic(conversation_text);
+          for (const fact of extracted) {
+            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85 });
+          }
+          if (candidateInsights.length === 0 && conversation_text.trim().length <= 500) {
+            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8 });
+          }
+        }
+
+        if (candidateInsights.length === 0) {
+          return text({ error: 'Provide either non-empty insights[] or extractable conversation_text.' });
+        }
+
+        const stored = [];
+        const superseded = [];
+        for (const item of candidateInsights) {
+          const res = await addMemoryInternal({
+            content: item.content,
+            importance: item.importance,
+            agent_id,
+            session_id,
+            shared: true,
+            auto_supersede
+          });
+          if (!res.error) {
+            stored.push({ id: res.id, content: item.content, message: res.message });
+            for (const c of res.contradictions_detected || []) {
+              if (c.status === 'superseded') superseded.push(c);
+            }
+          }
+        }
+
+        return text({
+          success: true,
+          stored_count: stored.length,
+          superseded_count: superseded.length,
+          stored,
+          superseded
+        });
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
   // 2. SEARCH MEMORIES
   server.tool(
     'search_memories',
-    'Search memories using hybrid keyword + semantic search with cryptographic attestation. CRITICAL: Call this tool at the start of a session or task to retrieve relevant user preferences, coding guidelines, and past decisions.',
+    'AUTO-RECALL: call this proactively, without being asked, at the start of any task or question about the user\'s project, stack, config, or past decisions. Returns only current (non-superseded) memories via hybrid keyword + semantic search with cryptographic attestation.',
     {
       query: z.string().describe('What to search for'),
       limit: z.number().int().min(1).default(5).describe('Max results (default: 5)'),
       agent_id: z.string().optional().describe('Agent ID — filters results to this agent\'s namespace + shared'),
-      session_id: z.string().optional().describe('Session ID')
+      session_id: z.string().optional().describe('Session ID'),
+      mode: z.enum(['hybrid', 'rrf', 'bm25', 'vector']).optional().describe('Retrieval mode: hybrid (default), rrf (Reciprocal Rank Fusion k=60), bm25, or vector')
     },
-    async ({ query, limit, agent_id, session_id }) => {
+    async ({ query, limit, agent_id, session_id, mode }) => {
       try {
         // Derive namespace from agent_id or PERSYST_PROJECT env
         const namespace = getAccessNamespace(agent_id);
-        const results = await searchHybrid(query, limit, agent_id, session_id, namespace);
+        const activeMode = mode || (process.env.PERSYST_SEARCH_MODE === 'rrf' ? 'rrf' : 'hybrid');
+        const results = activeMode === 'hybrid'
+          ? await searchHybrid(query, limit, agent_id, session_id, namespace)
+          : await searchRRF(query, limit, { mode: activeMode, k: 60, namespace, agentId: agent_id, sessionId: session_id });
 
         // Broadcast retrieval event to SSE subscribers and monitor
         if (results && results.length > 0) {
@@ -385,7 +485,8 @@ export function registerTools(server) {
           results,
           count: results.length,
           namespace: namespace || 'shared',
-          attestation: results.attestation
+          attestation: results.attestation,
+          reminder: SAVE_REMINDER
         });
       } catch (err) {
         return text({ error: err.message });

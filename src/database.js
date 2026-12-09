@@ -11,8 +11,8 @@
  * IMPORTANT: better-sqlite3 is SYNCHRONOUS. No async/await here.
  */
 
-import Database from 'better-sqlite3-multiple-ciphers';
 import * as sqliteVec from 'sqlite-vec';
+import { openSqliteConnection } from './sqlite-compat.js';
 import { compressFact } from './summarizer.js';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
@@ -150,38 +150,76 @@ function isPlaintextSqlite(path) {
   return header === 'SQLite format 3\u0000';
 }
 
+function isEncryptedSqliteFile(path) {
+  if (path === ':memory:' || !existsSync(path)) return false;
+  try {
+    return statSync(path).size >= 16 && !isPlaintextSqlite(path);
+  } catch (_) {
+    return false;
+  }
+}
+
 function openDatabase(path) {
+  const explicitEncryptionRequested = Boolean(
+    process.env.SCOPEKEEP_DB_KEY ||
+    process.env.SCOPEKEEP_DB_KEY_FILE ||
+    forceEncryptedTestDatabase
+  );
+  const existingEncryptedFile = isEncryptedSqliteFile(path);
+  const requireEncryption = explicitEncryptionRequested || existingEncryptedFile;
+
+  let fallbackReason = null;
+  let { connection, driver } = openSqliteConnection(path, {
+    requireEncryption,
+    onFallback(err) {
+      fallbackReason = err?.message || String(err);
+      logInfo(
+        `[scopekeep] Native SQLite addon ABI mismatch for Node ${process.version}; ` +
+        'using built-in node:sqlite fallback (encryption at rest disabled until native addon is rebuilt).'
+      );
+    }
+  });
+
+  if (driver === 'node:sqlite') {
+    return { connection, driver, encryptionEnabled: false, fallbackReason };
+  }
+
   const key = getDatabaseKey();
   const plaintext = DATABASE_ENCRYPTION_ENABLED && isPlaintextSqlite(path);
-  let connection = new Database(path);
 
-  if (!key) return connection;
+  if (!key) return { connection, driver, encryptionEnabled: false, fallbackReason: null };
 
   if (plaintext) {
     try { connection.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
     connection.pragma('journal_mode = DELETE');
     connection.pragma(`rekey='${key}'`);
     connection.close();
-    connection = new Database(path);
+    ({ connection } = openSqliteConnection(path, { allowNodeFallback: false }));
     logInfo('[scopekeep] Existing workspace database encrypted at rest.');
   }
 
   connection.pragma(`key='${key}'`);
   connection.prepare('SELECT count(*) AS count FROM sqlite_master').get();
-  return connection;
+  return { connection, driver, encryptionEnabled: true, fallbackReason: null };
 }
-
-export const DATABASE_ENCRYPTION_STATUS = Object.freeze({
-  enabled: DATABASE_ENCRYPTION_ENABLED,
-  key_source: process.env.SCOPEKEEP_DB_KEY ? 'environment' :
-    (process.env.SCOPEKEEP_DB_KEY_FILE ? 'configured-file' : 'workspace-key-file')
-});
 
 // ============================================================
 // INITIALIZE CONNECTION
 // ============================================================
 
-const db = openDatabase(DB_PATH);
+const openedDb = openDatabase(DB_PATH);
+const db = openedDb.connection;
+export const ACTIVE_SQLITE_DRIVER = openedDb.driver;
+
+export const DATABASE_ENCRYPTION_STATUS = Object.freeze({
+  enabled: openedDb.encryptionEnabled,
+  driver: openedDb.driver,
+  key_source: openedDb.encryptionEnabled
+    ? (process.env.SCOPEKEEP_DB_KEY ? 'environment' :
+      (process.env.SCOPEKEEP_DB_KEY_FILE ? 'configured-file' : 'workspace-key-file'))
+    : 'none',
+  ...(openedDb.fallbackReason ? { fallback_reason: 'native-abi-mismatch' } : {})
+});
 db.pragma('journal_mode = WAL');   // Better performance for concurrent reads
 db.pragma('foreign_keys = ON');    // Enforce referential integrity
 db.pragma('secure_delete = ON');   // Overwrite deleted content before pages are reused
@@ -1808,7 +1846,7 @@ export function purgeWorkspaceData({ workspaceId = WORKSPACE_ID, vacuum = true }
   db.exec('BEGIN IMMEDIATE');
   try {
     const deleteVector = db.prepare('DELETE FROM memories_vec WHERE rowid = ?');
-    for (const id of memoryIds) deleteVector.run(id);
+    for (const id of memoryIds) deleteVector.run(BigInt(id));
 
     db.prepare(`
       DELETE FROM contradictions

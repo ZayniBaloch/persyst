@@ -56,7 +56,7 @@ To complement the logical layers with physical software modularity, \figref{fig:
   \label{fig:package}
 \end{figure}
 
-\section{Data Representation [Diagram + Description]}\label{sec:datarep}
+\section{Data Representation}\label{sec:datarep}
 
 Persyst maps its information domain onto strongly structured domain objects persisted inside an embedded relational SQLite database. \figref{fig:class} presents the UML Class Diagram of the core engine, showing class attributes, visibility modifiers, typed operations, compositions (\texttt{McpStdioServer} owning \texttt{ToolRouter}; \texttt{MemoryRepository} managing \texttt{0..*} \texttt{MemoryRecord} instances), and directed associations across \texttt{SecretScanner}, \texttt{EmbeddingEngine}, \texttt{ContradictionDetector}, \texttt{HybridSearchEngine}, and \texttt{AttestationLedger}.
 
@@ -129,7 +129,7 @@ Post-fusion bi-temporal validity at any historical query instant $T$ is governed
   \label{eq:bitemporal}
 \end{equation}
 
-\section{Design Models [along with descriptions]}\label{sec:designmodels}
+\section{Design Models}\label{sec:designmodels}
 
 This section presents the behavioural design models that refine the analysis-level SSD into concrete internal object collaborations and lifecycle states.
 
@@ -146,7 +146,7 @@ This section presents the behavioural design models that refine the analysis-lev
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.92\textwidth,height=0.70\textheight,keepaspectratio]{state.pdf}
+  \includegraphics[width=0.94\textwidth,height=0.72\textheight,keepaspectratio]{state.pdf}
   \caption{UML state machine diagram of a bi-temporal \texttt{MemoryRecord} object}
   \label{fig:state}
 \end{figure}

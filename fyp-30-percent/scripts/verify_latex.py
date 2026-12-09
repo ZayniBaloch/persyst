@@ -71,6 +71,12 @@ def strip_comments(line: str) -> str:
 
 
 def check_class_integrity():
+    if not os.path.exists(TEMPLATE_ZIP):
+        for rel in ['styles/comsats-fyp.cls', 'styles/comsats-logo.jpg']:
+            cur_path = os.path.join(OVERLEAF_DIR, rel)
+            if not os.path.exists(cur_path):
+                errors.append(f'Missing required template file: {rel}')
+        return
     with zipfile.ZipFile(TEMPLATE_ZIP, 'r') as zf:
         for rel in ['styles/comsats-fyp.cls', 'styles/comsats-logo.jpg']:
             orig_hash = sha256_bytes(zf.read(rel))

@@ -62,7 +62,7 @@ METADATA_TEX = r"""%% ==========================================================
 \addstudent{Muhammad Rayan}{CIIT/FA23-BCS-078/ATD}
 \addstudent{Rehmatullah}{CIIT/FA23-BCS-101/ATD}
 
-\supervisor{Farman Ullah}
+\supervisor{Dr. Farman Ullah}
 \cosupervisor{}
 """
 
@@ -408,7 +408,7 @@ Persyst serves three distinct classes of interacting actors across daily develop
 
 \section{Use Case Diagram(s)}\label{sec:usecase}
 
-\figref{fig:usecase} presents the UML 2 use case diagram of Persyst. Primary actors---the \emph{AI Coding Agent} and the \emph{Developer / Evaluator}---appear on the left of the system boundary, whereas the external \emph{Git Repository} secondary system actor appears on the right. Storing a memory (\texttt{UC-01}) mandatorily invokes pre-write credential redaction and local 384-dimensional embedding via \guillemotleft include\guillemotright{} relationships, and conditionally triggers non-destructive interval closure (\emph{Supersede Conflicting Memory}) via an \guillemotleft extend\guillemotright{} arrow pointing from the extending use case to the base use case. Conversational insight capture (\texttt{UC-02}) includes \texttt{UC-01}, while hybrid RRF search (\texttt{UC-03}) includes Ed25519 cryptographic attestation signing. Developer and evaluator actors additionally trigger point-in-time reconstruction (\texttt{UC-04}), audit chain verification (\texttt{UC-05}), Git commit ingestion (\texttt{UC-06}), client setup, and benchmark execution.
+\figref{fig:usecase} presents the UML 2 use case diagram of Persyst. Primary actors---the \emph{AI Coding Agent} and the \emph{Developer / Evaluator}---appear on the left of the system boundary, whereas the external \emph{Git Repository} secondary system actor appears on the right. Storing a memory (\texttt{UC-01}) mandatorily invokes pre-write credential redaction and local 384-dimensional embedding via \guillemotleft include\guillemotright{} relationships, and conditionally triggers non-destructive interval closure (\emph{Supersede Conflicting Memory}) via an \guillemotleft extend\guillemotright{} arrow pointing from the extending use case to the base use case. Conversational insight capture (\texttt{UC-02}) includes \texttt{UC-01}, while hybrid RRF search (\texttt{UC-03}) includes Ed25519 cryptographic attestation signing. Developer and evaluator actors additionally trigger point-in-time reconstruction (\texttt{UC-04}), memory history and diff tracing (\texttt{UC-05}), audit chain verification (\texttt{UC-06}), Git commit ingestion (\texttt{UC-07}), and 3-mode benchmark execution (\texttt{UC-08}).
 
 \begin{figure}[H]
   \centering
@@ -462,18 +462,18 @@ The twelve feature-level functional requirements derived from Mock-ups \texttt{M
   \centering
   \caption{Functional requirements for Modules M1 and M2 (storage, audit, and retrieval)}
   \label{tab:fr-m12}
-  \small
+  \footnotesize
   \begin{tabular}{|L{3.0cm}|L{6.4cm}|L{4.4cm}|}
     \hline
     \textbf{Feature (mockup, element)} & \textbf{Functional requirement (ID: statement)} & \textbf{Business rule} \\ \hline
-    Store memory (M1, 2) & FR1.1: The system shall persist memory text, namespace, provenance, 384-dim vector, and bi-temporal timestamps (\texttt{valid\_from}, \texttt{valid\_until}, \texttt{assertion\_time}) in encrypted SQLite. & Content length must be 1--10,000 characters; new active facts initialize \texttt{valid\_until} to \texttt{NULL}. \\ \hline
-    Secret redaction guard (M1, 2) & FR1.2: The system shall scan incoming memory text and redact API keys, bearer tokens, JWTs, database URLs, and PEM private keys before persistence. & Raw secret substrings shall never be stored in \texttt{memories} or \texttt{memories\_fts}. \\ \hline
-    Save conversation insights (M1, 2) & FR1.3: The system shall extract and store durable decisions, rules, config values, and preferences from chats via \texttt{save\_conversation\_\allowbreak insights}. & Exact duplicate text in the same namespace boosts importance instead of creating duplicate rows. \\ \hline
-    Signed retrieval attestation (M1, 4; M2, 4) & FR1.4: The system shall sign every retrieval result set using Ed25519 linked to the prior SHA-256 hash, and \texttt{verify\_attestation} shall detect tampering. & Query strings are SHA-256 hashed by default unless plain query logging is explicitly enabled. \\ \hline
-    Lexical BM25 search (M3, 3) & FR2.1: The system shall index memory text in SQLite FTS5 with the Porter stemmer and rank exact identifier and keyword matches using BM25. & Special SQL or FTS5 syntax characters in queries shall be sanitized safely without raising runtime errors. \\ \hline
-    Dense vector search (M3, 3) & FR2.2: The system shall embed queries locally into 384-dim \texttt{all-MiniLM-L6-v2} vectors and retrieve top-$k$ neighbours via \texttt{sqlite-vec}. & If ONNX model files are unavailable offline, deterministic hash embeddings provide fallback continuity. \\ \hline
-    Reciprocal Rank Fusion (M1, 3; M3, 3) & FR2.3: The system shall merge independent BM25 and vector ranked lists via Reciprocal Rank Fusion ($k = 60$) prior to temporal validity filtering. & Both rankers execute over the workspace corpus before post-fusion temporal filtering is applied. \\ \hline
-    Temporal validity filter (M1, 3; M2, 3) & FR2.4: The system shall return only records with \texttt{valid\_until IS NULL} by default and reconstruct historical state at timestamp $T$ via \texttt{get\_memories\_as\_of}. & A record is valid at $T$ if and only if \texttt{valid\_from} $\le T <$ \texttt{valid\_until} and \texttt{assertion\_time} $\le T$. \\ \hline
+    Store memory (M1, 2) & FR-01: The system shall persist memory text, namespace, provenance, 384-dim vector, and bi-temporal timestamps (\texttt{valid\_from}, \texttt{valid\_until}, \texttt{assertion\_time}) in encrypted SQLite. & Content length must be 1--10,000 characters; new active facts initialize \texttt{valid\_until} to \texttt{NULL}. \\ \hline
+    Secret redaction guard (M1, 2) & FR-02: The system shall scan incoming memory text and redact API keys, bearer tokens, JWTs, database URLs, and PEM private keys before persistence. & Raw secret substrings shall never be stored in \texttt{memories} or \texttt{memories\_fts}. \\ \hline
+    Save conversation insights (M1, 2) & FR-03: The system shall extract and store durable decisions, rules, config values, and preferences from chats via \texttt{save\_conversation\_\allowbreak insights}. & Exact duplicate text in the same namespace boosts importance instead of creating duplicate rows. \\ \hline
+    Signed retrieval attestation (M1, 4; M2, 4) & FR-04: The system shall sign every retrieval result set using Ed25519 linked to the prior SHA-256 hash, and \texttt{verify\_attestation} shall detect tampering. & Query strings are SHA-256 hashed by default unless plain query logging is explicitly enabled. \\ \hline
+    Lexical BM25 search (M3, 3) & FR-05: The system shall index memory text in SQLite FTS5 with the Porter stemmer and rank exact identifier and keyword matches using BM25. & Special SQL or FTS5 syntax characters in queries shall be sanitized safely without raising runtime errors. \\ \hline
+    Dense vector search (M3, 3) & FR-06: The system shall embed queries locally into 384-dim \texttt{all-MiniLM-L6-v2} vectors and retrieve top-$k$ neighbours via \texttt{sqlite-vec}. & If ONNX model files are unavailable offline, deterministic hash embeddings provide fallback continuity. \\ \hline
+    Reciprocal Rank Fusion (M1, 3; M3, 3) & FR-07: The system shall merge independent BM25 and vector ranked lists via Reciprocal Rank Fusion ($k = 60$) prior to temporal validity filtering. & Both rankers execute over the workspace corpus before post-fusion temporal filtering is applied. \\ \hline
+    Temporal validity filter (M1, 3; M2, 3) & FR-08: The system shall return only records with \texttt{valid\_until IS NULL} by default and reconstruct historical state at timestamp $T$ via \texttt{get\_memories\_as\_of}. & A record is valid at $T$ if and only if \texttt{valid\_from} $\le T <$ \texttt{valid\_until} and \texttt{assertion\_time} $\le T$. \\ \hline
   \end{tabular}
 \end{table}
 
@@ -481,14 +481,14 @@ The twelve feature-level functional requirements derived from Mock-ups \texttt{M
   \centering
   \caption{Functional requirements for Modules M3 and M4 (supersession, setup, and evaluation)}
   \label{tab:fr-m34}
-  \small
+  \footnotesize
   \begin{tabular}{|L{3.0cm}|L{6.4cm}|L{4.4cm}|}
     \hline
     \textbf{Feature (mockup, element)} & \textbf{Functional requirement (ID: statement)} & \textbf{Business rule} \\ \hline
-    Two-stage supersession (M1, 2; M2, 2) & FR3.1: The system shall inspect top-20 vector neighbours and automatically close \texttt{valid\_until} on superseded facts when Stage-2 conflict rules match. & Elaborations (high token subset without polarity flip or slot conflict) shall remain active alongside the original fact. \\ \hline
-    Lineage and history diffs (M2, 2) & FR3.2: The system shall expose complete supersession and update version chains with token-level diffs via \texttt{get\_memory\_history}. & Superseded rows are never deleted by supersession; \texttt{contradictions} logs \texttt{old\_id}, \texttt{new\_id}, and \texttt{reason}. \\ \hline
-    Client setup and isolation (M1, 1; M2, 1; M3, 1) & FR4.1: The system shall configure MCP entries for Claude Desktop, VS Code, Cursor, Claude Code, and Antigravity via \texttt{init} and check health via \texttt{doctor}. & Workspace boundaries are isolated by SHA-256 hash of the canonical repository root path. \\ \hline
-    Express.js benchmark runner (M3, 2--3) & FR4.2: The system shall ingest pinned Git commit corpora and evaluate BM25-only, vector-only, and hybrid RRF modes on Recall@$k$, MRR@$k$, leakage, and latency. & Detector threshold tuning is restricted to the 30\% development split while the 70\% test split stays frozen. \\ \hline
+    Two-stage supersession (M1, 2; M2, 2) & FR-09: The system shall inspect top-20 vector neighbours and automatically close \texttt{valid\_until} on superseded facts when Stage-2 conflict rules match. & Elaborations (high token subset without polarity flip or slot conflict) shall remain active alongside the original fact. \\ \hline
+    Lineage and history diffs (M2, 2) & FR-10: The system shall expose complete supersession and update version chains with token-level diffs via \texttt{get\_memory\_history}. & Superseded rows are never deleted by supersession; \texttt{contradictions} logs \texttt{old\_id}, \texttt{new\_id}, and \texttt{reason}. \\ \hline
+    Client setup and isolation (M1, 1; M2, 1; M3, 1) & FR-11: The system shall configure MCP entries for Claude Desktop, VS Code, Cursor, Claude Code, and Antigravity via \texttt{init} and check health via \texttt{doctor}. & Workspace boundaries are isolated by SHA-256 hash of the canonical repository root path. \\ \hline
+    Express.js benchmark runner (M3, 2--3) & FR-12: The system shall ingest pinned Git commit corpora and evaluate BM25-only, vector-only, and hybrid RRF modes on Recall@$k$, MRR@$k$, leakage, and latency. & Detector threshold tuning is restricted to the 30\% development split while the 70\% test split stays frozen. \\ \hline
   \end{tabular}
 \end{table}
 
@@ -565,12 +565,12 @@ Every non-functional quality attribute of Persyst is specified as a measurable, 
     \hline
     \textbf{ID} & \textbf{Category} & \textbf{Requirement} \\ \hline
     NFR-01 & Performance & Median end-to-end hybrid RRF query latency (excluding one-time cold ONNX load) shall target $\le 15$~ms on laptop CPU for workspaces up to 1,000 memories. \\ \hline
-    NFR-02 & Performance & Peak resident memory usage of the Node.js MCP server process shall remain $\le 300$~MB during normal interactive Claude Desktop or IDE operation. \\ \hline
+    NFR-02 & Efficiency & Peak resident memory usage of the Node.js MCP server process shall remain $\le 300$~MB during normal interactive Claude Desktop or IDE operation without a GPU. \\ \hline
     NFR-03 & Security & Workspace SQLite databases shall be encrypted at rest using AES-256 (SQLCipher) by default with key file permissions restricted to \texttt{0600} on POSIX systems. \\ \hline
-    NFR-04 & Security & The server shall perform zero network egress during runtime memory storage and retrieval unless explicitly overridden. \\ \hline
+    NFR-04 & Privacy & The server shall perform zero network egress during runtime memory storage and retrieval unless explicitly overridden. \\ \hline
     NFR-05 & Security & The credential scanner shall achieve 100\% redaction across all 18 seeded secret patterns (OpenAI, GitHub PAT, AWS, JWT, PEM, database URLs) prior to persistence. \\ \hline
-    NFR-06 & Security & Any single-byte modification to a stored memory hash or attestation row shall be detected with 100\% accuracy by \texttt{verify\_attestation}. \\ \hline
-    NFR-07 & Reliability & All multi-table writes (\texttt{memories}, \texttt{memories\_fts}, \texttt{memories\_vec}, \texttt{contradictions}) shall preserve ACID consistency under SQLite WAL mode with zero corrupted rows on process shutdown. \\ \hline
+    NFR-06 & Integrity & Any single-byte modification to a stored memory hash or attestation row shall be detected with 100\% accuracy by \texttt{verify\_attestation}. \\ \hline
+    NFR-07 & Reliability & All multi-table writes (\texttt{memories}, \texttt{memories\_fts}, \texttt{memories\_vec}, \texttt{contradictions}) shall preserve ACID consistency under SQLite WAL mode with zero corruption and deterministic offline fallback continuity. \\ \hline
     NFR-08 & Usability & A developer unfamiliar with the codebase shall configure Persyst in Claude Desktop or VS Code in $\le 2$ CLI commands (\texttt{init} and \texttt{doctor}) within 5 minutes. \\ \hline
     NFR-09 & Maintainability & Automated sequential regression tests (\texttt{npm test}, 33+ test cases across 32+ test files) shall execute deterministically via one command across Linux, macOS, and Windows. \\ \hline
     NFR-10 & Reproducibility & The Express.js benchmark shall reproduce identical development/test splits and metric tables from a pinned commit hash and fixed random seed in one command. \\ \hline
@@ -677,7 +677,7 @@ To complement the logical layers with physical software modularity, \figref{fig:
   \label{fig:package}
 \end{figure}
 
-\section{Data Representation [Diagram + Description]}\label{sec:datarep}
+\section{Data Representation}\label{sec:datarep}
 
 Persyst maps its information domain onto strongly structured domain objects persisted inside an embedded relational SQLite database. \figref{fig:class} presents the UML Class Diagram of the core engine, showing class attributes, visibility modifiers, typed operations, compositions (\texttt{McpStdioServer} owning \texttt{ToolRouter}; \texttt{MemoryRepository} managing \texttt{0..*} \texttt{MemoryRecord} instances), and directed associations across \texttt{SecretScanner}, \texttt{EmbeddingEngine}, \texttt{ContradictionDetector}, \texttt{HybridSearchEngine}, and \texttt{AttestationLedger}.
 
@@ -750,7 +750,7 @@ Post-fusion bi-temporal validity at any historical query instant $T$ is governed
   \label{eq:bitemporal}
 \end{equation}
 
-\section{Design Models [along with descriptions]}\label{sec:designmodels}
+\section{Design Models}\label{sec:designmodels}
 
 This section presents the behavioural design models that refine the analysis-level SSD into concrete internal object collaborations and lifecycle states.
 
@@ -767,7 +767,7 @@ This section presents the behavioural design models that refine the analysis-lev
 
 \begin{figure}[H]
   \centering
-  \includegraphics[width=0.92\textwidth,height=0.70\textheight,keepaspectratio]{state.pdf}
+  \includegraphics[width=0.94\textwidth,height=0.72\textheight,keepaspectratio]{state.pdf}
   \caption{UML state machine diagram of a bi-temporal \texttt{MemoryRecord} object}
   \label{fig:state}
 \end{figure}
@@ -1268,20 +1268,35 @@ REFERENCES_BIB = r"""% =========================================================
 
 
 def build_overleaf_project():
+    # Preserve untouched official template assets (styles/comsats-fyp.cls, styles/comsats-logo.jpg, README.md)
+    preserved = {}
+    for rel in ['styles/comsats-fyp.cls', 'styles/comsats-logo.jpg', 'README.md']:
+        p = os.path.join(OVERLEAF_DIR, rel)
+        if os.path.exists(p):
+            with open(p, 'rb') as f:
+                preserved[rel] = f.read()
+
     if os.path.exists(OVERLEAF_DIR):
         shutil.rmtree(OVERLEAF_DIR)
-    os.makedirs(OVERLEAF_DIR, exist_ok=True)
+    for sub in ['figures', 'metadata', 'sections', 'styles']:
+        os.makedirs(os.path.join(OVERLEAF_DIR, sub), exist_ok=True)
 
-    # Extract official COMSATS template preserving styles/comsats-fyp.cls & styles/comsats-logo.jpg untouched
-    with zipfile.ZipFile(TEMPLATE_ZIP, 'r') as zf:
-        zf.extractall(OVERLEAF_DIR)
+    if len(preserved) >= 2:
+        for rel, data in preserved.items():
+            with open(os.path.join(OVERLEAF_DIR, rel), 'wb') as f:
+                f.write(data)
+    elif os.path.exists(TEMPLATE_ZIP):
+        with zipfile.ZipFile(TEMPLATE_ZIP, 'r') as zf:
+            zf.extractall(OVERLEAF_DIR)
+    else:
+        raise FileNotFoundError('COMSATS styles/comsats-fyp.cls not found in overleaf-report/ or TEMPLATE_ZIP')
 
     # Remove unused sample-figure.jpg from figures/
     sample_fig = os.path.join(OVERLEAF_DIR, 'figures', 'sample-figure.jpg')
     if os.path.exists(sample_fig):
         os.remove(sample_fig)
 
-    # Copy all 16 vector PDF + 300-DPI PNG figures into figures/
+    # Copy all 16 vector PDF + high-DPI PNG figures into figures/
     for fname in sorted(os.listdir(FIG_DIR)):
         if fname.endswith('.pdf') or fname.endswith('.png'):
             shutil.copy2(os.path.join(FIG_DIR, fname), os.path.join(OVERLEAF_DIR, 'figures', fname))

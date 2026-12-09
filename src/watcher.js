@@ -10,7 +10,7 @@ import { join, resolve } from 'path';
 import { homedir } from 'os';
 import { existsSync, readFileSync, writeFileSync, readdirSync, statSync, openSync, readSync, closeSync } from 'fs';
 import { createHash } from 'crypto';
-import Database from 'better-sqlite3-multiple-ciphers';
+import { openSqliteConnection } from './sqlite-compat.js';
 import {
   getWatchPosition,
   upsertWatchPosition,
@@ -263,7 +263,7 @@ async function processVscodeVscdb(filePath) {
   try {
     let dbVsc;
     try {
-      dbVsc = new Database(filePath, { readonly: true });
+      ({ connection: dbVsc } = openSqliteConnection(filePath, { readonly: true }));
     } catch (_) {
       return 0;
     }

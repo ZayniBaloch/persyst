@@ -9,6 +9,7 @@ import db, {
   WORKSPACE_ROOT,
   closeDatabase
 } from '../src/database.js';
+import { computeWorkspaceSavings } from '../src/metrics.js';
 
 function nodeVersionSupported() {
   const [major, minor] = process.versions.node.split('.').map(Number);
@@ -77,6 +78,10 @@ export function runStatus() {
     console.log(`Database:     ${status.database}`);
     console.log(`Encryption:   ${status.database_encryption.enabled ? `enabled (${status.database_encryption.key_source})` : 'disabled'}`);
     console.log(`Memories:     ${status.memories.active} active, ${status.memories.archived} archived`);
+    try {
+      const roi = computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT });
+      console.log(`Token ROI:    ${roi.verdict_label} (${roi.retrieval.combined_saved_tokens.toLocaleString('en-US')} tok saved · rules ${roi.rules_context.injected_tokens} tok/turn)`);
+    } catch (_) {}
     console.log(`Capture:      ${status.capture}`);
     console.log(`HTTP gateway: ${status.http_gateway}`);
     console.log(`VS Code MCP:  ${status.vscode.configured ? 'configured' : `not configured (${status.vscode.reason})`}`);

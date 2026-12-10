@@ -123,6 +123,9 @@ if (subcommand === 'daemon') {
   const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
   if (subcommand === 'doctor') runDoctor();
   else runStatus();
+} else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
+  const { runSavings } = await import('./bin/savings.js');
+  await runSavings(process.argv.slice(3));
 } else if (subcommand === 'uninstall') {
   const { runUninstall } = await import('./bin/uninstall.js');
   runUninstall();

@@ -9,6 +9,7 @@ into both lossless vector .pdf (for Overleaf LaTeX) and 3x high-DPI .png (for PP
 
 import html
 import os
+import re
 import subprocess
 
 OUT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', 'figures'))
@@ -320,6 +321,159 @@ class SvgCanvas:
             + "\n</svg>\n"
         )
 
+    @staticmethod
+    def _to_colorless_svg(svg_str: str, name: str) -> str:
+        """Convert PPTX SVG strictly to crisp, publication-grade colorless monochrome (R == G == B)."""
+        # Update color-referring legend copy on UML Use Case diagram for colorless mode
+        if name == "usecase":
+            svg_str = svg_str.replace(
+                "\u2022 Blue: Primary use cases",
+                "\u2022 Solid line: Actor association",
+            ).replace(
+                "\u2022 Teal (\u00abinclude\u00bb): Mandatory sub-steps",
+                "\u2022 Dashed \u00abinclude\u00bb: Mandatory sub-step",
+            ).replace(
+                "\u2022 Amber (\u00abextend\u00bb): Conditional conflict",
+                "\u2022 Dashed \u00abextend\u00bb: Conditional conflict",
+            )
+
+        if name == "gantt":
+            # Progressive high-contrast neutral grayscale steps (10% -> 30% -> 60% -> 100%)
+            color_map = {
+                "#14532D": "#6E6E6E",  # 10% Done
+                "#0B5D56": "#4A4A4A",  # 30% Done
+                "#9A3412": "#2B2B2B",  # 60% Next
+                "#142B55": "#0D0D0D",  # 100% Final
+                "#B91C1C": "#0D0D0D",  # 100% Final gate
+                "#0D1E3D": "#000000",
+                "#020617": "#000000",
+                "#1E293B": "#262626",
+                "#334155": "#404040",
+                "#94A3B8": "#888888",
+                "#E2E8F0": "#DCDCDC",
+                "#F4F7FB": "#F5F5F5",
+                "#FFFFFF": "#FFFFFF",
+            }
+        elif name.startswith("mockup-"):
+            # Crisp neutral monochrome dark UI / terminal mockups (zero hue, high readability)
+            color_map = {
+                "#FFFFFF": "#FFFFFF",
+                "#F8FAFC": "#FFFFFF",
+                "#F1F5F9": "#FFFFFF",
+                "#ECFDF5": "#F2F2F2",
+                "#E2E8F0": "#E5E5E5",
+                "#CBD5E1": "#CCCCCC",
+                "#94A3B8": "#A6A6A6",
+                # Syntax / highlight text -> crisp white & silver
+                "#60A5FA": "#FFFFFF",
+                "#93C5FD": "#F0F0F0",
+                "#FBBF24": "#FFFFFF",
+                "#6EE7B7": "#E8E8E8",
+                "#5EEAD4": "#E0E0E0",
+                "#34D399": "#E0E0E0",
+                "#A7F3D0": "#E8E8E8",
+                # Stale / excluded warning lines -> distinct muted gray
+                "#FCA5A5": "#B0B0B0",
+                "#F87171": "#A6A6A6",
+                # Window & panel surfaces -> pure neutral dark charcoal
+                "#0D1320": "#121212",
+                "#091B16": "#141414",
+                "#0D1729": "#141414",
+                "#0D2926": "#181818",
+                "#111928": "#1A1A1A",
+                "#11323A": "#262626",
+                "#121B2B": "#1C1C1C",
+                "#13203A": "#1E1E1E",
+                "#0F261F": "#1E1E1E",
+                "#151F30": "#202020",
+                "#162033": "#222222",
+                "#162133": "#1E1E1E",
+                "#182336": "#2C2C2C",
+                "#1E293B": "#2B2B2B",
+                # Borders -> crisp neutral grays
+                "#263348": "#4A4A4A",
+                "#293548": "#525252",
+                "#334155": "#5C5C5C",
+                "#1E3A5F": "#595959",
+                "#1F8A7D": "#7A7A7A",
+                "#3B82F6": "#8C8C8C",
+                "#2E8540": "#7A7A7A",
+                # Traffic light window dots -> neutral grayscale
+                "#FF5F56": "#666666",
+                "#FFBD2E": "#8C8C8C",
+                "#27C93F": "#B3B3B3",
+                # Numbered callout badges -> crisp black with white ring
+                "#B91C1C": "#000000",
+            }
+        else:
+            # Classic crisp academic colorless UML / ERD / Architecture palette
+            color_map = {
+                "#FFFFFF": "#FFFFFF",
+                # Subtle page / container backgrounds
+                "#FAFBFD": "#F8F8F8",
+                "#F8FAFC": "#F8F8F8",
+                "#F8FFFE": "#F8F8F8",
+                "#FFFDF7": "#F6F6F6",
+                "#F4F7FB": "#F6F6F6",
+                "#F4FBF9": "#F6F6F6",
+                # Pastel element fills -> clean soft light gray (preserves headers, ovals, badges, notes)
+                "#EBF3FF": "#F2F2F2",
+                "#E6EFFA": "#F0F0F0",
+                "#E6FAF5": "#F2F2F2",
+                "#FEF6E4": "#F2F2F2",
+                "#E9FBF0": "#F2F2F2",
+                "#FEECEC": "#F2F2F2",
+                "#F1EDFF": "#F2F2F2",
+                "#EDE9FE": "#F2F2F2",
+                "#FEF3C7": "#F2F2F2",
+                "#ECFDF5": "#F2F2F2",
+                # Mid-light fills (3D cube faces, folded note corner, dividers)
+                "#E9EEF5": "#E8E8E8",
+                "#E2E8F0": "#E5E5E5",
+                "#DCE6F5": "#E6E6E6",
+                "#DBEAFE": "#E6E6E6",
+                "#CCFBF1": "#E6E6E6",
+                "#DCFCE7": "#E6E6E6",
+                "#F6E5B2": "#D9D9D9",
+                "#CBD5E1": "#D4D4D4",
+                "#C4D4EC": "#D4D4D4",
+                "#BFDBFE": "#D4D4D4",
+                "#99F6E4": "#D4D4D4",
+                "#BBF7D0": "#D4D4D4",
+                "#FDE68A": "#D4D4D4",
+                "#94A3B8": "#808080",
+                # Dark strokes, headers, text, and arrows -> crisp black & deep charcoal
+                "#020617": "#000000",
+                "#0D1E3D": "#000000",
+                "#142B55": "#1A1A1A",
+                "#1E40AF": "#1A1A1A",
+                "#1D4ED8": "#1A1A1A",
+                "#4C1D95": "#1A1A1A",
+                "#6D28D9": "#1A1A1A",
+                "#0B5D56": "#2B2B2B",
+                "#0F766E": "#2B2B2B",
+                "#14532D": "#2B2B2B",
+                "#15803D": "#2B2B2B",
+                "#9A3412": "#383838",
+                "#B45309": "#383838",
+                "#B91C1C": "#262626",
+                "#5C4408": "#1A1A1A",
+                "#1E293B": "#262626",
+                "#334155": "#404040",
+            }
+
+        def repl(match: re.Match) -> str:
+            hx = match.group(0).upper()
+            if hx in color_map:
+                return color_map[hx]
+            r = int(hx[1:3], 16)
+            g = int(hx[3:5], 16)
+            b = int(hx[5:7], 16)
+            y = round(0.2126 * r + 0.7152 * g + 0.0722 * b)
+            return f"#{y:02X}{y:02X}{y:02X}"
+
+        return re.sub(r"#[0-9A-Fa-f]{6}\b", repl, svg_str)
+
     def render(self, name: str):
         from PIL import Image, ImageChops
 
@@ -333,13 +487,13 @@ class SvgCanvas:
         subprocess.run(["rsvg-convert", "-z", "4", "-f", "png", svg_path, "-o", png_path], check=True)
         os.remove(svg_path)
 
-        # 2. PPTX-ready tight-cropped pure-vector SVG (path-outlined via pdftocairo) + 4x crisp PNG
+        # 2. PPTX-ready tight-cropped colorless pure-vector SVG (path-outlined via pdftocairo) + 4x crisp PNG
         # Keep banner only for Gantt (slide title is just "Gantt Chart"); strip redundant banner on all other slides!
         keep_pptx_banner = (name == "gantt")
         tmp_svg = os.path.join(PPTX_FIG_DIR, f"{name}_raw.svg")
         tmp_png = os.path.join(PPTX_FIG_DIR, f"{name}_probe.png")
         with open(tmp_svg, "w", encoding="utf-8") as f:
-            f.write(self._build_svg(0, 0, self.w, self.h, include_banner=keep_pptx_banner))
+            f.write(self._to_colorless_svg(self._build_svg(0, 0, self.w, self.h, include_banner=keep_pptx_banner), name))
         subprocess.run(["rsvg-convert", "-z", "1", "-f", "png", tmp_svg, "-o", tmp_png], check=True)
 
         with Image.open(tmp_png).convert("RGB") as im:
@@ -364,13 +518,13 @@ class SvgCanvas:
         pptx_svg = os.path.join(PPTX_FIG_DIR, f"{name}.svg")
         pptx_png = os.path.join(PPTX_FIG_DIR, f"{name}.png")
         with open(pptx_src_svg, "w", encoding="utf-8") as f:
-            f.write(self._build_svg(x0, y0, vw, vh, include_banner=keep_pptx_banner))
+            f.write(self._to_colorless_svg(self._build_svg(x0, y0, vw, vh, include_banner=keep_pptx_banner), name))
         subprocess.run(["rsvg-convert", "-f", "pdf", pptx_src_svg, "-o", pptx_pdf], check=True)
         subprocess.run(["pdftocairo", "-svg", pptx_pdf, pptx_svg], check=True)
         subprocess.run(["rsvg-convert", "-z", "4", "-f", "png", pptx_src_svg, "-o", pptx_png], check=True)
         os.remove(pptx_src_svg)
         os.remove(pptx_pdf)
-        print(f"[OK] Generated {name} (report {self.w}x{self.h} | pptx tight {vw}x{vh} vector+4x PNG)")
+        print(f"[OK] Generated {name} (report {self.w}x{self.h} | pptx colorless tight {vw}x{vh} vector+4x PNG)")
 
 
 # ===========================================================================
@@ -691,7 +845,7 @@ def build_sequence():
 # 4. UML 2.5 SWIMLANE ACTIVITY DIAGRAM (activity) — 100% Orthogonal Routing
 # ===========================================================================
 def build_activity():
-    c = SvgCanvas(1040, 820)
+    c = SvgCanvas(1040, 868)
     c.title_banner(
         "UML Activity Diagram — Hybrid RRF Retrieval & Bi-Temporal Filtering",
         "100% orthogonal UML 2.5 swimlanes showing parallel BM25 + MiniLM execution, RRF fusion, validity branch, and signing"
@@ -699,7 +853,7 @@ def build_activity():
 
     # 3 Swimlanes
     top = 68
-    bot = 794
+    bot = 846
     lanes = [
         ("AI Coding Agent", "(Claude Desktop / IDE)", 24,  284, "#F8FAFC"),
         ("Persyst MCP Server", "(RRF & Temporal Pipeline)", 308, 376, "#F4FBF9"),
@@ -736,61 +890,61 @@ def build_activity():
 
     # A2: Parse & Sanitize
     action(l2, 212, 252, 56, ["Parse & Sanitize FTS5 Query", "Enforce Canonical Workspace ID"], TEAL_LIGHT, TEAL)
-    c.line(l2, 240, l2, 272, stroke=NAVY, sw=1.7, m_end="arr-navy")
 
-    # UML FORK BAR (Lane 2 -> splits orthogonally into Lane 3 parallel branches)
-    fork_y = 276
+    # UML FORK BAR (Single clean incoming flow into TOP center of horizontal fork bar)
+    fork_y = 282
+    c.polyline([(l2, 240), (l2, 258), (l3, 258), (l3, fork_y - 4)], stroke=NAVY, sw=1.7, m_end="arr-navy")
     c.rect(l3 - 130, fork_y - 3, 260, 6, fill=INK, stroke=INK, sw=1, rx=2)
-    c.polyline([(l2, 240), (l2, fork_y), (l3 - 130, fork_y)], stroke=NAVY, sw=1.7)
 
     # Parallel Branch 1 (Left in Lane 3) & Branch 2 (Right in Lane 3)
     b1x, b2x = 766, 934
-    c.line(b1x, fork_y + 3, b1x, 314, stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.line(b2x, fork_y + 3, b2x, 314, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.line(b1x, fork_y + 3, b1x, 316, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.line(b2x, fork_y + 3, b2x, 316, stroke=NAVY, sw=1.7, m_end="arr-navy")
 
-    action(b1x, 352, 148, 72, ["Execute FTS5", "BM25 Search", "(Porter Stemmer)"], AMBER_LIGHT, AMBER)
-    action(b2x, 352, 148, 72, ["Embed Query", "(MiniLM 384-d)", "& sqlite-vec KNN"], AMBER_LIGHT, AMBER)
+    action(b1x, 354, 148, 72, ["Execute FTS5", "BM25 Search", "(Porter Stemmer)"], AMBER_LIGHT, AMBER)
+    action(b2x, 354, 148, 72, ["Embed Query", "(MiniLM 384-d)", "& sqlite-vec KNN"], AMBER_LIGHT, AMBER)
 
-    # UML JOIN BAR (Lane 3 -> orthogonally back to Lane 2)
-    join_y = 422
-    c.line(b1x, 388, b1x, join_y - 3, stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.line(b2x, 388, b2x, join_y - 3, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    # UML JOIN BAR (Single clean outgoing flow leaving BOTTOM center of horizontal join bar)
+    join_y = 424
+    c.line(b1x, 390, b1x, join_y - 3, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.line(b2x, 390, b2x, join_y - 3, stroke=NAVY, sw=1.7, m_end="arr-navy")
     c.rect(l3 - 130, join_y - 3, 260, 6, fill=INK, stroke=INK, sw=1, rx=2)
 
     # Join -> RRF Fusion (Lane 2)
-    c.polyline([(l3 - 130, join_y), (l2, join_y), (l2, 448)], stroke=NAVY, sw=1.7, m_end="arr-navy")
-    action(l2, 480, 276, 60, ["Reciprocal Rank Fusion (k = 60)", "score(d) = \u03a3 1 / (60 + rank_m(d))"], TEAL_LIGHT, TEAL)
+    c.polyline([(l3, join_y + 3), (l3, 440), (l2, 440), (l2, 452)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    action(l2, 484, 276, 60, ["Reciprocal Rank Fusion (k = 60)", "score(d) = \u03a3 1 / (60 + rank_m(d))"], TEAL_LIGHT, TEAL)
 
     # RRF -> Decision Diamond
-    c.line(l2, 510, l2, 536, stroke=NAVY, sw=1.7, m_end="arr-navy")
-    diamond(l2, 570, 128, 66, ["as_of T", "supplied?"])
+    c.line(l2, 514, l2, 538, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    diamond(l2, 572, 128, 66, ["as_of T", "supplied?"])
 
     # Decision branches (100% orthogonal!)
     f1x, f2x = 404, 588
-    c.polyline([(l2 - 64, 570), (f1x, 570), (f1x, 616)], stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.pill_label(404, 556, "[no: current]", size=9.6, fill=TEAL, bg="#F4FBF9", pad_x=4, pad_y=1)
+    c.polyline([(l2 - 64, 572), (f1x, 572), (f1x, 618)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.pill_label(404, 558, "[no: current]", size=9.6, fill=TEAL, bg="#F4FBF9", pad_x=4, pad_y=1)
 
-    c.polyline([(l2 + 64, 570), (f2x, 570), (f2x, 616)], stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.pill_label(588, 556, "[yes: historical]", size=9.6, fill=AMBER, bg="#F4FBF9", pad_x=4, pad_y=1)
+    c.polyline([(l2 + 64, 572), (f2x, 572), (f2x, 618)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.pill_label(588, 558, "[yes: historical]", size=9.6, fill=AMBER, bg="#F4FBF9", pad_x=4, pad_y=1)
 
-    action(f1x, 650, 166, 64, ["Filter Current State", "valid_until IS NULL"], GREEN_LIGHT, GREEN)
-    action(f2x, 650, 166, 64, ["Filter As-Of Time T", "valid_from \u2264 T < until"], GREEN_LIGHT, GREEN)
+    action(f1x, 650, 166, 60, ["Filter Current State", "valid_until IS NULL"], GREEN_LIGHT, GREEN)
+    action(f2x, 650, 166, 60, ["Filter As-Of Time T", "valid_from \u2264 T < until"], GREEN_LIGHT, GREEN)
 
-    # Merge diamond in Lane 2
-    merge_y = 724
-    c.polyline([(f1x, 682), (f1x, merge_y), (l2 - 16, merge_y)], stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.polyline([(f2x, 682), (f2x, merge_y), (l2 + 16, merge_y)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    # UML Merge Diamond in Lane 2: incoming flows enter LEFT & RIGHT; single outgoing exits BOTTOM (zero overlap!)
+    merge_y = 716
+    c.polyline([(f1x, 680), (f1x, merge_y), (l2 - 16, merge_y)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.polyline([(f2x, 680), (f2x, merge_y), (l2 + 16, merge_y)], stroke=NAVY, sw=1.7, m_end="arr-navy")
     diamond(l2, merge_y, 30, 30, [], fill="#FFFFFF", stroke=NAVY)
 
-    # Merge -> Sign Attestation (Lane 3) cleanly at y=724!
-    c.line(l2 + 15, merge_y, l3 - 128, merge_y, stroke=NAVY, sw=1.7, m_end="arr-navy")
-    action(l3, merge_y, 252, 64, ["Sign Ed25519 Attestation", "& Append SHA-256 Chain"], AMBER_LIGHT, AMBER)
+    # Merge bottom -> Sign Attestation (Lane 3) cleanly at sign_y=768!
+    sign_y = 768
+    c.polyline([(l2, merge_y + 15), (l2, sign_y), (l3 - 128, sign_y)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    action(l3, sign_y, 252, 58, ["Sign Ed25519 Attestation", "& Append SHA-256 Chain"], AMBER_LIGHT, AMBER)
 
-    # Sign Attestation -> Return Ranked Context (Lane 1) along clean bottom channel y=774 -> up at x=294 -> left into action
-    c.polyline([(l3, merge_y + 32), (l3, 774), (294, 774), (294, 622), (l1 + 114, 622)], stroke=NAVY, sw=1.7, m_end="arr-navy")
-    action(l1, 622, 224, 64, ["Inject Signed Ranked", "Memories into LLM Context"], BLUE_LIGHT, NAVY)
-    c.line(l1, 654, l1, 706, stroke=NAVY, sw=1.7, m_end="arr-navy")
-    c.uml_end_node(l1, 718, r=11)
+    # Sign Attestation -> Return Ranked Context (Lane 1) along clean bottom channel y=824 -> up at x=294 -> left into action
+    c.polyline([(l3, sign_y + 29), (l3, 824), (294, 824), (294, 650), (l1 + 114, 650)], stroke=NAVY, sw=1.7, m_end="arr-navy")
+    action(l1, 650, 224, 62, ["Inject Signed Ranked", "Memories into LLM Context"], BLUE_LIGHT, NAVY)
+    c.line(l1, 681, l1, 738, stroke=NAVY, sw=1.7, m_end="arr-navy")
+    c.uml_end_node(l1, 750, r=11)
 
     c.render("activity")
 
@@ -1855,7 +2009,7 @@ def build_gantt():
     c = SvgCanvas(1240, 580)
     c.title_banner(
         "Persyst Two-Semester FYP Schedule & Milestone Roadmap (10% \u2192 30% \u2192 60% \u2192 100%)",
-        "October 2026 to May 2027 task allocation across Zain, Rayan, and Rehmatullah"
+        "October 2026 to May 2027 project milestones and deliverable schedule"
     )
 
     # Legend top-right
@@ -1870,8 +2024,8 @@ def build_gantt():
         c.text(lx + 17, 62, lbl, size=9.8, fill=INK, weight="600", anchor="start")
 
     # Grid geometry
-    gx = 420
-    gw = 784
+    gx = 382
+    gw = 822
     gy = 104
     row_h = 40
     n_rows = 10
@@ -1907,16 +2061,16 @@ def build_gantt():
         c.pill_label(mx, gy - 16, m_lbl, size=9.4, fill="#FFFFFF", bg=m_col, weight="700", pad_x=6, pad_y=2)
 
     tasks = [
-        ("1. Proposal, Scope Calibration & Lit. Review (All)",        0.0,  4.5, GREEN, "10% Done"),
-        ("2. SRS, SDD, UML Models & Overleaf Ch. 1\u20133 (All)",     3.8,  7.2, TEAL,  "30% Done"),
-        ("3. Core MCP MVP: Claude Desktop + RRF (Zain)",              4.8,  6.4, TEAL,  "30% Done"),
-        ("4. Express.js 400-Commit Extraction Script (Rayan)",        9.6,  6.4, AMBER, "60% Next"),
-        ("5. Human Labeling: 50 Queries & Pairs (Rayan, All)",       12.6,  6.2, AMBER, "60% Next"),
-        ("6. 3-System Benchmark Runner & CIs (Rehmatullah)",         12.0,  7.2, AMBER, "60% Next"),
-        ("7. Contradiction Dev-Split Tuning & Error Analysis (Zain)",15.2,  6.4, AMBER, "60% Next"),
-        ("8. Full Temporal & Latency Eval + 60% Defense (All)",      18.8,  4.7, NAVY,  "60% Gate"),
-        ("9. 3-Task IDE Refactoring Demo & Packaging (All)",         23.0,  5.0, NAVY,  "100% Final"),
-        ("10. Final Thesis Ch. 4\u20138, Turnitin & Viva (All)",     26.2,  5.0, NAVY,  "100% Final"),
+        ("1. Proposal, Scope Calibration & Lit. Review",           0.0,  4.5, GREEN, "10% Done"),
+        ("2. SRS, SDD, UML Models & Overleaf Ch. 1\u20133",        3.8,  7.2, TEAL,  "30% Done"),
+        ("3. Core MCP MVP: Claude Desktop + RRF",                  4.8,  6.4, TEAL,  "30% Done"),
+        ("4. Express.js 400-Commit Extraction Script",             9.6,  6.4, AMBER, "60% Next"),
+        ("5. Human Labeling: 50 Queries & Pairs",                 12.6,  6.2, AMBER, "60% Next"),
+        ("6. 3-System Benchmark Runner & CIs",                    12.0,  7.2, AMBER, "60% Next"),
+        ("7. Contradiction Dev-Split Tuning & Error Analysis",    15.2,  6.4, AMBER, "60% Next"),
+        ("8. Full Temporal & Latency Eval + 60% Defense",         18.8,  4.7, NAVY,  "60% Gate"),
+        ("9. 3-Task IDE Refactoring Demo & Packaging",            23.0,  5.0, NAVY,  "100% Final"),
+        ("10. Final Thesis Ch. 4\u20138, Turnitin & Viva",        26.2,  5.0, NAVY,  "100% Final"),
     ]
 
     for idx, (label, start, dur, col, tag) in enumerate(tasks):

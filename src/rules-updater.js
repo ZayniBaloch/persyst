@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync, existsSync } from 'fs';
 import { join } from 'path';
 import { getOptimizedContext } from './search.js';
 import { autoRepoIngest } from './repo-ingest.js';
+import { compressFact } from './summarizer.js';
 
 /**
  * Format retrieved memories into 3-tier Markdown lists (userMemory, sessionMemory, repoMemory)
@@ -20,16 +21,20 @@ function formatMarkdownContext(contextData) {
   };
 
   for (const m of memories) {
-    const c = m.summary || m.content;
+    const raw = String(m.content || '').trim();
+    // Keep concise rules/preferences verbatim; compress verbose paragraphs/milestones to save per-turn tokens
+    const c = raw.length > 140
+      ? (m.summary && m.summary.length < raw.length ? m.summary : compressFact(raw))
+      : raw;
     const sourceType = m.provenance?.source_type || '';
 
-    if (/^Preference:/i.test(c) || /^User:/i.test(c) || sourceType === 'user-dialogue' || c.toLowerCase().includes('user is testing')) {
+    if (/^Preference:/i.test(raw) || /^User:/i.test(raw) || sourceType === 'user-dialogue' || raw.toLowerCase().includes('user is testing')) {
       tiers.userMemory.push(c);
     } else if (
-      /^(?:RECENT MILESTONE|Milestone|IDE AUTO-SETUP|Decision):/i.test(c) ||
-      c.includes('Implemented') ||
-      c.includes('Launch Ready') ||
-      c.includes('Integration complete')
+      /^(?:RECENT MILESTONE|Milestone|IDE AUTO-SETUP|Decision):/i.test(raw) ||
+      raw.includes('Implemented') ||
+      raw.includes('Launch Ready') ||
+      raw.includes('Integration complete')
     ) {
       tiers.sessionMemory.push(c);
     } else {
@@ -58,7 +63,7 @@ function formatMarkdownContext(contextData) {
 
   if (suggested_actions && suggested_actions.length > 0) {
     md += `### Suggested Actions\n`;
-    for (const a of suggested_actions) md += `- ${a}\n`;
+    for (const a of suggested_actions.slice(0, 2)) md += `- ${a}\n`;
     md += '\n';
   }
 
@@ -90,9 +95,9 @@ export async function updateWorkspaceRules(projectPath = process.cwd()) {
     return { success: false, message: 'No workspace rule files found to update.' };
   }
 
-  // Retrieve context
+  // Retrieve compact active context (700-token cap keeps per-turn system prompt lean)
   const query = 'project conventions architecture preferences rules stack decisions';
-  const maxTokens = 1500;
+  const maxTokens = 700;
   const project = process.env.PERSYST_PROJECT || projectPath.replace(/\\/g, '/').split('/').pop();
   
   // Perform automatic repository baseline ingestion (skip during unit tests to avoid side-effects)

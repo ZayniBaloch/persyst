@@ -47,9 +47,12 @@ import db, {
   getMemoryById,
   getActiveMemoryCount,
   getNamespaceStats,
+  getContentStats,
+  recordTokenMetric,
   WORKSPACE_ID,
   WORKSPACE_ROOT
 } from './database.js';
+import { computeWorkspaceSavings, estimateTokens, runTokenOptimization } from './metrics.js';
 import { searchHybrid, searchRRF, getOptimizedContext, consolidateMemories } from './search.js';
 import { jaccardDistance } from './text-utils.js';
 import { evaluateContradictionPair } from './contradiction-detector.js';
@@ -176,6 +179,13 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
         }
       }
       boostMemory(existing.id);
+      recordTokenMetric({
+        tool: 'dedup_prevented',
+        agentId: normalizedAgentId,
+        baselineTokens: estimateTokens(redactedContent),
+        deliveredTokens: 0,
+        duplicatesAvoided: 1
+      });
       return {
         success: true,
         id: existing.id,
@@ -277,6 +287,16 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       result.contradictions_detected = contradictions;
       const supersededCount = contradictions.filter(c => c.status === 'superseded').length;
       if (supersededCount > 0) {
+        const archivedTokens = contradictions
+          .filter(c => c.status === 'superseded')
+          .reduce((acc, c) => acc + Math.max(15, estimateTokens(c.existing_content_preview || '')), 0);
+        recordTokenMetric({
+          tool: 'supersession_filtered',
+          agentId: normalizedAgentId,
+          baselineTokens: archivedTokens,
+          deliveredTokens: 0,
+          staleFiltered: supersededCount
+        });
         result.message = `Memory #${id} stored. Automatically superseded ${supersededCount} outdated memory record(s).`;
       } else {
         result.message = `Memory #${id} stored. Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
@@ -307,7 +327,8 @@ const READ_ONLY_TOOLS = new Set([
   'verify_attestation',
   'get_file_history',
   'get_optimized_context',
-  'consolidate_memories'
+  'consolidate_memories',
+  'get_token_savings'
 ]);
 
 const DESTRUCTIVE_TOOLS = new Set(['delete_memory', 'delete_entity']);
@@ -458,9 +479,10 @@ export function registerTools(server) {
       limit: z.number().int().min(1).default(5).describe('Max results (default: 5)'),
       agent_id: z.string().optional().describe('Agent ID — filters results to this agent\'s namespace + shared'),
       session_id: z.string().optional().describe('Session ID'),
-      mode: z.enum(['hybrid', 'rrf', 'bm25', 'vector']).optional().describe('Retrieval mode: hybrid (default), rrf (Reciprocal Rank Fusion k=60), bm25, or vector')
+      mode: z.enum(['hybrid', 'rrf', 'bm25', 'vector']).optional().describe('Retrieval mode: hybrid (default), rrf (Reciprocal Rank Fusion k=60), bm25, or vector'),
+      verbose: z.boolean().optional().default(false).describe('Return full metadata and full attestation object (default: false for compact token-saving payload)')
     },
-    async ({ query, limit, agent_id, session_id, mode }) => {
+    async ({ query, limit, agent_id, session_id, mode, verbose = false }) => {
       try {
         // Derive namespace from agent_id or PERSYST_PROJECT env
         const namespace = getAccessNamespace(agent_id);
@@ -481,13 +503,60 @@ export function registerTools(server) {
           });
         }
 
-        return text({
+        const verbosePayload = {
           results,
           count: results.length,
           namespace: namespace || 'shared',
           attestation: results.attestation,
           reminder: SAVE_REMINDER
+        };
+
+        const payload = verbose ? verbosePayload : {
+          results: results.map(r => {
+            const item = {
+              id: r.id,
+              content: r.content,
+              score: r.rrf_score ?? r.hybrid_score ?? r.similarity ?? 0,
+              importance_score: r.importance_score
+            };
+            if (r.similarity !== undefined) item.similarity = r.similarity;
+            if (r.reputation_warning) item.reputation_warning = true;
+            if (r.provenance?.source_id) item.source = `${r.provenance.source_type || 'agent'}:${r.provenance.source_id}`;
+            return item;
+          }),
+          count: results.length,
+          namespace: namespace || 'shared',
+          attestation: results.attestation
+            ? { attestation_id: results.attestation.attestation_id, signature: results.attestation.signature }
+            : null
+        };
+
+        const corpusStats = getContentStats();
+        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const archivedCount = Number(archivedRow?.c || 0);
+        const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
+        const deliveredTokens = estimateTokens(JSON.stringify(payload));
+        const legacyTokens = estimateTokens(JSON.stringify(verbosePayload, null, 2));
+        const wireSaved = Math.max(0, legacyTokens - deliveredTokens);
+        const metric = recordTokenMetric({
+          tool: 'search_memories',
+          agentId: agent_id,
+          baselineTokens: totalCorpusTokens,
+          deliveredTokens,
+          wireSavedTokens: wireSaved,
+          memoriesTotal: corpusStats.memory_count + archivedCount,
+          memoriesDelivered: results.length,
+          staleFiltered: archivedCount
         });
+        if (!verbose) {
+          payload.token_savings = {
+            delivered: metric.delivered_tokens,
+            saved: metric.saved_tokens,
+            wire_saved: wireSaved
+          };
+        }
+
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -1022,12 +1091,13 @@ export function registerTools(server) {
     'Compile a condensed context prompt within a token budget by hopping the knowledge graph and ranking by temporal decay + agent reputation. CRITICAL: Invoke this tool at the start of a task to load all relevant conventions and decisions.',
     {
       query: z.string().describe('The search query context'),
-      max_tokens: z.number().default(4000).describe('Token budget for LLM context compression (default: 4000)'),
+      max_tokens: z.number().default(2000).describe('Token budget for LLM context compression (default: 2000)'),
       agent_id: z.string().optional().describe('Agent ID requesting context — filters to this agent\'s namespace + shared'),
       session_id: z.string().optional().describe('Session ID'),
-      intent: z.string().optional().describe('The active task intent / category (e.g. debugging, ui_styling, database_management)')
+      intent: z.string().optional().describe('The active task intent / category (e.g. debugging, ui_styling, database_management)'),
+      verbose: z.boolean().optional().default(false).describe('Include duplicate full memory objects and full attestation blob (default: false for compact token savings)')
     },
-    async ({ query, max_tokens, agent_id, session_id, intent }) => {
+    async ({ query, max_tokens, agent_id, session_id, intent, verbose = false }) => {
       try {
         const namespace = getAccessNamespace(agent_id);
         const contextData = await getOptimizedContext(query, max_tokens, agent_id, session_id, namespace, intent);
@@ -1046,7 +1116,48 @@ export function registerTools(server) {
           });
         }
 
-        return text(contextData);
+        const payload = verbose ? contextData : {
+          context: contextData.context,
+          memories: (contextData.memories || []).map(m => ({
+            id: m.id,
+            source: m.source,
+            score: Number(Number(m.score || 0).toFixed(3)),
+            compressed: Boolean(m.compressed)
+          })),
+          intent: contextData.intent,
+          urgency: contextData.urgency,
+          suggested_actions: contextData.suggested_actions,
+          attestation: contextData.attestation
+            ? { attestation_id: contextData.attestation.attestation_id, signature: contextData.attestation.signature }
+            : null
+        };
+
+        const corpusStats = getContentStats();
+        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const archivedCount = Number(archivedRow?.c || 0);
+        const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
+        const deliveredTokens = estimateTokens(JSON.stringify(payload));
+        const legacyTokens = estimateTokens(JSON.stringify(contextData, null, 2));
+        const wireSaved = Math.max(0, legacyTokens - deliveredTokens);
+        const metric = recordTokenMetric({
+          tool: 'get_optimized_context',
+          agentId: agent_id,
+          baselineTokens: totalCorpusTokens,
+          deliveredTokens,
+          wireSavedTokens: wireSaved,
+          memoriesTotal: corpusStats.memory_count + archivedCount,
+          memoriesDelivered: retrievedCount,
+          staleFiltered: archivedCount
+        });
+        if (!verbose) {
+          payload.token_savings = {
+            delivered: metric.delivered_tokens,
+            saved: metric.saved_tokens,
+            wire_saved: wireSaved
+          };
+        }
+
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -1068,6 +1179,35 @@ export function registerTools(server) {
     }
   );
 
+  // 20. GET TOKEN SAVINGS & WORKSPACE ROI
+  server.tool(
+    'get_token_savings',
+    'Return an auditable token-savings and ROI telemetry report for the current workspace (corpus compression, live selective-retrieval savings, compact wire savings, rules overhead, and estimated USD saved).',
+    {},
+    async () => {
+      try {
+        return text(computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT }));
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
+  // 21. OPTIMIZE TOKEN BUDGET
+  server.tool(
+    'optimize_token_budget',
+    'Actively optimize workspace memories and rule files for lower token consumption: compresses verbose summaries via on-device summarizer and compacts AGENTS.md / .cursorrules Active Context.',
+    {},
+    async () => {
+      try {
+        const res = await runTokenOptimization({ workspaceRoot: WORKSPACE_ROOT });
+        return text(res);
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
   // Restore original method and return count
   server.tool = originalTool;
   return count;
@@ -1077,10 +1217,10 @@ export function registerTools(server) {
 // HELPERS
 // ============================================================
 
-/** Format a response as MCP text content */
+/** Format a response as compact MCP text content (avoids ~25-30% pretty-print JSON whitespace tokens) */
 function text(data) {
   return {
-    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }]
+    content: [{ type: 'text', text: JSON.stringify(data) }]
   };
 }
 

@@ -402,6 +402,26 @@ if (!columnExists('attestations', 'workspace_id')) {
   db.exec("ALTER TABLE attestations ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'legacy-unscoped'");
 }
 
+// --- Token & ROI telemetry table (tracks real per-call token economics per workspace) ---
+db.exec(`
+  CREATE TABLE IF NOT EXISTS token_metrics (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    workspace_id       TEXT NOT NULL,
+    tool               TEXT NOT NULL,
+    agent_id           TEXT,
+    baseline_tokens    INTEGER NOT NULL DEFAULT 0,
+    delivered_tokens   INTEGER NOT NULL DEFAULT 0,
+    saved_tokens       INTEGER NOT NULL DEFAULT 0,
+    wire_saved_tokens  INTEGER NOT NULL DEFAULT 0,
+    memories_total     INTEGER NOT NULL DEFAULT 0,
+    memories_delivered INTEGER NOT NULL DEFAULT 0,
+    stale_filtered     INTEGER NOT NULL DEFAULT 0,
+    duplicates_avoided INTEGER NOT NULL DEFAULT 0,
+    created_at         INTEGER NOT NULL
+  )
+`);
+db.exec('CREATE INDEX IF NOT EXISTS idx_token_metrics_ws_time ON token_metrics (workspace_id, created_at DESC)');
+
 // --- Schema version table (tracks migrations) ---
 db.exec(`
   CREATE TABLE IF NOT EXISTS schema_meta (
@@ -1778,7 +1798,8 @@ export function exportWorkspaceData(workspaceId = WORKSPACE_ID) {
     edges: db.prepare('SELECT * FROM edges WHERE workspace_id = ? ORDER BY id ASC').all(workspaceId),
     agent_stats: db.prepare('SELECT * FROM agent_stats WHERE workspace_id = ? ORDER BY agent_id ASC').all(workspaceId),
     attestations: db.prepare('SELECT * FROM attestations WHERE workspace_id = ? ORDER BY id ASC').all(workspaceId),
-    watched_files: db.prepare('SELECT * FROM watched_files WHERE workspace_id = ? ORDER BY file_path ASC').all(workspaceId)
+    watched_files: db.prepare('SELECT * FROM watched_files WHERE workspace_id = ? ORDER BY file_path ASC').all(workspaceId),
+    token_metrics: db.prepare('SELECT * FROM token_metrics WHERE workspace_id = ? ORDER BY id ASC').all(workspaceId)
   };
 
   return {
@@ -1800,7 +1821,7 @@ export function exportWorkspaceData(workspaceId = WORKSPACE_ID) {
 }
 
 function countWorkspaceRecords(workspaceId) {
-  const directTables = ['memories', 'entities', 'edges', 'agent_stats', 'attestations', 'watched_files'];
+  const directTables = ['memories', 'entities', 'edges', 'agent_stats', 'attestations', 'watched_files', 'token_metrics'];
   const counts = Object.fromEntries(directTables.map(table => [
     table,
     Number(db.prepare(`SELECT COUNT(*) AS count FROM ${table} WHERE workspace_id = ?`).get(workspaceId).count)
@@ -1862,6 +1883,7 @@ export function purgeWorkspaceData({ workspaceId = WORKSPACE_ID, vacuum = true }
     db.prepare('DELETE FROM agent_stats WHERE workspace_id = ?').run(workspaceId);
     db.prepare('DELETE FROM attestations WHERE workspace_id = ?').run(workspaceId);
     db.prepare('DELETE FROM watched_files WHERE workspace_id = ?').run(workspaceId);
+    db.prepare('DELETE FROM token_metrics WHERE workspace_id = ?').run(workspaceId);
     db.prepare('DELETE FROM memories WHERE workspace_id = ?').run(workspaceId);
     db.exec('COMMIT');
   } catch (error) {
@@ -1911,6 +1933,89 @@ export function archiveExpiredMemories() {
     console.error(`[scopekeep] Failed to archive expired memories: ${e.message}`);
     return 0;
   }
+}
+
+/**
+ * Record one real token-economics event for a retrieval, context pack, or dedup/supersession action.
+ */
+export function recordTokenMetric({
+  tool,
+  agentId = null,
+  baselineTokens = 0,
+  deliveredTokens = 0,
+  wireSavedTokens = 0,
+  memoriesTotal = 0,
+  memoriesDelivered = 0,
+  staleFiltered = 0,
+  duplicatesAvoided = 0
+} = {}) {
+  try {
+    const base = Math.max(0, Math.round(Number(baselineTokens) || 0));
+    const deliv = Math.max(0, Math.round(Number(deliveredTokens) || 0));
+    const saved = Math.max(0, base - deliv);
+    const wireSaved = Math.max(0, Math.round(Number(wireSavedTokens) || 0));
+    db.prepare(`
+      INSERT INTO token_metrics (
+        workspace_id, tool, agent_id, baseline_tokens, delivered_tokens,
+        saved_tokens, wire_saved_tokens, memories_total, memories_delivered,
+        stale_filtered, duplicates_avoided, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      WORKSPACE_ID,
+      String(tool || 'unknown'),
+      agentId ? String(agentId) : null,
+      base,
+      deliv,
+      saved,
+      wireSaved,
+      Math.max(0, Math.round(Number(memoriesTotal) || 0)),
+      Math.max(0, Math.round(Number(memoriesDelivered) || 0)),
+      Math.max(0, Math.round(Number(staleFiltered) || 0)),
+      Math.max(0, Math.round(Number(duplicatesAvoided) || 0)),
+      Math.floor(Date.now() / 1000)
+    );
+    return { baseline_tokens: base, delivered_tokens: deliv, saved_tokens: saved, wire_saved_tokens: wireSaved };
+  } catch (_) {
+    return { baseline_tokens: 0, delivered_tokens: 0, saved_tokens: 0, wire_saved_tokens: 0 };
+  }
+}
+
+/**
+ * Backfill or tighten compressed summaries on active workspace memories using on-device compressFact().
+ */
+export function optimizeWorkspaceSummaries() {
+  const rows = db.prepare(`
+    SELECT id, content, summary
+    FROM memories
+    WHERE workspace_id = ? AND valid_until IS NULL
+  `).all(WORKSPACE_ID);
+
+  const updateStmt = db.prepare('UPDATE memories SET summary = ? WHERE id = ? AND workspace_id = ?');
+  let updated = 0;
+  let charsSaved = 0;
+
+  db.exec('BEGIN IMMEDIATE');
+  try {
+    for (const r of rows) {
+      const compact = compressFact(r.content);
+      const prevLen = (r.summary || r.content || '').length;
+      if (!r.summary || r.summary.length > compact.length + 10) {
+        updateStmt.run(compact, r.id, WORKSPACE_ID);
+        updated += 1;
+        charsSaved += Math.max(0, prevLen - compact.length);
+      }
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    try { db.exec('ROLLBACK'); } catch (_) {}
+    throw err;
+  }
+
+  return {
+    scanned: rows.length,
+    updated,
+    tokens_trimmed: Math.ceil(charsSaved / 4)
+  };
 }
 
 /**

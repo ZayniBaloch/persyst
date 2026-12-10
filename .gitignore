@@ -31,6 +31,7 @@ app/
 .agents.zip
 scopekeep_codebase.zip
 my_backup.jsonl
+memories.jsonl
 persyst-export-*.jsonl
 skills-lock.json
 vscode-extension/*.vsix

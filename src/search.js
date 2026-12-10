@@ -22,6 +22,7 @@ import { generateEmbedding } from './embeddings.js';
 import { createAttestation } from './attestation.js';
 import { searchCache, LRUCache } from './cache.js';
 import { jaccardSimilarity, logInfo } from './text-utils.js';
+import { compressFact } from './summarizer.js';
 
 let lastDataVersion = 0;
 
@@ -390,6 +391,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     candidates.set(hit.id, {
       id: hit.id,
       content: hit.content,
+      summary: hit.summary || compressFact(hit.content),
       importance_score: hit.importance_score,
       created_at: hit.created_at,
       last_accessed: hit.last_accessed,
@@ -497,6 +499,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
       candidates.set(memId, {
         id: other.id,
         content: other.content,
+        summary: other.summary || compressFact(other.content),
         importance_score: other.importance_score,
         created_at: other.created_at,
         last_accessed: other.last_accessed,
@@ -530,8 +533,9 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
   // 4. Sort candidates
   list.sort((a, b) => b.score - a.score);
 
-  // 5. Compress context to fit maxTokens with on-the-fly diversity check
+  // 5. Compress context to fit maxTokens with on-the-fly diversity check & summary fallback
   let currentTokens = 0;
+  let compressedUsed = 0;
   const accepted = [];
 
   for (const c of list) {
@@ -547,26 +551,33 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     if (isRedundant) continue;
 
     // Heuristic: ~4 characters per token + format headers (~3 tokens for compact format)
-    const estimatedTokens = Math.max(1, Math.ceil(c.content.length / 4) + 3);
-    if (currentTokens + estimatedTokens > targetMaxTokens) {
+    const fullTokens = Math.max(1, Math.ceil(c.content.length / 4) + 3);
+    if (currentTokens + fullTokens <= targetMaxTokens) {
+      currentTokens += fullTokens;
+      accepted.push({ ...c, rendered_text: c.content, compressed: false });
       continue;
     }
-    currentTokens += estimatedTokens;
-    accepted.push(c);
+
+    // Fall back to dense summary when remaining budget is tight so high-signal facts aren't dropped
+    const dense = c.summary || compressFact(c.content);
+    const denseTokens = Math.max(1, Math.ceil(dense.length / 4) + 3);
+    if (dense && dense.length < c.content.length && currentTokens + denseTokens <= targetMaxTokens) {
+      currentTokens += denseTokens;
+      compressedUsed += 1;
+      accepted.push({ ...c, rendered_text: dense, compressed: true });
+    }
   }
 
   const suggested_actions = generateSuggestedActions(accepted, intent, urgency);
 
-  // 6. Format LLM injection context string
-  let context = '=== RETRIEVED AGENT MEMORY CONTEXT ===\n';
-  context += `[Intent: ${intent} | Urgency: ${urgency}]\n\n`;
+  // 6. Format compact LLM injection context string
+  let context = `=== MEMORY CONTEXT [${intent}|${urgency}] ===\n`;
 
   if (suggested_actions.length > 0) {
-    context += '[Suggested Actions]\n';
-    for (const action of suggested_actions) {
-      context += `• ${action}\n`;
+    context += '[Actions]\n';
+    for (const action of suggested_actions.slice(0, 3)) {
+      context += `- ${action}\n`;
     }
-    context += '\n';
   }
 
   context += '[Memories]\n';
@@ -574,10 +585,10 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     context += 'No relevant memories retrieved.\n';
   } else {
     for (const a of accepted) {
-      context += `#${a.id}: ${a.content}\n`;
+      context += `#${a.id}: ${a.rendered_text || a.content}\n`;
     }
   }
-  context += '=== END OF CONTEXT ===';
+  context += '=== END ===';
 
   // Bug 8 fix: Skip attestation when no results to avoid audit noise
   let attestation = null;
@@ -591,7 +602,8 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     attestation,
     intent,
     urgency,
-    suggested_actions
+    suggested_actions,
+    compressed_count: compressedUsed
   };
 }
 

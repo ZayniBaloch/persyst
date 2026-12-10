@@ -26,7 +26,7 @@ import { createRequire } from 'module';
 import { URL } from 'url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
-import { registerTools, cleanupWatchers, addMemoryInternal, executeToolInternal } from './tools.js';
+import { registerTools, cleanupWatchers, addMemoryInternal, executeToolInternal, resolveToolsetMode } from './tools.js';
 import {
   applyTemporalDecay,
   closeDatabase,
@@ -43,7 +43,7 @@ import { verifyChainIntegrity } from './attestation.js';
 import { memoryEventBus } from './events.js';
 import { logInfo } from './text-utils.js';
 import { getGatewayTokenPath } from './paths.js';
-import { PERSYST_SERVER_INSTRUCTIONS } from './server-instructions.js';
+import { getServerInstructions } from './server-instructions.js';
 
 const require = createRequire(import.meta.url);
 const { version: SERVER_VERSION } = require('../package.json');
@@ -756,17 +756,19 @@ async function handlePostRequest(req, res, payload) {
 // ============================================================
 
 export async function startServer() {
+  const toolsetMode = resolveToolsetMode();
+
   // --- Create MCP server ---
   const server = new McpServer(
     { name: 'scopekeep', version: SERVER_VERSION },
     // Sent in the MCP initialize result; clients inject it into the model context
     // so the model recalls and saves memory proactively without explicit prompts.
-    { instructions: PERSYST_SERVER_INSTRUCTIONS }
+    { instructions: getServerInstructions(toolsetMode) }
   );
 
-  // --- Register all tools ---
-  const registeredCount = registerTools(server);
-  logInfo(`[scopekeep] ${registeredCount} tools registered ✓`);
+  // --- Register tools (full: 23 direct, compact: 5 core + 1 advanced router) ---
+  const registeredCount = registerTools(server, { mode: toolsetMode });
+  logInfo(`[scopekeep] ${registeredCount} tools registered (${toolsetMode} mode) ✓`);
 
   // --- Connect via stdio IMMEDIATELY so MCP handshake completes instantly (<10ms) ---
   const transport = new StdioServerTransport();

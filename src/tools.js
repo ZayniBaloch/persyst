@@ -313,6 +313,25 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
 }
 
 const toolHandlers = new Map();
+const toolMetadata = new Map();
+
+export const COMPACT_CORE_TOOLS = new Set([
+  'search_memories',
+  'add_memory',
+  'save_conversation_insights',
+  'get_file_history',
+  'delete_memory'
+]);
+
+export function resolveToolsetMode(overrideMode = null) {
+  const raw = String(
+    overrideMode ||
+    process.env.SCOPEKEEP_TOOLSET ||
+    process.env.PERSYST_TOOLSET ||
+    (process.argv.includes('--compact') ? 'compact' : 'full')
+  ).trim().toLowerCase();
+  return raw === 'compact' ? 'compact' : 'full';
+}
 
 const READ_ONLY_TOOLS = new Set([
   'search_memories',
@@ -320,6 +339,8 @@ const READ_ONLY_TOOLS = new Set([
   'get_recent_memories',
   'get_memories_as_of',
   'get_important_memories',
+  'search_by_entity',
+  'get_memory_history',
   'get_relationships',
   'get_memory_versions',
   'get_agent_stats',
@@ -346,29 +367,58 @@ function getToolAnnotations(name) {
 
 /**
  * Programmatically execute any registered MCP tool.
- * Used by the HTTP Gateway server to route requests to tool handlers.
+ * Used by the HTTP Gateway server and compact router to invoke tool handlers.
  */
-export async function executeToolInternal(name, args) {
+export async function executeToolInternal(name, args = {}) {
   const handler = toolHandlers.get(name);
   if (!handler) {
     throw new Error(`Tool ${name} not found`);
   }
-  return await handler(args);
+  const meta = toolMetadata.get(name);
+  if (meta?.schema) {
+    const parsed = meta.schema.safeParse(args || {});
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map(i => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ');
+      throw new Error(`Invalid arguments for ${name}: ${issues}`);
+    }
+    return await handler(parsed.data);
+  }
+  return await handler(args || {});
 }
 
 /**
- * Register all MCP tools on the server.
+ * Register MCP tools on the server.
+ * In `full` mode (default), all 23 tools are exposed directly.
+ * In `compact` mode (`SCOPEKEEP_TOOLSET=compact` or `--compact`), the 5 core
+ * everyday tools are exposed directly and all remaining 18 tools are exposed
+ * with full Zod validation through `scopekeep_advanced` (6 tools total, ~75-80%
+ * lower schema prompt overhead with zero loss of capability).
+ *
  * @param {McpServer} server - The MCP server instance
- * @returns {number} The total count of registered tools
+ * @param {{ mode?: 'full' | 'compact' }} [options]
+ * @returns {number} The total count of MCP-exposed tools
  */
-export function registerTools(server) {
+export function registerTools(server, options = {}) {
+  const mode = resolveToolsetMode(options.mode);
   let count = 0;
+  const advancedOrder = [];
   const originalTool = server.tool.bind(server);
   server.tool = (...args) => {
     const name = args[0];
+    const description = typeof args[1] === 'string' ? args[1] : '';
+    const schemaShape = args.length >= 4 && args[2] && typeof args[2] === 'object' ? args[2] : {};
     const handler = args[args.length - 1];
     if (typeof handler === 'function') {
       toolHandlers.set(name, handler);
+      toolMetadata.set(name, {
+        description,
+        schema: z.object(schemaShape),
+        paramKeys: Object.keys(schemaShape)
+      });
+    }
+    if (mode === 'compact' && !COMPACT_CORE_TOOLS.has(name)) {
+      advancedOrder.push(name);
+      return;
     }
     originalTool(
       ...args.slice(0, -1),
@@ -1208,8 +1258,75 @@ export function registerTools(server) {
     }
   );
 
-  // Restore original method and return count
+  // Restore original method
   server.tool = originalTool;
+
+  // In compact mode, register the single Zod-validated escape-hatch router so all
+  // advanced/graph/audit/time-travel/ops tools remain 100% reachable on demand.
+  if (mode === 'compact' && advancedOrder.length > 0) {
+    const actionValues = ['help', ...advancedOrder];
+    const routerDescription =
+      `Run any advanced ScopeKeep tool on demand (keeps prompt overhead low without losing features). ` +
+      `Actions: ${advancedOrder.join(', ')}. Use action="help" (optionally args:{action:"<name>"}) to inspect exact parameter names.`;
+
+    const routerHandler = async ({ action, args = {} }) => {
+      if (action === 'help') {
+        const target = typeof args?.action === 'string' ? args.action.trim() : '';
+        if (target && toolMetadata.has(target)) {
+          const meta = toolMetadata.get(target);
+          return text({
+            action: target,
+            description: meta.description,
+            params: meta.paramKeys
+          });
+        }
+        const catalog = {};
+        for (const act of advancedOrder) {
+          const meta = toolMetadata.get(act);
+          catalog[act] = {
+            params: meta?.paramKeys || [],
+            description: (meta?.description || '').split('.')[0]
+          };
+        }
+        return text({ actions: catalog, count: advancedOrder.length });
+      }
+
+      const handler = toolHandlers.get(action);
+      const meta = toolMetadata.get(action);
+      if (!handler || !meta) {
+        return text({ error: `Unknown advanced action "${action}". Valid actions: ${advancedOrder.join(', ')}` });
+      }
+      const parsed = meta.schema.safeParse(args && typeof args === 'object' ? args : {});
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map(i => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ');
+        return text({
+          error: `Invalid args for ${action}: ${issues}`,
+          expected_params: meta.paramKeys
+        });
+      }
+      return await handler(parsed.data);
+    };
+
+    const routerSchemaShape = {
+      action: z.enum(actionValues).describe('Advanced tool name to invoke, or "help" to list exact parameters'),
+      args: z.record(z.unknown()).optional().default({}).describe('Arguments object matching the chosen action')
+    };
+    toolHandlers.set('scopekeep_advanced', routerHandler);
+    toolMetadata.set('scopekeep_advanced', {
+      description: routerDescription,
+      schema: z.object(routerSchemaShape),
+      paramKeys: ['action', 'args']
+    });
+    originalTool(
+      'scopekeep_advanced',
+      routerDescription,
+      routerSchemaShape,
+      { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      routerHandler
+    );
+    count++;
+  }
+
   return count;
 }
 

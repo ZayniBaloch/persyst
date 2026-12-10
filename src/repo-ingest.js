@@ -86,26 +86,56 @@ export async function autoRepoIngest(projectPath = process.cwd()) {
       const lines = text.split('\n');
       const facts = [];
 
-      for (let line of lines) {
-        line = line.trim();
-        const lower = line.toLowerCase();
+      const genericHeaders = new Set([
+        'requirements', 'usage', 'features', 'tests', 'testing', 'shortcuts',
+        'installation', 'install', 'quick start', 'quickstart', 'getting started',
+        'project structure', 'structure', 'architecture', 'overview', 'contributing',
+        'license', 'faq', 'changelog', 'roadmap', 'credits', 'acknowledgments',
+        'table of contents', 'development', 'configuration', 'options', 'examples',
+        'known limitations', 'known alpha limitations', 'documentation', 'support'
+      ]);
+      let inCodeFence = false;
 
-        // Extract headers
-        if (line.startsWith('#') && line.length > 5 && line.length < 120) {
-          const header = line.replace(/^#+\s*/, '').trim();
-          if (header && !lower.includes('license') && !lower.includes('table of contents')) {
-            if (lower.includes('compliance') || lower.includes('security') || lower.includes('hipaa') || lower.includes('gdpr') || lower.includes('soc')) {
-              facts.push(`COMPLIANCE GATES: ${header}`);
-            } else if (lower.includes('quick start') || lower.includes('setup') || lower.includes('installation')) {
-              facts.push(`IDE AUTO-SETUP: ${header}`);
-            } else {
-              facts.push(`ARCHITECTURE: ${header}`);
-            }
+      for (let line of lines) {
+        const trimmed = line.trim();
+        if (trimmed.startsWith('```')) {
+          inCodeFence = !inCodeFence;
+          continue;
+        }
+        if (inCodeFence || !trimmed) continue;
+
+        const lower = trimmed.toLowerCase();
+
+        // Extract only substantive, non-generic compliance/setup headings
+        if (trimmed.startsWith('#') && trimmed.length > 5 && trimmed.length < 120) {
+          const header = trimmed.replace(/^#+\s*/, '').replace(/^[^\w`]+/, '').trim();
+          const hLow = header.toLowerCase();
+          if (!header || genericHeaders.has(hLow) || header.length < 18 || header.split(/\s+/).length < 3) {
+            continue;
           }
-        } else if ((line.startsWith('- ') || line.startsWith('* ')) && line.length > 15 && line.length < 160) {
-          const bullet = line.replace(/^[-*]\s*/, '').replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').trim();
-          if (bullet && !bullet.startsWith('http') && !bullet.includes('npm install') && !bullet.includes('git clone')) {
-            if (lower.includes('compliance') || lower.includes('security') || lower.includes('hipaa') || lower.includes('gdpr') || lower.includes('soc') || lower.includes('audit')) {
+          if (hLow.includes('compliance') || hLow.includes('security') || hLow.includes('hipaa') || hLow.includes('gdpr') || hLow.includes('soc')) {
+            facts.push(`COMPLIANCE GATES: ${header}`);
+          } else if (hLow.includes('architecture') || hLow.includes('boundary') || hLow.includes('privacy')) {
+            facts.push(`ARCHITECTURE: ${header}`);
+          }
+        } else if ((trimmed.startsWith('- ') || trimmed.startsWith('* ')) && trimmed.length >= 28 && trimmed.length < 180) {
+          const bullet = trimmed
+            .replace(/^[-*]\s*/, '')
+            .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+            .replace(/\*\*([^*]+)\*\*/g, '$1')
+            .trim();
+          const bLow = bullet.toLowerCase();
+          const looksLikeShortcut = /^(?:`?(?:ctrl|alt|cmd|shift|esc|tab)\b)/i.test(bullet);
+          const looksLikeShellSnippet = /^(?:`|sudo |npm |npx |pip |python3 -m pip|git clone|brew |apt |dnf )/.test(bLow);
+          if (
+            bullet.length >= 28 &&
+            !looksLikeShortcut &&
+            !looksLikeShellSnippet &&
+            !bLow.startsWith('http') &&
+            !bLow.includes('npm install') &&
+            !bLow.includes('git clone')
+          ) {
+            if (bLow.includes('compliance') || bLow.includes('security') || bLow.includes('hipaa') || bLow.includes('gdpr') || bLow.includes('soc') || bLow.includes('audit')) {
               facts.push(`COMPLIANCE GATES: ${bullet}`);
             } else {
               facts.push(`ARCHITECTURE: ${bullet}`);
@@ -114,8 +144,8 @@ export async function autoRepoIngest(projectPath = process.cwd()) {
         }
       }
 
-      // Select top 12 facts
-      const selectedFacts = facts.slice(0, 12);
+      // Select top 6 high-signal facts (avoid polluting SQLite with generic README noise)
+      const selectedFacts = facts.slice(0, 6);
       for (const fact of selectedFacts) {
         if (!memoryExists(fact, projectNs)) {
           const id = insertMemory(fact, 0.9, { source_type: 'repo-readme', source_id: basename(readmePath), confidence: 0.9 }, projectNs);

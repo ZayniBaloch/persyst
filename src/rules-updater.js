@@ -22,10 +22,19 @@ function formatMarkdownContext(contextData) {
 
   for (const m of memories) {
     const raw = String(m.content || '').trim();
-    // Keep concise rules/preferences verbatim; compress verbose paragraphs/milestones to save per-turn tokens
-    const c = raw.length > 140
-      ? (m.summary && m.summary.length < raw.length ? m.summary : compressFact(raw))
-      : raw;
+    // Preserve durable rules, configs, decisions, and preferences verbatim (up to 480 chars)
+    // so actionable constraints are never chopped off mid-sentence by short summaries.
+    const isActionableGuideline = /^(?:Rule|Config|Decision|Preference|Stack|Architecture):/i.test(raw);
+    const maxVerbatim = isActionableGuideline ? 480 : 180;
+    let c = raw;
+    if (raw.length > maxVerbatim) {
+      const candidate = m.summary && m.summary.length < raw.length && !m.summary.endsWith('...')
+        ? m.summary
+        : compressFact(raw);
+      c = candidate && !candidate.endsWith('...') && candidate.length >= 40
+        ? candidate
+        : `${raw.slice(0, maxVerbatim - 1).trimEnd()}…`;
+    }
     const sourceType = m.provenance?.source_type || '';
 
     if (/^Preference:/i.test(raw) || /^User:/i.test(raw) || sourceType === 'user-dialogue' || raw.toLowerCase().includes('user is testing')) {

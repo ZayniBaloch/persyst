@@ -11,13 +11,15 @@
  * IMPORTANT: better-sqlite3 is SYNCHRONOUS. No async/await here.
  */
 
-import * as sqliteVec from 'sqlite-vec';
+import { createRequire } from 'module';
 import { openSqliteConnection } from './sqlite-compat.js';
 import { compressFact } from './summarizer.js';
 import { dirname, join, resolve } from 'path';
 import { homedir } from 'os';
 import { chmodSync, mkdirSync, readFileSync, realpathSync, existsSync, statSync, writeFileSync } from 'fs';
 import { createHash, randomBytes } from 'crypto';
+
+const require = createRequire(import.meta.url);
 
 import { logInfo } from './text-utils.js';
 import { EMBED_DIM } from './embeddings.js';
@@ -228,10 +230,39 @@ db.pragma('synchronous = NORMAL');  // Performance boost for WAL mode
 db.pragma('temp_store = MEMORY');   // Keep temp tables in memory
 db.pragma('cache_size = -64000');   // 64MB cache size
 
-// Load sqlite-vec BEFORE creating any vec0 tables
-sqliteVec.load(db);
+// Load sqlite-vec BEFORE creating any vec0 tables; fall back cleanly to pure-JS
+// BLOB vector search on ARM/Termux/musl environments where sqlite-vec cannot load.
+const requestedVecBackend = (process.env.SCOPEKEEP_VECTOR_BACKEND || '').trim().toLowerCase();
+let sqliteVecLoaded = false;
+if (requestedVecBackend !== 'js' && requestedVecBackend !== 'js-blob') {
+  try {
+    const sqliteVec = require('sqlite-vec');
+    sqliteVec.load(db);
+    sqliteVecLoaded = true;
+  } catch (err) {
+    logInfo(
+      `[scopekeep] sqlite-vec extension unavailable on ${process.platform}/${process.arch} ` +
+      `(${err?.message || err}); using portable JS vector backend.`
+    );
+  }
+}
+export const VECTOR_BACKEND = sqliteVecLoaded ? 'sqlite-vec' : 'js-blob';
 
-logInfo(`[scopekeep] Database: ${DB_PATH}`);
+function l2DistanceFromBuffers(bufA, bufB) {
+  if (!bufA || !bufB) return Number.POSITIVE_INFINITY;
+  const a = new Float32Array(bufA.buffer, bufA.byteOffset, Math.floor(bufA.byteLength / 4));
+  const b = new Float32Array(bufB.buffer, bufB.byteOffset, Math.floor(bufB.byteLength / 4));
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return Number.POSITIVE_INFINITY;
+  let sum = 0;
+  for (let i = 0; i < len; i++) {
+    const d = a[i] - b[i];
+    sum += d * d;
+  }
+  return Math.sqrt(sum);
+}
+
+logInfo(`[scopekeep] Database: ${DB_PATH} (driver: ${ACTIVE_SQLITE_DRIVER}, vectors: ${VECTOR_BACKEND})`);
 logInfo(`[scopekeep] Workspace boundary: ${WORKSPACE_ID}`);
 
 // ============================================================
@@ -483,22 +514,33 @@ if (!currentTokenizer || currentTokenizer.value !== 'porter_unicode61') {
 
 // --- Vector table for semantic search (384-dim embeddings) ---
 const vecDim = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
-if (!vecDim || Number(vecDim.value) !== EMBED_DIM) {
-  logInfo(`[scopekeep] Migrating vector dimension from ${vecDim ? vecDim.value : 'unset'} to ${EMBED_DIM}...`);
-  db.exec('DROP TABLE IF EXISTS memories_vec');
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(
-      embedding float[${EMBED_DIM}]
-    )
-  `);
+const prevVecBackend = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
+const createVecTableSql = VECTOR_BACKEND === 'sqlite-vec'
+  ? `CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(embedding float[${EMBED_DIM}])`
+  : `CREATE TABLE IF NOT EXISTS memories_vec (rowid INTEGER PRIMARY KEY, embedding BLOB NOT NULL)`;
+
+if (!vecDim || Number(vecDim.value) !== EMBED_DIM || (prevVecBackend && prevVecBackend.value !== VECTOR_BACKEND)) {
+  logInfo(`[scopekeep] Initializing vector table (${VECTOR_BACKEND}, dim=${EMBED_DIM})...`);
+  try {
+    db.exec('DROP TABLE IF EXISTS memories_vec');
+  } catch (_) {
+    // If an existing vec0 virtual table cannot be dropped without sqlite-vec loaded,
+    // keep going cleanly by recreating with writable_schema or ignoring if already absent.
+  }
+  db.exec(createVecTableSql);
   db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(EMBED_DIM));
-  logInfo('[scopekeep] Vector table rebuilt with new dimension. Old vectors discarded — will regenerate on next insert.');
+  db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
 } else {
-  db.exec(`
-    CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(
-      embedding float[${EMBED_DIM}]
-    )
-  `);
+  try {
+    db.exec(createVecTableSql);
+    if (!prevVecBackend) {
+      db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
+    }
+  } catch (_) {
+    db.exec('DROP TABLE IF EXISTS memories_vec');
+    db.exec(createVecTableSql);
+    db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
+  }
 }
 
 // --- Knowledge Graph: entities + edges ---
@@ -713,17 +755,39 @@ const stmts = {
     ORDER BY memories_fts.rank
     LIMIT ?
   `),
-  searchVec: db.prepare(`
-    SELECT memories_vec.rowid, memories_vec.distance
-    FROM memories_vec
-    JOIN memories m ON m.id = memories_vec.rowid
-    WHERE memories_vec.embedding MATCH ?
-      AND k = ?
-      AND m.workspace_id = ?
-      AND (m.namespace = ? OR m.namespace = ? OR m.namespace = 'shared')
-      AND m.valid_until IS NULL
-    LIMIT ?
-  `),
+  searchVec: VECTOR_BACKEND === 'sqlite-vec'
+    ? db.prepare(`
+        SELECT memories_vec.rowid, memories_vec.distance
+        FROM memories_vec
+        JOIN memories m ON m.id = memories_vec.rowid
+        WHERE memories_vec.embedding MATCH ?
+          AND k = ?
+          AND m.workspace_id = ?
+          AND (m.namespace = ? OR m.namespace = ? OR m.namespace = 'shared')
+          AND m.valid_until IS NULL
+        LIMIT ?
+      `)
+    : (() => {
+        const scanStmt = db.prepare(`
+          SELECT v.rowid AS rowid, v.embedding AS embedding
+          FROM memories_vec v
+          JOIN memories m ON m.id = v.rowid
+          WHERE m.workspace_id = ?
+            AND (m.namespace = ? OR m.namespace = ? OR m.namespace = 'shared')
+            AND m.valid_until IS NULL
+        `);
+        return {
+          all(queryBuf, _candidateLimit, wsId, first, second, limit) {
+            const rows = scanStmt.all(wsId, first, second);
+            const scored = rows.map(r => ({
+              rowid: Number(r.rowid),
+              distance: l2DistanceFromBuffers(queryBuf, r.embedding)
+            }));
+            scored.sort((a, b) => a.distance - b.distance);
+            return scored.slice(0, Math.max(1, Number(limit) || 10));
+          }
+        };
+      })(),
 
   // -- Entity CRUD --
   insertEntity: db.prepare(
@@ -881,12 +945,27 @@ const stmts = {
     WHERE workspace_id = ? AND ((source_id = ? AND source_type = 'entity' AND target_type = 'memory')
        OR (target_id = ? AND target_type = 'entity' AND source_type = 'memory'))
   `),
-  consolidateVecSearch: db.prepare(`
-    SELECT rowid AS id, distance
-    FROM memories_vec
-    WHERE embedding MATCH ?
-    AND k = 30
-  `),
+  consolidateVecSearch: VECTOR_BACKEND === 'sqlite-vec'
+    ? db.prepare(`
+        SELECT rowid AS id, distance
+        FROM memories_vec
+        WHERE embedding MATCH ?
+        AND k = 30
+      `)
+    : (() => {
+        const scanAll = db.prepare('SELECT rowid AS id, embedding FROM memories_vec');
+        return {
+          all(queryBuf) {
+            const rows = scanAll.all();
+            const scored = rows.map(r => ({
+              id: Number(r.id),
+              distance: l2DistanceFromBuffers(queryBuf, r.embedding)
+            }));
+            scored.sort((a, b) => a.distance - b.distance);
+            return scored.slice(0, 30);
+          }
+        };
+      })(),
   archiveAndInsertContradiction: db.prepare(
     "UPDATE memories SET valid_until = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE id = ?"
   ),

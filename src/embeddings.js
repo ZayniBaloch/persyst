@@ -1,7 +1,5 @@
-import './setup-wasm.js';
-import { env, pipeline } from '@huggingface/transformers';
-
-env.useWasmCache = false;
+import { initWasmRuntime } from './setup-wasm.js';
+import { logInfo } from './text-utils.js';
 
 let extractor = null;
 let useFallbackEmbeddings = false;
@@ -15,16 +13,23 @@ const SYNONYM_MAP = new Map([
   ['colours', 'colors']
 ]);
 
-import { logInfo } from './text-utils.js';
-
 export const EMBED_DIM = 384;
 
 async function loadModel() {
   if (extractor || useFallbackEmbeddings || modelLoadAttempted) return;
   modelLoadAttempted = true;
 
+  if (process.env.SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS === '1' || process.env.PERSYST_LIGHTWEIGHT_EMBEDDINGS === '1') {
+    useFallbackEmbeddings = true;
+    logInfo('[scopekeep] Lightweight deterministic embeddings enabled via env.');
+    return;
+  }
+
   logInfo('[scopekeep] Loading embedding model (first run downloads ~50MB)...');
   try {
+    await initWasmRuntime();
+    const { env, pipeline } = await import('@huggingface/transformers');
+    if (env) env.useWasmCache = false;
     extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
     logInfo('[scopekeep] Embedding model loaded ✓');
   } catch (error) {

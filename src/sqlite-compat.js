@@ -13,11 +13,11 @@ import { createRequire } from 'module';
 const require = createRequire(import.meta.url);
 
 const ABI_ERROR_PATTERN =
-  /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|was compiled against a different Node\.js version|Could not locate the bindings file|better_sqlite3\.node/i;
+  /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|MODULE_NOT_FOUND|was compiled against a different Node\.js version|Could not locate the bindings file|better_sqlite3\.node|better-sqlite3-multiple-ciphers|wrong ELF class|Exec format error|cannot open shared object/i;
 
 export function isNativeAddonAbiError(err) {
   if (!err) return false;
-  if (err.code === 'ERR_DLOPEN_FAILED') return true;
+  if (err.code === 'ERR_DLOPEN_FAILED' || err.code === 'MODULE_NOT_FOUND') return true;
   const msg = String(err.message || err);
   return ABI_ERROR_PATTERN.test(msg);
 }

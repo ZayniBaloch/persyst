@@ -19,6 +19,11 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node-version: ['20.x', '22.x']
+        exclude:
+          # better-sqlite3-multiple-ciphers has no Node 20 Windows prebuild and
+          # node-gyp cannot detect VS on current windows-latest images.
+          - os: windows-latest
+            node-version: '20.x'
 
     steps:
       - name: Checkout

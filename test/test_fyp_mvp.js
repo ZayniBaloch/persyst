@@ -94,9 +94,9 @@ test('Persyst 30% FYP MVP: RRF (k=60), Auto-Supersession (M3), and Claude Deskto
       assert.equal(saveData1.stored_count, 2);
 
       // Pause briefly so we have a clean timestamp between t1 and t2 for time-travel check
-      await new Promise(r => setTimeout(r, 25));
+      await new Promise(r => setTimeout(r, 1100));
       const timeBetween = Date.now();
-      await new Promise(r => setTimeout(r, 25));
+      await new Promise(r => setTimeout(r, 1100));
 
       // 2. Save updated insight in a later conversation that supersedes Vue 3 -> React 19
       const save2 = await client.callTool({

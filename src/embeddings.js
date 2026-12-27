@@ -1,22 +1,6 @@
-/**
- * embeddings.js — Local Embedding Generation
- * 
- * Uses @huggingface/transformers with the all-MiniLM-L6-v2 model
- * to generate 384-dimensional embeddings entirely on your machine.
- * 
- * - No API keys needed
- * - No cloud calls
- * - Model downloads once (~50MB), then cached locally
- * - Returns Float32Array ready for sqlite-vec
- */
+import { initWasmRuntime } from './setup-wasm.js';
+import { logInfo } from './text-utils.js';
 
-import './setup-wasm.js';
-import { env, pipeline } from '@huggingface/transformers';
-
-// Disable WASM caching to prevent blob: URL ESM dynamic import error in Node.js
-env.useWasmCache = false;
-
-// The embedding pipeline (lazy-loaded on first use)
 let extractor = null;
 let useFallbackEmbeddings = false;
 let modelLoadAttempted = false;
@@ -29,24 +13,29 @@ const SYNONYM_MAP = new Map([
   ['colours', 'colors']
 ]);
 
-import { logInfo } from './text-utils.js';
+export const EMBED_DIM = 384;
 
-/**
- * Load the embedding model. Called automatically on first use.
- * First run downloads the model (~50MB). Subsequent runs use cache.
- */
 async function loadModel() {
   if (extractor || useFallbackEmbeddings || modelLoadAttempted) return;
   modelLoadAttempted = true;
 
-  logInfo('[persyst] Loading embedding model (first run downloads ~50MB)...');
+  if (process.env.SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS === '1' || process.env.PERSYST_LIGHTWEIGHT_EMBEDDINGS === '1') {
+    useFallbackEmbeddings = true;
+    logInfo('[scopekeep] Lightweight deterministic embeddings enabled via env.');
+    return;
+  }
+
+  logInfo('[scopekeep] Loading optional semantic embedding model...');
   try {
+    await initWasmRuntime();
+    const { env, pipeline } = await import('@huggingface/transformers');
+    if (env) env.useWasmCache = false;
     extractor = await pipeline('feature-extraction', 'Xenova/all-MiniLM-L6-v2');
-    logInfo('[persyst] Embedding model loaded ✓');
+    logInfo('[scopekeep] Embedding model loaded ✓');
   } catch (error) {
     useFallbackEmbeddings = true;
     const message = error instanceof Error ? error.message : String(error);
-    logInfo(`[persyst] Embedding model unavailable, using deterministic fallback embeddings (${message})`);
+    logInfo(`[scopekeep] Semantic embeddings not installed; using lightweight deterministic embeddings. For semantic search: npm install @huggingface/transformers (${message})`);
   }
 }
 
@@ -96,17 +85,6 @@ function generateFallbackEmbedding(text) {
   return vec;
 }
 
-/**
- * Generate a 384-dimensional embedding for the given text.
- * 
- * @param {string} text - The text to embed
- * @returns {Promise<Float32Array>} - Normalized 384-dim embedding vector
- * 
- * @example
- *   const vec = await generateEmbedding("User prefers dark mode");
- *   // vec is a Float32Array with 384 values
- *   // Use vec.buffer to insert into sqlite-vec
- */
 export async function generateEmbedding(text) {
   await loadModel();
 
@@ -125,7 +103,16 @@ export async function generateEmbedding(text) {
   } catch (error) {
     useFallbackEmbeddings = true;
     const message = error instanceof Error ? error.message : String(error);
-    logInfo(`[persyst] Embedding inference failed, using deterministic fallback embeddings (${message})`);
+    logInfo(`[scopekeep] Embedding inference failed, using deterministic fallback embeddings (${message})`);
     return generateFallbackEmbedding(text);
   }
+}
+
+export function embeddingsStatus() {
+  return {
+    mode: extractor ? 'semantic' : 'lightweight',
+    semantic_installed: Boolean(extractor),
+    dimensions: EMBED_DIM,
+    opt_in: 'npm install @huggingface/transformers'
+  };
 }

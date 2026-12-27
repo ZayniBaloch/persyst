@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 /**
- * export.js — Persyst Memory JSONL Export CLI
+ * export.js — ScopeKeep Memory JSONL Export CLI
  *
  * Exports all active memories to a portable JSONL file for backup or migration.
  * Each line is a JSON object representing one memory with its full metadata.
@@ -16,7 +16,7 @@
  */
 
 import { createWriteStream } from 'fs';
-import db, { closeDatabase } from '../src/database.js';
+import db, { WORKSPACE_ID, closeDatabase } from '../src/database.js';
 
 // ============================================================
 // ARG PARSING
@@ -32,8 +32,8 @@ const includeArchived = args.includes('--all');
 // ============================================================
 
 try {
-  const conditions = [];
-  const params = [];
+  const conditions = ['m.workspace_id = ?'];
+  const params = [WORKSPACE_ID];
 
   if (!includeArchived) {
     conditions.push('m.valid_until IS NULL');

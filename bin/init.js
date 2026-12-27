@@ -1,52 +1,86 @@
 #!/usr/bin/env node
 
 /**
- * persyst-init — Workspace rules generator and global IDE configuration builder
+ * ScopeKeep workspace rules generator and editor configuration builder.
  * 
  * Usage:
- *   npx persyst-mcp init
- *   npx persyst-mcp init --mcp cursor,aider
+ *   npx scopekeep init
+ *   npx scopekeep init --mcp vscode,cursor
+ *   npx scopekeep init --mcp=vscode,cursor
  * 
  * What it does:
  *   1. Safely creates or appends system instructions to `.cursorrules` and `.windsurfrules`
- *   2. Creates a general `.persystrules.md` workspace guide
+ *   2. Creates a general `.scopekeeprules.md` workspace guide
  *   3. Configures Git post-commit hook for auto-ingestion
- *   4. Generates cryptographic Ed25519 keys inside ~/.persyst
- *   5. Automatically detects and configures global settings for Cursor, Aider, Claude Code, and Continue
+ *   4. Generates cryptographic Ed25519 keys for signed retrieval evidence
+ *   5. Detects and configures VS Code, Cursor, Aider, Claude Code, and Continue
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, copyFileSync, statSync } from 'fs';
 import { join, resolve, dirname, basename } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { execSync } from 'child_process';
 import { initializeKeys } from '../src/attestation.js';
+import { updateWorkspaceRules } from '../src/rules-updater.js';
+import { autoRepoIngest } from '../src/repo-ingest.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const CONFIG_DIR = join(homedir(), '.persyst');
-const PERSYST_DB = join(CONFIG_DIR, 'persyst.db');
+const CONFIG_DIR = join(homedir(), '.scopekeep');
+
+// Generated configs pin the exact version that generated them, so an MCP
+// client never silently auto-upgrades to a different (e.g. alpha) release.
+export const PACKAGE_VERSION = JSON.parse(
+  readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
+).version;
+export const PINNED_PACKAGE = `scopekeep@${PACKAGE_VERSION}`;
+
+const VALID_EDITORS = ['vscode', 'vs-code', 'cursor', 'aider', 'claude-code', 'claude-desktop', 'claude', 'continue', 'gemini'];
+
+// Back up an existing file before modifying it. Returns the backup path or null.
+export function backupFile(filePath) {
+  if (!existsSync(filePath)) return null;
+  const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+  const backupPath = `${filePath}.scopekeep-backup-${stamp}`;
+  copyFileSync(filePath, backupPath);
+  console.log(`     [BACKUP] ${filePath} -> ${backupPath}`);
+  return backupPath;
+}
+
+function writeFileWithBackup(filePath, content, options) {
+  if (existsSync(filePath) && readFileSync(filePath, 'utf8') !== content) {
+    backupFile(filePath);
+  }
+  mkdirSync(dirname(filePath), { recursive: true });
+  writeFileSync(filePath, content, options);
+}
 
 // ============================================================
 // SYSTEM INSTRUCTION CONTENT
 // ============================================================
 
-const INSTRUCTION_HEADER = '# Persyst Memory Integration';
+const INSTRUCTION_HEADER = '# ScopeKeep Memory Integration';
 
 const RULE_CONTENT = `
 ${INSTRUCTION_HEADER}
-You are integrated with Persyst, a local-first MCP memory server that stores user preferences, project guidelines, context, and decisions.
+You are integrated with ScopeKeep, a local-first MCP memory server that stores user preferences, project guidelines, context, and decisions.
 
-## Proactive Memory Retrieval (CRITICAL)
-- Before responding to the user's prompt or executing any task, you MUST invoke the \`persyst\` MCP server's \`search_memories\` or \`get_optimized_context\` tool.
+## Active Context (CRITICAL)
+Always check this section first before making any tool calls. If the information you need is already listed here, do NOT call search_memories or get_optimized_context (this saves token budget and avoids roundtrips).
+<!-- PERSYST_CONTEXT_START -->
+<!-- PERSYST_CONTEXT_END -->
+
+## Proactive Memory Retrieval
+- If the required context is NOT found in the Active Context section above, invoke the \`scopekeep\` MCP server's \`search_memories\` or \`get_optimized_context\` tool.
 - Extract relevant search terms from the user's prompt (e.g. if the user says "update the database schema", query "database", "schema", "sqlite", "table").
-- Provide your agent name (e.g. \`cursor-agent\`, \`roo-code\`) as the \`agent_id\` parameter when searching to query your private namespace + shared project context.
+- Provide your agent name (e.g. \`cursor-agent\`, \`roo-code\`, \`antigravity-worker\`) as the \`agent_id\` parameter when searching to query your private namespace + shared project context.
 
 ## Proactive Memory Storage (CRITICAL)
 - Record Milestones: When you successfully implement a feature, fix a bug, or make an architectural decision, call the \`add_memory\` tool to store a summary of the change.
 - Agentic Swarms & Namespaces: If you are part of a multi-agent swarm or need private partition, pass your agent name as \`agent_id\` and set \`shared: false\` to store private memories. For general project guidelines and files, leave \`shared: true\` (default) so other agents can access them.
-- Handle Contradictions: Persyst handles contradiction detection automatically. If a new fact contradicts an old memory, Persyst will flag it.
+- Handle Contradictions: ScopeKeep handles contradiction detection automatically. If a new fact contradicts an old memory, ScopeKeep will flag it.
 - Quality Over Quantity: Do NOT store trivial facts, temporary conversation noise, or duplicate data. "Bad data is worse than no data". Only store long-term architecture decisions, project details, and explicit user preferences.
 
 ## Explicit User Save Requests
@@ -61,21 +95,21 @@ Before writing your final response declaring a task, feature, or bug fix complet
 Never rely on the user to remind you to save milestones.
 `;
 
-const GENERAL_GUIDE = `# Persyst General Agent Integration Guide
+const GENERAL_GUIDE = `# ScopeKeep Agent Integration Guide
 
-This workspace is configured with the Persyst local-first memory server.
+This workspace is configured with the ScopeKeep local-first memory server.
 
 ## How to Configure the MCP Server in VS Code / Cursor / Antigravity
 
 Add the following configuration to your IDE's MCP Server settings:
 
-- **Server Name:** \`persyst\`
+- **Server Name:** \`scopekeep\`
 - **Type:** \`command\`
 - **Command:** \`npx\`
-- **Arguments:** \`["-y", "persyst-mcp"]\`
+- **Arguments:** \`["-y", "${PINNED_PACKAGE}"]\` (pinned to the version that generated this guide)
 
-Alternatively, if you have installed the package globally (\`npm install -g persyst-mcp\`), you can configure:
-- **Command:** \`persyst-mcp\`
+Alternatively, if you have installed the package globally (\`npm install -g scopekeep\`), you can configure:
+- **Command:** \`scopekeep\`
 - **Arguments:** \`[]\`
 
 ---
@@ -99,11 +133,12 @@ function setupRuleFile(filePath, fileName) {
   if (existsSync(filePath)) {
     const existing = readFileSync(filePath, 'utf8');
     if (existing.includes(INSTRUCTION_HEADER)) {
-      console.log(`     [SKIP] ${fileName} already has Persyst rules configured.`);
+      console.log(`     [SKIP] ${fileName} already has ScopeKeep rules configured.`);
       return;
     }
     content = existing + '\n' + RULE_CONTENT;
     action = 'Appended to';
+    backupFile(filePath);
   }
 
   writeFileSync(filePath, content.trim() + '\n', 'utf8');
@@ -117,6 +152,19 @@ function setupRuleFile(filePath, fileName) {
 function detectEditors() {
   const editors = [];
   const home = homedir();
+
+  // Visual Studio Code
+  try {
+    execSync('code --version', { stdio: 'ignore' });
+    editors.push('vscode');
+  } catch (_) {
+    const vscodePaths = [
+      join(home, 'AppData', 'Local', 'Programs', 'Microsoft VS Code'),
+      'C:\\Program Files\\Microsoft VS Code',
+      '/Applications/Visual Studio Code.app',
+    ];
+    if (vscodePaths.some(path => existsSync(path))) editors.push('vscode');
+  }
   
   // Cursor
   const cursorDir = join(home, '.cursor');
@@ -136,97 +184,225 @@ function detectEditors() {
   if (existsSync(claudeDir) || existsSync('/Applications/Claude Code.app')) {
     editors.push('claude-code');
   }
+
+  // Claude Desktop App
+  const claudeDesktopPath = getClaudeDesktopConfigPath(home);
+  if (existsSync(dirname(claudeDesktopPath)) || existsSync('/Applications/Claude.app') || existsSync('/usr/lib/claude-desktop')) {
+    editors.push('claude-desktop');
+  }
   
   // Continue.dev
   const continueConfig = join(home, '.continue', 'config.json');
   if (existsSync(continueConfig)) {
     editors.push('continue');
   }
+
+  // Gemini/Antigravity IDE
+  const geminiDir = join(home, '.gemini');
+  if (existsSync(geminiDir)) {
+    editors.push('gemini');
+  }
   
   return editors;
 }
 
-function writeCursorConfig(projectName) {
-  const cursorMcp = join(homedir(), '.cursor', 'mcp.json');
-  try {
-    const config = existsSync(cursorMcp) ? JSON.parse(readFileSync(cursorMcp, 'utf8')) : {};
-    config.mcpServers = config.mcpServers || {};
-    config.mcpServers.persyst = {
-      "command": "npx",
-      "args": ["-y", "persyst-mcp"],
-      "env": {
-        "PERSYST_DB": PERSYST_DB,
-        "PERSYST_PROJECT": projectName
-      }
+export function getServerConfig(projectName, workspaceRoot, portable = false) {
+  const env = {
+    PERSYST_PROJECT: projectName,
+    SCOPEKEEP_WORKSPACE_ROOT: portable ? '${workspaceFolder}' : workspaceRoot,
+  };
+
+  // Developers testing a local checkout can opt in explicitly. The entry is
+  // an absolute path to this checkout -- never ${workspaceFolder}/index.js,
+  // which only exists if the ScopeKeep source lives inside the user's project.
+  if (process.env.SCOPEKEEP_USE_LOCAL_ENTRY === '1') {
+    return {
+      type: 'stdio',
+      command: 'node',
+      args: [resolve(dirname(__dirname), 'index.js').replace(/\\/g, '/')],
+      env,
     };
-    mkdirSync(dirname(cursorMcp), { recursive: true });
-    writeFileSync(cursorMcp, JSON.stringify(config, null, 2));
-    console.log('     [OK] Cursor MCP config written to ~/.cursor/mcp.json');
+  }
+
+  return {
+    type: 'stdio',
+    command: 'npx',
+    args: ['-y', PINNED_PACKAGE],
+    env,
+  };
+}
+
+function readJsonObject(filePath, label = filePath) {
+  if (!existsSync(filePath)) return {};
+  const raw = readFileSync(filePath, 'utf8').trim();
+  if (!raw) return {};
+  const parsed = JSON.parse(raw);
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error(`existing ${label} must contain a JSON object`);
+  }
+  return parsed;
+}
+
+export function writeVSCodeConfig(projectName, workspaceRoot) {
+  const vscodeMcp = join(workspaceRoot, '.vscode', 'mcp.json');
+  try {
+    const config = readJsonObject(vscodeMcp, '.vscode/mcp.json');
+    config.servers = config.servers || {};
+    if (typeof config.servers !== 'object' || Array.isArray(config.servers)) {
+      throw new Error('existing .vscode/mcp.json "servers" must be an object');
+    }
+    config.servers.scopekeep = getServerConfig(projectName, workspaceRoot, true);
+    writeFileWithBackup(vscodeMcp, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    console.log('     [OK] VS Code MCP config written to .vscode/mcp.json');
+    console.log('     [Note] VS Code will ask you to trust the local server before first start.');
+    return true;
   } catch (err) {
-    console.error(`     [ERROR] Failed to configure Cursor: ${err.message}`);
+    console.error(`     [ERROR] Failed to configure VS Code: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
   }
 }
 
-function writeAiderConfig(projectName) {
+export function parseRequestedEditors(args) {
+  const mcpEquals = args.find(arg => arg.startsWith('--mcp='));
+  const mcpIndex = args.indexOf('--mcp');
+  const mcpValue = mcpEquals
+    ? mcpEquals.slice('--mcp='.length)
+    : (mcpIndex >= 0 ? args[mcpIndex + 1] : '');
+  return mcpValue
+    ? mcpValue.split(',').map(value => value.trim().toLowerCase()).filter(Boolean)
+    : [];
+}
+
+function writeCursorConfig(projectName, workspaceRoot) {
+  const cursorMcp = join(homedir(), '.cursor', 'mcp.json');
+  try {
+    const config = readJsonObject(cursorMcp, '~/.cursor/mcp.json');
+    config.mcpServers = config.mcpServers || {};
+    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
+    writeFileWithBackup(cursorMcp, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    console.log('     [OK] Cursor MCP config written to ~/.cursor/mcp.json');
+    return true;
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure Cursor: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
+  }
+}
+
+function writeAiderConfig(projectName, workspaceRoot) {
   const aiderYml = join(homedir(), '.aider.conf.yml');
   try {
     let content = '';
     if (existsSync(aiderYml)) {
       content = readFileSync(aiderYml, 'utf8');
     }
-    if (!content.includes('persyst')) {
-      content += `\n# Persyst MCP integration\nmcp:\n  - name: persyst\n    cmd: npx\n    args: ["-y", "persyst-mcp"]\n    env:\n      PERSYST_DB: ${PERSYST_DB}\n      PERSYST_PROJECT: ${projectName}\n`;
-      writeFileSync(aiderYml, content);
+    if (!content.includes('name: scopekeep')) {
+      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: npx\n    args: ["-y", "${PINNED_PACKAGE}"]\n    env:\n      PERSYST_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
+      writeFileWithBackup(aiderYml, content, 'utf8');
       console.log('     [OK] Aider MCP config appended to ~/.aider.conf.yml');
     } else {
-      console.log('     [SKIP] Aider already has Persyst configured.');
+      console.log('     [SKIP] Aider already has ScopeKeep configured.');
     }
+    return true;
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Aider: ${err.message}`);
+    return false;
   }
 }
 
-function writeClaudeCodeConfig(projectName) {
-  const claudeJson = join(homedir(), '.claude.json');
+export function getClaudeDesktopConfigPath(home = homedir()) {
+  if (process.env.CLAUDE_DESKTOP_CONFIG_PATH) {
+    return process.env.CLAUDE_DESKTOP_CONFIG_PATH;
+  }
+  if (process.platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Claude', 'claude_desktop_config.json');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming');
+    return join(appData, 'Claude', 'claude_desktop_config.json');
+  }
+  return join(home, '.config', 'Claude', 'claude_desktop_config.json');
+}
+
+export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath = getClaudeDesktopConfigPath()) {
   try {
-    const config = existsSync(claudeJson) ? JSON.parse(readFileSync(claudeJson, 'utf8')) : {};
+    const config = readJsonObject(configPath, 'claude_desktop_config.json');
     config.mcpServers = config.mcpServers || {};
-    config.mcpServers.persyst = {
-      "command": "npx",
-      "args": ["-y", "persyst-mcp"],
-      "env": {
-        "PERSYST_DB": PERSYST_DB,
-        "PERSYST_PROJECT": projectName
+    // Canonical key is "scopekeep"; a legacy "persyst" entry is left untouched
+    // so existing users can remove it manually after verifying the new entry.
+    config.mcpServers.scopekeep = {
+      command: 'npx',
+      args: ['-y', PINNED_PACKAGE],
+      env: {
+        PERSYST_PROJECT: projectName,
+        SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
+        PERSYST_AUTO_SUPERSEDE: '1',
+        PERSYST_SEARCH_MODE: 'rrf'
       }
     };
-    writeFileSync(claudeJson, JSON.stringify(config, null, 2));
-    console.log('     [OK] Claude Code MCP config written to ~/.claude.json');
+    writeFileWithBackup(configPath, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+    try { chmodSync(configPath, 0o600); } catch (_) {}
+    console.log(`     [OK] Claude Desktop MCP config written to ${configPath}`);
+    return true;
   } catch (err) {
-    console.error(`     [ERROR] Failed to configure Claude Code: ${err.message}`);
+    console.error(`     [ERROR] Failed to configure Claude Desktop: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
   }
 }
 
-function writeContinueConfig(projectName) {
+function writeClaudeCodeConfig(projectName, workspaceRoot) {
+  const claudeJson = join(homedir(), '.claude.json');
+  try {
+    const config = readJsonObject(claudeJson, '~/.claude.json');
+    config.mcpServers = config.mcpServers || {};
+    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
+    writeFileWithBackup(claudeJson, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    console.log('     [OK] Claude Code MCP config written to ~/.claude.json');
+    return true;
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure Claude Code: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
+  }
+}
+
+function writeContinueConfig(projectName, workspaceRoot) {
   const continueConfig = join(homedir(), '.continue', 'config.json');
   try {
-    const config = existsSync(continueConfig) ? JSON.parse(readFileSync(continueConfig, 'utf8')) : {};
+    const config = readJsonObject(continueConfig, '~/.continue/config.json');
     config.mcpServers = config.mcpServers || [];
-    // Remove existing persyst entry
-    config.mcpServers = config.mcpServers.filter(s => s.name !== 'persyst');
+    // Replace only ScopeKeep's own entry. Legacy Persyst entries are left for manual migration.
+    config.mcpServers = config.mcpServers.filter(s => s.name !== 'scopekeep');
+    
     config.mcpServers.push({
-      "name": "persyst",
-      "command": "npx",
-      "args": ["-y", "persyst-mcp"],
-      "env": {
-        "PERSYST_DB": PERSYST_DB,
-        "PERSYST_PROJECT": projectName
-      }
+      name: 'scopekeep',
+      ...getServerConfig(projectName, workspaceRoot)
     });
-    mkdirSync(dirname(continueConfig), { recursive: true });
-    writeFileSync(continueConfig, JSON.stringify(config, null, 2));
+    writeFileWithBackup(continueConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
     console.log('     [OK] Continue.dev MCP config written to ~/.continue/config.json');
+    return true;
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Continue.dev: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
+  }
+}
+
+function writeGeminiConfig(projectName, workspaceRoot) {
+  const geminiConfig = join(homedir(), '.gemini', 'config', 'mcp_config.json');
+  try {
+    const config = readJsonObject(geminiConfig, '~/.gemini/config/mcp_config.json');
+    config.mcpServers = config.mcpServers || {};
+    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
+    writeFileWithBackup(geminiConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    console.log('     [OK] Gemini/Antigravity MCP config written to ~/.gemini/config/mcp_config.json');
+    return true;
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure Gemini/Antigravity: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
   }
 }
 
@@ -234,95 +410,232 @@ function writeContinueConfig(projectName) {
 // MAIN RUNNER
 // ============================================================
 
-function run() {
-  console.log('');
-  console.log('  Persyst — Workspace & Editor Setup');
-  console.log('  ══════════════════════════════════════');
-  console.log('');
-
-  const cwd = process.cwd();
-  console.log(`  Target workspace: ${cwd}`);
-
-  // 1. Initialize local configuration folder and attestations
-  console.log('  [1/4] Initializing keypairs & DB folders...');
-  mkdirSync(CONFIG_DIR, { recursive: true });
-  initializeKeys();
-  console.log('     [OK] Cryptographic keypairs generated');
-
-  // 2. Local workspace configurations
-  console.log('');
-  console.log('  [2/4] Initializing workspace rule files...');
-  
-  const cursorRulesPath = join(cwd, '.cursorrules');
-  setupRuleFile(cursorRulesPath, '.cursorrules');
-
-  const windsurfRulesPath = join(cwd, '.windsurfrules');
-  setupRuleFile(windsurfRulesPath, '.windsurfrules');
-
-  const clineRulesPath = join(cwd, '.clinerules');
-  setupRuleFile(clineRulesPath, '.clinerules');
-
-  const generalGuidePath = join(cwd, '.persystrules.md');
-  writeFileSync(generalGuidePath, GENERAL_GUIDE.trim() + '\n', 'utf8');
-  console.log('     [OK] Created .persystrules.md (General Guide)');
-
-  // 3. Git post-commit hook
-  const gitDir = join(cwd, '.git');
-  if (existsSync(gitDir)) {
-    const hooksDir = join(gitDir, 'hooks');
-    mkdirSync(hooksDir, { recursive: true });
-    const postCommitPath = join(hooksDir, 'post-commit');
-    const localPersystPath = resolve(__dirname, '..', 'index.js').replace(/\\/g, '/');
-
-    const hookContent = `#!/bin/sh
-# Persyst Git Commit Ingestion Hook
-# Automatically ingests recent commits into Persyst memory on every commit.
-
-# Local project path fallback for development
-LOCAL_PERSYST="${localPersystPath}"
-
-if [ -f "$LOCAL_PERSYST" ]; then
-  node "$LOCAL_PERSYST" ingest "$PWD" 5 >/dev/null 2>&1 || true
-else
-  npx persyst-mcp ingest "$PWD" 5 >/dev/null 2>&1 || true
-fi
-`;
-
-    writeFileSync(postCommitPath, hookContent, { mode: 0o755 });
-    try {
-      chmodSync(postCommitPath, 0o755);
-    } catch (_) {}
-    console.log('     [OK] Configured Git post-commit hook for auto-ingestion');
-  }
-
-  // 4. Global editor configurations
-  console.log('');
-  console.log('  [3/4] Initializing global IDE configurations...');
-  
-  const args = process.argv.slice(2);
-  const mcpFlag = args.find(a => a.startsWith('--mcp='));
-  const requestedEditors = mcpFlag ? mcpFlag.split('=')[1].split(',') : [];
-  
-  const editors = requestedEditors.length > 0 ? requestedEditors : detectEditors();
-  console.log(`     Detected editors/environments: ${editors.join(', ') || 'none'}`);
-
-  const projectName = basename(cwd);
-
-  if (editors.includes('cursor')) writeCursorConfig(projectName);
-  if (editors.includes('aider')) writeAiderConfig(projectName);
-  if (editors.includes('claude-code')) writeClaudeCodeConfig(projectName);
-  if (editors.includes('continue')) writeContinueConfig(projectName);
-
-  // 5. Final self-test and notes
-  console.log('');
-  console.log('  ══════════════════════════════════════');
-  console.log('  Setup complete: Persyst is successfully configured.');
-  console.log('');
-  console.log('  Next steps:');
-  console.log('    1. Restart your editor to load the new MCP configurations.');
-  console.log('    2. Test gateway connection:');
-  console.log('         curl http://127.0.0.1:4321/health');
-  console.log('');
+export function parseInitArgs(args) {
+  const argv = args[0] === 'init' ? args.slice(1) : [...args];
+  const options = {
+    dryRun: argv.includes('--dry-run'),
+    minimal: argv.includes('--minimal'),
+    noIngest: argv.includes('--no-ingest'),
+    noHook: argv.includes('--no-hook'),
+    help: argv.includes('--help') || argv.includes('-h'),
+    editors: parseRequestedEditors(argv),
+  };
+  const known = new Set(['--dry-run', '--minimal', '--no-ingest', '--no-hook', '--help', '-h']);
+  const unknown = argv.filter((arg, i) =>
+    !known.has(arg) &&
+    !arg.startsWith('--mcp=') &&
+    arg !== '--mcp' &&
+    argv[i - 1] !== '--mcp'
+  );
+  options.unknown = unknown;
+  options.invalidEditors = options.editors.filter(e => !VALID_EDITORS.includes(e));
+  return options;
 }
 
-run();
+function printInitHelp() {
+  console.log('Usage: scopekeep init [--mcp=vscode,cursor] [--dry-run] [--minimal] [--no-ingest] [--no-hook]');
+  console.log('');
+  console.log('  --mcp=<list>   Editors to configure: vscode, cursor, aider, claude-code,');
+  console.log('                 claude-desktop, continue, gemini (default: auto-detect)');
+  console.log('  --dry-run      Print every planned change and write nothing');
+  console.log('  --minimal      Only write the requested editor MCP config; no rule files,');
+  console.log('                 no git hook, no global configs, no repo ingestion');
+  console.log('  --no-ingest    Skip baseline repository ingestion');
+  console.log('  --no-hook      Skip the git post-commit hook');
+}
+
+const HOOK_MARKER = '# ScopeKeep Git Commit Ingestion Hook';
+
+export function resolveHooksDir(cwd) {
+  // Respect core.hooksPath (husky and friends) instead of assuming .git/hooks.
+  try {
+    const configured = execSync('git config --get core.hooksPath', {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (configured) {
+      const resolved = resolve(cwd, configured);
+      // Ignore nonsensical values (e.g. a hooksPath pointing at a file).
+      if (!existsSync(resolved) || statSync(resolved).isDirectory()) return resolved;
+    }
+  } catch (_) {}
+  if (existsSync(join(cwd, '.husky'))) return join(cwd, '.husky');
+  return join(cwd, '.git', 'hooks');
+}
+
+export function installPostCommitHook(cwd) {
+  const hooksDir = resolveHooksDir(cwd);
+  mkdirSync(hooksDir, { recursive: true });
+  const postCommitPath = join(hooksDir, 'post-commit');
+  const block = `
+${HOOK_MARKER}
+# Ingests recent commits into ScopeKeep memory on every commit.
+npx -y ${PINNED_PACKAGE} ingest "$PWD" 5 >/dev/null 2>&1 || true
+`;
+
+  if (existsSync(postCommitPath)) {
+    const existing = readFileSync(postCommitPath, 'utf8');
+    if (existing.includes(HOOK_MARKER)) {
+      console.log(`     [SKIP] Git post-commit hook already has ScopeKeep configured (${postCommitPath})`);
+      return postCommitPath;
+    }
+    // Never clobber an existing hook: back it up, then append our block.
+    backupFile(postCommitPath);
+    writeFileSync(postCommitPath, existing.replace(/\n*$/, '\n') + block, { mode: 0o755 });
+    console.log(`     [OK] Appended ScopeKeep ingestion to existing Git post-commit hook (${postCommitPath})`);
+  } else {
+    writeFileSync(postCommitPath, `#!/bin/sh\n${block}`, { mode: 0o755 });
+    console.log(`     [OK] Configured Git post-commit hook for auto-ingestion (${postCommitPath})`);
+  }
+  try { chmodSync(postCommitPath, 0o755); } catch (_) {}
+  return postCommitPath;
+}
+
+async function runSetup(options) {
+  const cwd = process.cwd();
+  const projectName = basename(cwd);
+  const editors = options.editors.length > 0 ? options.editors : detectEditors();
+  let failures = 0;
+
+  console.log('');
+  console.log('  ScopeKeep - Workspace & Editor Setup');
+  console.log('  ══════════════════════════════════════');
+  console.log(`  Target workspace: ${cwd}`);
+  console.log('');
+  console.log('  This will:');
+  if (options.minimal) {
+    console.log(`    - Write MCP config for: ${editors.join(', ') || 'no editors detected'}`);
+    console.log('    - Nothing else (--minimal): no rule files, hook, global configs, or ingestion');
+  } else {
+    console.log('    - Create ~/.scopekeep keypairs and database folders');
+    console.log('    - Create/append workspace rule files (.cursorrules, .windsurfrules,');
+    console.log('      .clinerules, .agents/AGENTS.md, .cursor/rules/scopekeep.mdc,');
+    console.log('      .github/copilot-instructions.md, .scopekeeprules.md)');
+    if (!options.noHook) console.log('    - Add a git post-commit hook (existing hooks are backed up, never overwritten)');
+    console.log(`    - Configure editors: ${editors.join(', ') || 'none detected'} (existing configs backed up first)`);
+    if (!options.noIngest) console.log('    - Ingest baseline facts from README/package.json/git history');
+    console.log('    - Inject initial memory context into the rule files');
+  }
+  console.log('');
+
+  if (options.dryRun) {
+    console.log('  --dry-run: no files were written.');
+    console.log('');
+    return { failures: 0, dryRun: true };
+  }
+
+  if (!options.minimal) {
+    console.log('  [1/4] Initializing keypairs & DB folders...');
+    mkdirSync(CONFIG_DIR, { recursive: true });
+    initializeKeys();
+    console.log('     [OK] Cryptographic keypairs generated');
+
+    console.log('');
+    console.log('  [2/4] Initializing workspace rule files...');
+    setupRuleFile(join(cwd, '.cursorrules'), '.cursorrules');
+    setupRuleFile(join(cwd, '.windsurfrules'), '.windsurfrules');
+    setupRuleFile(join(cwd, '.clinerules'), '.clinerules');
+    mkdirSync(join(cwd, '.agents'), { recursive: true });
+    setupRuleFile(join(cwd, '.agents', 'AGENTS.md'), 'AGENTS.md');
+
+    const cursorRulesDir = join(cwd, '.cursor', 'rules');
+    const mdcContent = `---\ndescription: Proactive memory retrieval and storage using the ScopeKeep local MCP server\nglobs: *\nalwaysApply: true\n---\n${RULE_CONTENT.trim()}\n`;
+    writeFileWithBackup(join(cursorRulesDir, 'scopekeep.mdc'), mdcContent, 'utf8');
+    console.log('     [OK] Created .cursor/rules/scopekeep.mdc (Cursor Project Rule with alwaysApply: true)');
+
+    mkdirSync(join(cwd, '.github'), { recursive: true });
+    setupRuleFile(join(cwd, '.github', 'copilot-instructions.md'), '.github/copilot-instructions.md');
+
+    writeFileWithBackup(join(cwd, '.scopekeeprules.md'), GENERAL_GUIDE.trim() + '\n', 'utf8');
+    console.log('     [OK] Created .scopekeeprules.md (General Guide)');
+
+    if (!options.noHook && existsSync(join(cwd, '.git'))) {
+      try {
+        installPostCommitHook(cwd);
+      } catch (err) {
+        failures += 1;
+        console.error(`     [ERROR] Failed to configure Git post-commit hook: ${err.message}`);
+      }
+    }
+  }
+
+  console.log('');
+  console.log(options.minimal ? '  Configuring editor MCP...' : '  [3/4] Initializing editor configurations...');
+  console.log(`     Editors: ${editors.join(', ') || 'none'}`);
+
+  const results = [];
+  if (editors.includes('vscode') || editors.includes('vs-code')) results.push(writeVSCodeConfig(projectName, cwd));
+  if (editors.includes('cursor')) results.push(writeCursorConfig(projectName, cwd));
+  if (editors.includes('aider')) results.push(writeAiderConfig(projectName, cwd));
+  if (editors.includes('claude-code')) results.push(writeClaudeCodeConfig(projectName, cwd));
+  if (editors.includes('claude-desktop') || editors.includes('claude')) results.push(writeClaudeDesktopConfig(projectName, cwd));
+  if (editors.includes('continue')) results.push(writeContinueConfig(projectName, cwd));
+  if (editors.includes('gemini')) results.push(writeGeminiConfig(projectName, cwd));
+  failures += results.filter(r => r === false).length;
+
+  if (!options.minimal && !options.noIngest) {
+    try {
+      const ingestRes = await autoRepoIngest(cwd);
+      if (ingestRes.added_count > 0) {
+        console.log(`     [OK] Baseline repository ingested (${ingestRes.added_count} technical facts extracted from README/package.json/Git)`);
+      }
+    } catch (_) {}
+  }
+
+  if (!options.minimal) {
+    console.log('');
+    console.log('  [4/4] Injecting initial memory context into rules files...');
+    try {
+      const updateResult = await updateWorkspaceRules(cwd);
+      if (updateResult.success) {
+        console.log(`     [OK] Injected context into ${updateResult.updated_files} rule file(s)`);
+      } else {
+        console.log(`     [Note] ${updateResult.message || 'No rules files updated'}`);
+      }
+    } catch (err) {
+      console.log(`     [Warning] Failed to update rules context: ${err.message}`);
+    }
+  }
+
+  console.log('');
+  console.log('  ══════════════════════════════════════');
+  if (failures > 0) {
+    console.log(`  Setup incomplete: ${failures} step(s) failed. See errors above; existing files were left unchanged or backed up.`);
+    process.exitCode = 1;
+  } else {
+    console.log('  Setup complete: ScopeKeep is configured for this workspace.');
+    console.log('');
+    console.log('  Next steps:');
+    console.log('    1. In VS Code, run "MCP: List Servers" and start ScopeKeep.');
+    console.log('    2. Review the configuration and approve the first-run trust prompt.');
+  }
+  console.log('');
+  return { failures };
+}
+
+export async function run(args = process.argv.slice(2)) {
+  const options = parseInitArgs(args);
+  if (options.help) {
+    printInitHelp();
+    return { failures: 0 };
+  }
+  if (options.unknown.length > 0 || options.invalidEditors.length > 0) {
+    if (options.unknown.length > 0) console.error(`Unknown init option(s): ${options.unknown.join(', ')}`);
+    if (options.invalidEditors.length > 0) {
+      console.error(`Unknown editor(s): ${options.invalidEditors.join(', ')}. Valid: ${VALID_EDITORS.join(', ')}`);
+    }
+    printInitHelp();
+    process.exitCode = 2;
+    return { failures: 1 };
+  }
+  try {
+    return await runSetup(options);
+  } catch (err) {
+    console.error(`Fatal setup error: ${err.message}`);
+    process.exitCode = 1;
+    return { failures: 1 };
+  }
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === resolve(__filename)) {
+  run();
+}

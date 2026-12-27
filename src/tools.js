@@ -1,7 +1,7 @@
 /**
  * tools.js — MCP Tool Definitions & Handlers
  * 
- * Defines all 19 tools that AI agents can call via MCP.
+ * Defines the MCP tools that AI agents can call.
  * 
  * v2.0 changes:
  * - Bug 1: Uses memoryExistsByHashPrefix for git dedup
@@ -12,6 +12,7 @@
  */
 
 import { z } from 'zod';
+import { relative, resolve } from 'path';
 import { generateEmbedding } from './embeddings.js';
 import db, {
   stmts,
@@ -23,6 +24,7 @@ import db, {
   deleteMemory,
   deleteVec,
   getRecentMemories,
+  getMemoriesAsOf,
   getImportantMemories,
   insertEntity,
   getEntityByName,
@@ -44,14 +46,24 @@ import db, {
   searchVector,
   getMemoryById,
   getActiveMemoryCount,
-  getNamespaceStats
+  getNamespaceStats,
+  getContentStats,
+  recordTokenMetric,
+  WORKSPACE_ID,
+  WORKSPACE_ROOT
 } from './database.js';
-import { searchHybrid, getOptimizedContext, consolidateMemories } from './search.js';
+import { computeWorkspaceSavings, estimateTokens, runTokenOptimization } from './metrics.js';
+import { searchHybrid, searchRRF, getOptimizedContext, consolidateMemories } from './search.js';
 import { jaccardDistance } from './text-utils.js';
+import { evaluateContradictionPair } from './contradiction-detector.js';
+import { extractHeuristic } from './extractor-heuristic.js';
+import { updateWorkspaceRules } from './rules-updater.js';
 import { getRecentCommits } from './git.js';
 import { verifyChainIntegrity } from './attestation.js';
 import { searchCache } from './cache.js';
+import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
+import { SAVE_REMINDER } from './server-instructions.js';
 
 // ============================================================
 // CONSTANTS
@@ -62,6 +74,34 @@ const MAX_MEMORY_CONTENT_LENGTH = 10000;
 
 /** Minimum content length (must have actual content) */
 const MIN_MEMORY_CONTENT_LENGTH = 1;
+
+function getAccessNamespace(agentId = null) {
+  const normalizedAgent = agentId ? String(agentId).trim().toLowerCase() : null;
+  const project = process.env.PERSYST_PROJECT ? process.env.PERSYST_PROJECT.trim().toLowerCase() : null;
+  return [normalizedAgent, project].filter(Boolean).join(',') || null;
+}
+
+function assertWorkspacePath(candidatePath) {
+  const resolvedPath = resolve(candidatePath);
+  const rel = relative(WORKSPACE_ROOT, resolvedPath);
+  if (rel.startsWith('..') || resolve(WORKSPACE_ROOT, rel) !== resolvedPath) {
+    throw new Error('Repository path must be inside the active workspace.');
+  }
+  return resolvedPath;
+}
+
+function parseAsOfTimestamp(value) {
+  if (typeof value === 'number') {
+    if (!Number.isFinite(value) || value < 0) throw new Error('as_of must be a valid timestamp.');
+    // Accept Unix seconds for CLI convenience, while storing/querying in ms.
+    return Math.trunc(value < 100000000000 ? value * 1000 : value);
+  }
+  const parsed = Date.parse(String(value));
+  if (!Number.isFinite(parsed)) {
+    throw new Error('as_of must be an ISO-8601 date or Unix timestamp.');
+  }
+  return parsed;
+}
 
 // ============================================================
 // WATCHER REGISTRY
@@ -77,7 +117,7 @@ const watchers = new Map();
 export function cleanupWatchers() {
   for (const [repoPath, intervalId] of watchers.entries()) {
     clearInterval(intervalId);
-    console.error(`[persyst-watcher] Stopped watching: ${repoPath}`);
+    console.error(`[scopekeep-watcher] Stopped watching: ${repoPath}`);
   }
   watchers.clear();
 }
@@ -108,12 +148,13 @@ function validateMemoryContent(content) {
  * Internal logic for storing a new memory (dedup, vector creation, contradiction detection).
  * Shared by both the stdio MCP tool and the HTTP Gateway server.
  */
-export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true }) {
+export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false }) {
   try {
     const normalizedAgentId = agent_id ? agent_id.toLowerCase() : null;
 
-    // Redact secrets/credentials on write
-    const redactedContent = redactSecrets(content);
+    // Redact secrets/credentials and PII on write
+    const sanitized = scanAndSanitize(content);
+    const redactedContent = redactSecrets(sanitized.sanitizedText);
 
     // Bug 7 + Feature 4: Validate content size
     const validation = validateMemoryContent(redactedContent);
@@ -122,9 +163,7 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
     }
 
     // Derive namespace from agent_id, project env, and shared flag
-    const project = process.env.PERSYST_PROJECT;
-    const defaultNs = project || 'shared';
-    const namespace = (shared && !project) ? 'shared' : (normalizedAgentId || defaultNs);
+    const namespace = shared ? 'shared' : (normalizedAgentId || 'private');
 
     // Deduplication check (namespace-aware)
     const existing = getMemoryByContent(redactedContent, namespace);
@@ -136,10 +175,17 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
           stmts.updateProvenanceOwner.run(normalizedAgentId, existing.id);
           incrementAgentStat(normalizedAgentId, 'created');
         } catch (e) {
-          console.error(`[persyst] Re-attribute provenance error: ${e.message}`);
+          console.error(`[scopekeep] Re-attribute provenance error: ${e.message}`);
         }
       }
       boostMemory(existing.id);
+      recordTokenMetric({
+        tool: 'dedup_prevented',
+        agentId: normalizedAgentId,
+        baselineTokens: estimateTokens(redactedContent),
+        deliveredTokens: 0,
+        duplicatesAvoided: 1
+      });
       return {
         success: true,
         id: existing.id,
@@ -166,30 +212,34 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
     // Feature 2: Contradiction Detection
     let contradictions = [];
     try {
-      const similarHits = searchVector(embedding, 20);
+      const similarHits = searchVector(embedding, 20, getAccessNamespace(normalizedAgentId));
       for (const hit of similarHits) {
         const hitId = Number(hit.rowid);
         if (hitId === id) continue; // Skip self
 
         const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-        if (sim > 0.70) {
+        const autoMode = Boolean(auto_supersede || process.env.PERSYST_AUTO_SUPERSEDE === '1');
+        if (sim > (autoMode ? 0.50 : 0.70)) {
           const existingMemory = getMemoryById(hitId, namespace);
           if (!existingMemory) continue;
 
           const jaccard = jaccardDistance(redactedContent, existingMemory.content);
-          // Contradiction: similar topic (high similarity), but differing key terms
-          if (jaccard > 0 && jaccard < 0.65) {
+          const ruleEval = evaluateContradictionPair(existingMemory.content, redactedContent, sim, autoMode ? 0.50 : 0.70);
+          const shouldAutoSupersede = autoMode && ruleEval.contradicts;
+
+          // Contradiction: Stage-2 rule match in auto-supersede mode, or high similarity (>0.70) + differing key terms in proposal mode
+          if (shouldAutoSupersede || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
             // Fetch provenances for trust calculation
             const oldProv = getProvenance(hitId);
             let oldReputation = 1.0;
             if (oldProv && oldProv.source_type === 'agent' && oldProv.source_id) {
-              const agentRow = stmts.getReputationScore.get(oldProv.source_id);
+              const agentRow = stmts.getReputationScore.get(oldProv.source_id, WORKSPACE_ID);
               if (agentRow) oldReputation = agentRow.reputation_score;
             }
 
             let newReputation = 1.0;
             if (normalizedAgentId) {
-              const agentRow = stmts.getReputationScore.get(normalizedAgentId);
+              const agentRow = stmts.getReputationScore.get(normalizedAgentId, WORKSPACE_ID);
               if (agentRow) newReputation = agentRow.reputation_score;
             }
 
@@ -198,45 +248,64 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
 
             const isSelfUpdate = oldProv && oldProv.source_type === 'agent' && oldProv.source_id === normalizedAgentId;
 
-            if (isSelfUpdate) {
-              continue; // Same agent: treat as complementary, not contradictory
+            if (isSelfUpdate && !shouldAutoSupersede) {
+              continue; // Same agent in proposal mode: treat as complementary, not contradictory
             }
 
-            if (trustNew > trustOld) {
-              // New is preferred
-              logContradiction(hitId, id, `Auto-detected contradiction: new memory is more trustworthy (similarity: ${sim.toFixed(3)}, content_diff: ${jaccard.toFixed(3)})`);
+            if (shouldAutoSupersede) {
+              logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
               contradictions.push({
-                old_memory_id: hitId,
-                old_content_preview: existingMemory.content.slice(0, 100),
+                existing_memory_id: hitId,
+                existing_content_preview: existingMemory.content.slice(0, 100),
                 similarity: sim.toFixed(4),
                 content_difference: jaccard.toFixed(4),
-                resolution: 'replaced_old'
+                rule: ruleEval.rule,
+                reason: ruleEval.reason,
+                suggested_resolution: 'superseded',
+                status: 'superseded'
               });
             } else {
-              // Old is preferred
-              logContradiction(id, hitId, `Auto-detected contradiction: existing memory is more trustworthy (similarity: ${sim.toFixed(3)}, content_diff: ${jaccard.toFixed(3)})`);
               contradictions.push({
-                old_memory_id: hitId,
-                old_content_preview: existingMemory.content.slice(0, 100),
+                existing_memory_id: hitId,
+                existing_content_preview: existingMemory.content.slice(0, 100),
                 similarity: sim.toFixed(4),
                 content_difference: jaccard.toFixed(4),
-                resolution: 'kept_old'
+                rule: ruleEval.rule,
+                suggested_resolution: trustNew > trustOld ? 'prefer_new' : 'prefer_existing',
+                status: 'review_required'
               });
-              break; // New memory was archived, stop contradiction check
             }
           }
         }
       }
     } catch (e) {
-      console.error(`[persyst] Contradiction detection error: ${e.message}`);
+      console.error(`[scopekeep] Contradiction detection error: ${e.message}`);
     }
 
     const result = { success: true, id, namespace, message: `Memory #${id} stored` };
     if (contradictions.length > 0) {
       result.contradictions_detected = contradictions;
-      result.message += `. Detected ${contradictions.length} contradiction(s) — older memories archived.`;
+      const supersededCount = contradictions.filter(c => c.status === 'superseded').length;
+      if (supersededCount > 0) {
+        const archivedTokens = contradictions
+          .filter(c => c.status === 'superseded')
+          .reduce((acc, c) => acc + Math.max(15, estimateTokens(c.existing_content_preview || '')), 0);
+        recordTokenMetric({
+          tool: 'supersession_filtered',
+          agentId: normalizedAgentId,
+          baselineTokens: archivedTokens,
+          deliveredTokens: 0,
+          staleFiltered: supersededCount
+        });
+        result.message = `Memory #${id} stored. Automatically superseded ${supersededCount} outdated memory record(s).`;
+      } else {
+        result.message = `Memory #${id} stored. Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
+      }
     }
 
+    if (process.env.NODE_ENV !== 'test') {
+      updateWorkspaceRules(WORKSPACE_ROOT).catch(() => {});
+    }
     return result;
   } catch (err) {
     return { error: err.message };
@@ -244,34 +313,118 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
 }
 
 const toolHandlers = new Map();
+const toolMetadata = new Map();
+
+export const COMPACT_CORE_TOOLS = new Set([
+  'search_memories',
+  'add_memory',
+  'save_conversation_insights',
+  'get_file_history',
+  'delete_memory'
+]);
+
+export function resolveToolsetMode(overrideMode = null) {
+  const raw = String(
+    overrideMode ||
+    process.env.SCOPEKEEP_TOOLSET ||
+    process.env.PERSYST_TOOLSET ||
+    (process.argv.includes('--compact') ? 'compact' : 'full')
+  ).trim().toLowerCase();
+  return raw === 'compact' ? 'compact' : 'full';
+}
+
+const READ_ONLY_TOOLS = new Set([
+  'search_memories',
+  'get_memory',
+  'get_recent_memories',
+  'get_memories_as_of',
+  'get_important_memories',
+  'search_by_entity',
+  'get_memory_history',
+  'get_relationships',
+  'get_memory_versions',
+  'get_agent_stats',
+  'export_audit_log',
+  'verify_attestation',
+  'get_file_history',
+  'get_optimized_context',
+  'consolidate_memories',
+  'get_token_savings'
+]);
+
+const DESTRUCTIVE_TOOLS = new Set(['delete_memory', 'delete_entity']);
+
+function getToolAnnotations(name) {
+  const readOnly = READ_ONLY_TOOLS.has(name);
+  const destructive = DESTRUCTIVE_TOOLS.has(name);
+  return {
+    readOnlyHint: readOnly,
+    destructiveHint: destructive,
+    idempotentHint: readOnly || destructive,
+    openWorldHint: false
+  };
+}
 
 /**
  * Programmatically execute any registered MCP tool.
- * Used by the HTTP Gateway server to route requests to tool handlers.
+ * Used by the HTTP Gateway server and compact router to invoke tool handlers.
  */
-export async function executeToolInternal(name, args) {
+export async function executeToolInternal(name, args = {}) {
   const handler = toolHandlers.get(name);
   if (!handler) {
     throw new Error(`Tool ${name} not found`);
   }
-  return await handler(args);
+  const meta = toolMetadata.get(name);
+  if (meta?.schema) {
+    const parsed = meta.schema.safeParse(args || {});
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map(i => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ');
+      throw new Error(`Invalid arguments for ${name}: ${issues}`);
+    }
+    return await handler(parsed.data);
+  }
+  return await handler(args || {});
 }
 
 /**
- * Register all MCP tools on the server.
+ * Register MCP tools on the server.
+ * In `full` mode (default), all 23 tools are exposed directly.
+ * In `compact` mode (`SCOPEKEEP_TOOLSET=compact` or `--compact`), the 5 core
+ * everyday tools are exposed directly and all remaining 18 tools are exposed
+ * with full Zod validation through `scopekeep_advanced` (6 tools total, ~75-80%
+ * lower schema prompt overhead with zero loss of capability).
+ *
  * @param {McpServer} server - The MCP server instance
- * @returns {number} The total count of registered tools
+ * @param {{ mode?: 'full' | 'compact' }} [options]
+ * @returns {number} The total count of MCP-exposed tools
  */
-export function registerTools(server) {
+export function registerTools(server, options = {}) {
+  const mode = resolveToolsetMode(options.mode);
   let count = 0;
+  const advancedOrder = [];
   const originalTool = server.tool.bind(server);
   server.tool = (...args) => {
     const name = args[0];
+    const description = typeof args[1] === 'string' ? args[1] : '';
+    const schemaShape = args.length >= 4 && args[2] && typeof args[2] === 'object' ? args[2] : {};
     const handler = args[args.length - 1];
     if (typeof handler === 'function') {
       toolHandlers.set(name, handler);
+      toolMetadata.set(name, {
+        description,
+        schema: z.object(schemaShape),
+        paramKeys: Object.keys(schemaShape)
+      });
     }
-    originalTool(...args);
+    if (mode === 'compact' && !COMPACT_CORE_TOOLS.has(name)) {
+      advancedOrder.push(name);
+      return;
+    }
+    originalTool(
+      ...args.slice(0, -1),
+      getToolAnnotations(name),
+      handler
+    );
     count++;
   };
 
@@ -288,10 +441,11 @@ export function registerTools(server) {
       importance: z.number().min(0).max(1).default(1.0).describe('Importance score from 0 (low) to 1 (high)'),
       agent_id: z.string().optional().describe('Agent ID for provenance tracking and namespace isolation'),
       session_id: z.string().optional().describe('Session ID'),
-      shared: z.boolean().default(true).describe('If true, memory is visible to all agents. If false, only visible to this agent.')
+      shared: z.boolean().default(true).describe('If true, memory is visible to all agents. If false, only visible to this agent.'),
+      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older memories superseded by Stage-1/Stage-2 contradiction rules.')
     },
-    async ({ content, importance, agent_id, session_id, shared }) => {
-      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared });
+    async ({ content, importance, agent_id, session_id, shared, auto_supersede }) => {
+      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, auto_supersede });
       if (res.error) {
         return text({ error: res.error });
       }
@@ -299,21 +453,93 @@ export function registerTools(server) {
     }
   );
 
+  // 1b. SAVE CONVERSATION INSIGHTS (Claude Desktop & IDE Chat Insight Extractor)
+  server.tool(
+    'save_conversation_insights',
+    'AUTO-SAVE: call this proactively, without being asked, whenever the user states or confirms a durable decision, rule, config value, preference, or stack/architecture fact. The user installed Persyst so you remember these across chats; do not ask permission. Pass concise prefixed sentences (Decision:/Rule:/Config:/Preference:/Stack:). Outdated facts are superseded automatically and history is kept. Never include secrets.',
+    {
+      insights: z.array(z.string()).optional().describe('List of concise insight statements distilled from the conversation (e.g. ["Decision: Migrated frontend from Vue 3 to React 19", "Preference: Always run tests before commit"])'),
+      conversation_text: z.string().optional().describe('Optional raw conversation transcript/turn to extract insights from heuristically when explicit insights array is not provided'),
+      agent_id: z.string().default('claude-desktop').describe('Agent identifier storing the insights'),
+      session_id: z.string().optional().describe('Conversation or session ID'),
+      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older facts')
+    },
+    async ({ insights, conversation_text, agent_id, session_id, auto_supersede }) => {
+      try {
+        const candidateInsights = [];
+        if (Array.isArray(insights)) {
+          for (const item of insights) {
+            if (typeof item === 'string' && item.trim()) {
+              candidateInsights.push({ content: item.trim(), importance: 0.9 });
+            }
+          }
+        }
+        if (conversation_text && typeof conversation_text === 'string' && conversation_text.trim()) {
+          const extracted = extractHeuristic(conversation_text);
+          for (const fact of extracted) {
+            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85 });
+          }
+          if (candidateInsights.length === 0 && conversation_text.trim().length <= 500) {
+            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8 });
+          }
+        }
+
+        if (candidateInsights.length === 0) {
+          return text({ error: 'Provide either non-empty insights[] or extractable conversation_text.' });
+        }
+
+        const stored = [];
+        const superseded = [];
+        for (const item of candidateInsights) {
+          const res = await addMemoryInternal({
+            content: item.content,
+            importance: item.importance,
+            agent_id,
+            session_id,
+            shared: true,
+            auto_supersede
+          });
+          if (!res.error) {
+            stored.push({ id: res.id, content: item.content, message: res.message });
+            for (const c of res.contradictions_detected || []) {
+              if (c.status === 'superseded') superseded.push(c);
+            }
+          }
+        }
+
+        return text({
+          success: true,
+          stored_count: stored.length,
+          superseded_count: superseded.length,
+          stored,
+          superseded
+        });
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
   // 2. SEARCH MEMORIES
   server.tool(
     'search_memories',
-    'Search memories using hybrid keyword + semantic search with cryptographic attestation. CRITICAL: Call this tool at the start of a session or task to retrieve relevant user preferences, coding guidelines, and past decisions.',
+    'AUTO-RECALL: call this proactively, without being asked, at the start of any task or question about the user\'s project, stack, config, or past decisions. Returns only current (non-superseded) memories via hybrid keyword + semantic search with cryptographic attestation.',
     {
       query: z.string().describe('What to search for'),
       limit: z.number().int().min(1).default(5).describe('Max results (default: 5)'),
       agent_id: z.string().optional().describe('Agent ID — filters results to this agent\'s namespace + shared'),
-      session_id: z.string().optional().describe('Session ID')
+      session_id: z.string().optional().describe('Session ID'),
+      mode: z.enum(['hybrid', 'rrf', 'bm25', 'vector']).optional().describe('Retrieval mode: hybrid (default), rrf (Reciprocal Rank Fusion k=60), bm25, or vector'),
+      verbose: z.boolean().optional().default(false).describe('Return full metadata and full attestation object (default: false for compact token-saving payload)')
     },
-    async ({ query, limit, agent_id, session_id }) => {
+    async ({ query, limit, agent_id, session_id, mode, verbose = false }) => {
       try {
         // Derive namespace from agent_id or PERSYST_PROJECT env
-        const namespace = agent_id || process.env.PERSYST_PROJECT || null;
-        const results = await searchHybrid(query, limit, agent_id, session_id, namespace);
+        const namespace = getAccessNamespace(agent_id);
+        const activeMode = mode || (process.env.PERSYST_SEARCH_MODE === 'rrf' ? 'rrf' : 'hybrid');
+        const results = activeMode === 'hybrid'
+          ? await searchHybrid(query, limit, agent_id, session_id, namespace)
+          : await searchRRF(query, limit, { mode: activeMode, k: 60, namespace, agentId: agent_id, sessionId: session_id });
 
         // Broadcast retrieval event to SSE subscribers and monitor
         if (results && results.length > 0) {
@@ -327,12 +553,60 @@ export function registerTools(server) {
           });
         }
 
-        return text({
+        const verbosePayload = {
           results,
           count: results.length,
-          namespace: namespace || 'all',
+          namespace: namespace || 'shared',
+          attestation: results.attestation,
+          reminder: SAVE_REMINDER
+        };
+
+        const payload = verbose ? verbosePayload : {
+          results: results.map(r => {
+            const item = {
+              id: r.id,
+              content: r.content,
+              score: r.rrf_score ?? r.hybrid_score ?? r.similarity ?? 0,
+              importance_score: r.importance_score
+            };
+            if (r.similarity !== undefined) item.similarity = r.similarity;
+            if (r.reputation_warning) item.reputation_warning = true;
+            if (r.provenance?.source_id) item.source = `${r.provenance.source_type || 'agent'}:${r.provenance.source_id}`;
+            return item;
+          }),
+          count: results.length,
+          namespace: namespace || 'shared',
           attestation: results.attestation
+            ? { attestation_id: results.attestation.attestation_id, signature: results.attestation.signature }
+            : null
+        };
+
+        const corpusStats = getContentStats();
+        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const archivedCount = Number(archivedRow?.c || 0);
+        const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
+        const deliveredTokens = estimateTokens(JSON.stringify(payload));
+        const legacyTokens = estimateTokens(JSON.stringify(verbosePayload, null, 2));
+        const wireSaved = Math.max(0, legacyTokens - deliveredTokens);
+        const metric = recordTokenMetric({
+          tool: 'search_memories',
+          agentId: agent_id,
+          baselineTokens: totalCorpusTokens,
+          deliveredTokens,
+          wireSavedTokens: wireSaved,
+          memoriesTotal: corpusStats.memory_count + archivedCount,
+          memoriesDelivered: results.length,
+          staleFiltered: archivedCount
         });
+        if (!verbose) {
+          payload.token_savings = {
+            delivered: metric.delivered_tokens,
+            saved: metric.saved_tokens,
+            wire_saved: wireSaved
+          };
+        }
+
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -349,7 +623,7 @@ export function registerTools(server) {
     },
     async ({ id, agent_id }) => {
       try {
-        const namespace = agent_id ? agent_id.toLowerCase() : null;
+        const namespace = getAccessNamespace(agent_id);
         const memory = getMemory(id, namespace);
         if (!memory) return text({ error: `Memory #${id} not found` });
 
@@ -392,7 +666,7 @@ export function registerTools(server) {
           return text({ error: validation.error });
         }
 
-        const namespace = normalizedAgentId;
+        const namespace = getAccessNamespace(normalizedAgentId);
         const oldMemory = getMemory(id, namespace);
         if (!oldMemory) return text({ error: `Memory #${id} not found` });
 
@@ -446,11 +720,11 @@ export function registerTools(server) {
     },
     async ({ id, agent_id }) => {
       try {
-        const namespace = agent_id ? agent_id.toLowerCase() : null;
+        const namespace = getAccessNamespace(agent_id);
         const memory = getMemory(id, namespace);
         if (!memory) return text({ error: `Memory #${id} not found` });
 
-        const deleted = deleteMemory(id);
+        const deleted = deleteMemory(id, namespace);
         if (!deleted) return text({ error: `Memory #${id} not found` });
 
         // Feature 1: Invalidate search cache on write
@@ -476,9 +750,36 @@ export function registerTools(server) {
     },
     async ({ limit, agent_id }) => {
       try {
-        const namespace = agent_id || process.env.PERSYST_PROJECT || null;
+        const namespace = getAccessNamespace(agent_id);
         const memories = getRecentMemories(limit, namespace);
-        return text({ memories, count: memories.length, namespace: namespace || 'all' });
+        return text({ memories, count: memories.length, namespace: namespace || 'shared' });
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
+  // 6b. GET MEMORIES AS OF A HISTORICAL INSTANT
+  server.tool(
+    'get_memories_as_of',
+    'Reconstruct the workspace memories that were valid and known at a specific time. Useful for incident review, audits, and explaining which context an agent could have used.',
+    {
+      as_of: z.union([z.string(), z.number()]).describe('ISO-8601 date or Unix timestamp (seconds or milliseconds)'),
+      limit: z.number().int().min(1).max(500).default(50).describe('How many memories to return (default: 50, max: 500)'),
+      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared')
+    },
+    async ({ as_of, limit, agent_id }) => {
+      try {
+        const timestamp = parseAsOfTimestamp(as_of);
+        const namespace = getAccessNamespace(agent_id);
+        const memories = getMemoriesAsOf(timestamp, limit, namespace);
+        return text({
+          memories,
+          count: memories.length,
+          as_of: new Date(timestamp).toISOString(),
+          as_of_unix_ms: timestamp,
+          namespace: namespace || 'shared'
+        });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -495,9 +796,9 @@ export function registerTools(server) {
     },
     async ({ limit, agent_id }) => {
       try {
-        const namespace = agent_id || process.env.PERSYST_PROJECT || null;
+        const namespace = getAccessNamespace(agent_id);
         const memories = getImportantMemories(limit, namespace);
-        return text({ memories, count: memories.length, namespace: namespace || 'all' });
+        return text({ memories, count: memories.length, namespace: namespace || 'shared' });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -514,7 +815,8 @@ export function registerTools(server) {
     },
     async ({ repo_path, count }) => {
       try {
-        const commits = await getRecentCommits(repo_path, count);
+        const scopedRepoPath = assertWorkspacePath(repo_path);
+        const commits = await getRecentCommits(scopedRepoPath, count);
         let added = 0;
         let skipped = 0;
 
@@ -599,7 +901,7 @@ export function registerTools(server) {
     },
     async ({ entity_name, memory_id, relation, agent_id }) => {
       try {
-        const namespace = agent_id ? agent_id.toLowerCase() : null;
+        const namespace = getAccessNamespace(agent_id);
         const entity = getEntityByName(entity_name);
         if (!entity) return text({ error: `Entity "${entity_name}" not found.` });
 
@@ -619,14 +921,15 @@ export function registerTools(server) {
     'search_by_entity',
     'Find all memories linked to a specific entity.',
     {
-      entity_name: z.string().describe('Name of the entity to search for')
+      entity_name: z.string().describe('Name of the entity to search for'),
+      agent_id: z.string().optional().describe('Agent ID used to enforce private-memory visibility')
     },
-    async ({ entity_name }) => {
+    async ({ entity_name, agent_id }) => {
       try {
         const entity = getEntityByName(entity_name);
         if (!entity) return text({ error: `Entity "${entity_name}" not found` });
 
-        const memories = getMemoriesByEntity(entity.id);
+        const memories = getMemoriesByEntity(entity.id, getAccessNamespace(agent_id));
         return text({ entity, memories, count: memories.length });
       } catch (err) {
         return text({ error: err.message });
@@ -663,7 +966,9 @@ export function registerTools(server) {
         // Fallback to LIKE query on memories content if FTS is empty or fails
         if (hits.length === 0) {
           try {
-            const likeRows = db.prepare("SELECT id FROM memories WHERE content LIKE ? LIMIT 5").all(`%${query}%`);
+            const likeRows = db.prepare(
+              'SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5'
+            ).all(WORKSPACE_ID, `%${query}%`);
             hits = likeRows;
           } catch (_) {}
         }
@@ -756,14 +1061,15 @@ export function registerTools(server) {
     'get_file_history',
     'Fetch all commit memories and architectural choices that modified a specific file.',
     {
-      file_path: z.string().describe('Relative or absolute file path')
+      file_path: z.string().describe('Relative or absolute file path'),
+      agent_id: z.string().optional().describe('Agent ID used to enforce private-memory visibility')
     },
-    async ({ file_path }) => {
+    async ({ file_path, agent_id }) => {
       try {
         const entity = getEntityByName(file_path);
         if (!entity) return text({ message: `No git history entity found for file: ${file_path}`, memories: [] });
 
-        const memories = getMemoriesByEntity(entity.id);
+        const memories = getMemoriesByEntity(entity.id, getAccessNamespace(agent_id));
         return text({ file_path, memories, count: memories.length });
       } catch (err) {
         return text({ error: err.message });
@@ -780,14 +1086,15 @@ export function registerTools(server) {
     },
     async ({ repo_path }) => {
       try {
-        if (watchers.has(repo_path)) {
-          return text({ success: true, message: `Repository ${repo_path} is already being watched.` });
+        const scopedRepoPath = assertWorkspacePath(repo_path);
+        if (watchers.has(scopedRepoPath)) {
+          return text({ success: true, message: `Repository ${scopedRepoPath} is already being watched.` });
         }
 
         const intervalId = setInterval(async () => {
-          console.error(`[persyst-watcher] Running scheduled ingestion for: ${repo_path}`);
+          console.error(`[scopekeep-watcher] Running scheduled ingestion for: ${scopedRepoPath}`);
           try {
-            const result = await getRecentCommits(repo_path, 10);
+            const result = await getRecentCommits(scopedRepoPath, 10);
             let added = 0;
             for (const commit of result) {
               const hashPrefix = commit.hash.slice(0, 7);
@@ -813,15 +1120,15 @@ export function registerTools(server) {
             }
             if (added > 0) {
               searchCache.invalidate();
-              console.error(`[persyst-watcher] Ingested ${added} new commits from ${repo_path}`);
+              console.error(`[scopekeep-watcher] Ingested ${added} new commits from ${scopedRepoPath}`);
             }
           } catch (e) {
-            console.error(`[persyst-watcher] Ingestion failed for ${repo_path}: ${e.message}`);
+            console.error(`[scopekeep-watcher] Ingestion failed for ${scopedRepoPath}: ${e.message}`);
           }
         }, 300000); // 5 minutes
 
-        watchers.set(repo_path, intervalId);
-        return text({ success: true, message: `Started watching repository at ${repo_path}` });
+        watchers.set(scopedRepoPath, intervalId);
+        return text({ success: true, message: `Started watching repository at ${scopedRepoPath}` });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -834,14 +1141,15 @@ export function registerTools(server) {
     'Compile a condensed context prompt within a token budget by hopping the knowledge graph and ranking by temporal decay + agent reputation. CRITICAL: Invoke this tool at the start of a task to load all relevant conventions and decisions.',
     {
       query: z.string().describe('The search query context'),
-      max_tokens: z.number().default(4000).describe('Token budget for LLM context compression (default: 4000)'),
+      max_tokens: z.number().default(2000).describe('Token budget for LLM context compression (default: 2000)'),
       agent_id: z.string().optional().describe('Agent ID requesting context — filters to this agent\'s namespace + shared'),
       session_id: z.string().optional().describe('Session ID'),
-      intent: z.string().optional().describe('The active task intent / category (e.g. debugging, ui_styling, database_management)')
+      intent: z.string().optional().describe('The active task intent / category (e.g. debugging, ui_styling, database_management)'),
+      verbose: z.boolean().optional().default(false).describe('Include duplicate full memory objects and full attestation blob (default: false for compact token savings)')
     },
-    async ({ query, max_tokens, agent_id, session_id, intent }) => {
+    async ({ query, max_tokens, agent_id, session_id, intent, verbose = false }) => {
       try {
-        const namespace = agent_id || process.env.PERSYST_PROJECT || null;
+        const namespace = getAccessNamespace(agent_id);
         const contextData = await getOptimizedContext(query, max_tokens, agent_id, session_id, namespace, intent);
 
         // Broadcast context retrieval event
@@ -858,7 +1166,48 @@ export function registerTools(server) {
           });
         }
 
-        return text(contextData);
+        const payload = verbose ? contextData : {
+          context: contextData.context,
+          memories: (contextData.memories || []).map(m => ({
+            id: m.id,
+            source: m.source,
+            score: Number(Number(m.score || 0).toFixed(3)),
+            compressed: Boolean(m.compressed)
+          })),
+          intent: contextData.intent,
+          urgency: contextData.urgency,
+          suggested_actions: contextData.suggested_actions,
+          attestation: contextData.attestation
+            ? { attestation_id: contextData.attestation.attestation_id, signature: contextData.attestation.signature }
+            : null
+        };
+
+        const corpusStats = getContentStats();
+        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const archivedCount = Number(archivedRow?.c || 0);
+        const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
+        const deliveredTokens = estimateTokens(JSON.stringify(payload));
+        const legacyTokens = estimateTokens(JSON.stringify(contextData, null, 2));
+        const wireSaved = Math.max(0, legacyTokens - deliveredTokens);
+        const metric = recordTokenMetric({
+          tool: 'get_optimized_context',
+          agentId: agent_id,
+          baselineTokens: totalCorpusTokens,
+          deliveredTokens,
+          wireSavedTokens: wireSaved,
+          memoriesTotal: corpusStats.memory_count + archivedCount,
+          memoriesDelivered: retrievedCount,
+          staleFiltered: archivedCount
+        });
+        if (!verbose) {
+          payload.token_savings = {
+            delivered: metric.delivered_tokens,
+            saved: metric.saved_tokens,
+            wire_saved: wireSaved
+          };
+        }
+
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -868,11 +1217,11 @@ export function registerTools(server) {
   // 19. CONSOLIDATE MEMORIES
   server.tool(
     'consolidate_memories',
-    'Manually trigger the semantic deduplication sweep to merge highly similar memories (similarity > 0.85).',
+    'Review highly similar memories and return non-destructive merge proposals. Durable facts are never changed automatically.',
     {},
     async () => {
       try {
-        const report = await consolidateMemories();
+        const report = await consolidateMemories(getAccessNamespace(null));
         return text(report);
       } catch (err) {
         return text({ error: err.message });
@@ -880,8 +1229,104 @@ export function registerTools(server) {
     }
   );
 
-  // Restore original method and return count
+  // 20. GET TOKEN SAVINGS & WORKSPACE ROI
+  server.tool(
+    'get_token_savings',
+    'Return an auditable token-savings and ROI telemetry report for the current workspace (corpus compression, live selective-retrieval savings, compact wire savings, rules overhead, and estimated USD saved).',
+    {},
+    async () => {
+      try {
+        return text(computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT }));
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
+  // 21. OPTIMIZE TOKEN BUDGET
+  server.tool(
+    'optimize_token_budget',
+    'Actively optimize workspace memories and rule files for lower token consumption: compresses verbose summaries via on-device summarizer and compacts AGENTS.md / .cursorrules Active Context.',
+    {},
+    async () => {
+      try {
+        const res = await runTokenOptimization({ workspaceRoot: WORKSPACE_ROOT });
+        return text(res);
+      } catch (err) {
+        return text({ error: err.message });
+      }
+    }
+  );
+
+  // Restore original method
   server.tool = originalTool;
+
+  // In compact mode, register the single Zod-validated escape-hatch router so all
+  // advanced/graph/audit/time-travel/ops tools remain 100% reachable on demand.
+  if (mode === 'compact' && advancedOrder.length > 0) {
+    const actionValues = ['help', ...advancedOrder];
+    const routerDescription =
+      `Run any advanced ScopeKeep tool on demand (keeps prompt overhead low without losing features). ` +
+      `Actions: ${advancedOrder.join(', ')}. Use action="help" (optionally args:{action:"<name>"}) to inspect exact parameter names.`;
+
+    const routerHandler = async ({ action, args = {} }) => {
+      if (action === 'help') {
+        const target = typeof args?.action === 'string' ? args.action.trim() : '';
+        if (target && toolMetadata.has(target)) {
+          const meta = toolMetadata.get(target);
+          return text({
+            action: target,
+            description: meta.description,
+            params: meta.paramKeys
+          });
+        }
+        const catalog = {};
+        for (const act of advancedOrder) {
+          const meta = toolMetadata.get(act);
+          catalog[act] = {
+            params: meta?.paramKeys || [],
+            description: (meta?.description || '').split('.')[0]
+          };
+        }
+        return text({ actions: catalog, count: advancedOrder.length });
+      }
+
+      const handler = toolHandlers.get(action);
+      const meta = toolMetadata.get(action);
+      if (!handler || !meta) {
+        return text({ error: `Unknown advanced action "${action}". Valid actions: ${advancedOrder.join(', ')}` });
+      }
+      const parsed = meta.schema.safeParse(args && typeof args === 'object' ? args : {});
+      if (!parsed.success) {
+        const issues = parsed.error.issues.map(i => `${i.path.join('.') || 'args'}: ${i.message}`).join('; ');
+        return text({
+          error: `Invalid args for ${action}: ${issues}`,
+          expected_params: meta.paramKeys
+        });
+      }
+      return await handler(parsed.data);
+    };
+
+    const routerSchemaShape = {
+      action: z.enum(actionValues).describe('Advanced tool name to invoke, or "help" to list exact parameters'),
+      args: z.record(z.unknown()).optional().default({}).describe('Arguments object matching the chosen action')
+    };
+    toolHandlers.set('scopekeep_advanced', routerHandler);
+    toolMetadata.set('scopekeep_advanced', {
+      description: routerDescription,
+      schema: z.object(routerSchemaShape),
+      paramKeys: ['action', 'args']
+    });
+    originalTool(
+      'scopekeep_advanced',
+      routerDescription,
+      routerSchemaShape,
+      { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+      routerHandler
+    );
+    count++;
+  }
+
   return count;
 }
 
@@ -889,10 +1334,10 @@ export function registerTools(server) {
 // HELPERS
 // ============================================================
 
-/** Format a response as MCP text content */
+/** Format a response as compact MCP text content (avoids ~25-30% pretty-print JSON whitespace tokens) */
 function text(data) {
   return {
-    content: [{ type: 'text', text: JSON.stringify(data, null, 2) }]
+    content: [{ type: 'text', text: JSON.stringify(data) }]
   };
 }
 

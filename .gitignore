@@ -1,4 +1,6 @@
 node_modules/
+__pycache__/
+*.pyc
 *.db
 .env
 .DS_Store
@@ -18,5 +20,25 @@ test_watcher_temp/
 .windsurfrules
 .clinerules
 .persystrules.md
+.scopekeeprules.md
+.cursor/rules/
+.github/copilot-instructions.md
 PERYST_TECHNICAL_MANUAL.pdf
 
+# Local audit outputs, exports, downloaded benchmarks, and generated bundles
+.audit-temp/
+data/
+.vscode/
+app/
+.agents.zip
+scopekeep_codebase.zip
+my_backup.jsonl
+memories.jsonl
+persyst-export-*.jsonl
+skills-lock.json
+vscode-extension/*.vsix
+
+# FYP documents (kept locally / in private backup, not in the product repo)
+fyp/
+fyp-*/
+fyp_*/

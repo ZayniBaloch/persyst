@@ -1,163 +1,415 @@
-document.addEventListener('DOMContentLoaded', () => {
-  // ==========================================
-  // 1. Copy to Clipboard (Primary Install Box)
-  // ==========================================
-  const copyBtn = document.getElementById('copy-btn');
-  const npmCommand = document.getElementById('npm-command');
-
-  if (copyBtn && npmCommand) {
-    copyBtn.addEventListener('click', async () => {
-      try {
-        await navigator.clipboard.writeText(npmCommand.innerText.trim());
-        
-        // Visual feedback using Feather check icon
-        copyBtn.innerHTML = '<i data-feather="check" class="icon-sm" style="color: #10b981;"></i>';
-        feather.replace();
-        
-        setTimeout(() => {
-          copyBtn.innerHTML = '<i data-feather="copy" class="icon-sm"></i>';
-          feather.replace();
-        }, 2000);
-      } catch (err) {
-        console.error('Failed to copy text: ', err);
-      }
+/* ScopeKeep — shared interactive controls for landing & documentation */
+(() => {
+  /* ------------------------------------------------------------
+     1. Mobile Navigation Drawer
+     ------------------------------------------------------------ */
+  const menuBtn = document.getElementById('menu-toggle');
+  const drawer = document.getElementById('mobile-drawer');
+  if (menuBtn && drawer) {
+    menuBtn.addEventListener('click', () => {
+      const open = drawer.classList.toggle('open');
+      menuBtn.setAttribute('aria-expanded', String(open));
+    });
+    drawer.querySelectorAll('a').forEach((link) => {
+      link.addEventListener('click', () => {
+        drawer.classList.remove('open');
+        menuBtn.setAttribute('aria-expanded', 'false');
+      });
     });
   }
 
-  // ==========================================
-  // 2. Setup Config code-block copy buttons
-  // ==========================================
-  const copyCodeButtons = document.querySelectorAll('.copy-code-btn');
-  copyCodeButtons.forEach(btn => {
-    btn.addEventListener('click', async () => {
-      const targetId = btn.getAttribute('data-clipboard');
-      const targetCode = document.getElementById(targetId);
-      if (targetCode) {
+  /* ------------------------------------------------------------
+     2. Universal Copy-to-Clipboard for all .copy-button elements
+     ------------------------------------------------------------ */
+  function attachCopyHandlers(root = document) {
+    root.querySelectorAll('.copy-button').forEach((btn) => {
+      if (btn.dataset.copyBound) return;
+      btn.dataset.copyBound = '1';
+      btn.addEventListener('click', async () => {
+        const targetId = btn.dataset.target;
+        const codeEl = targetId
+          ? document.getElementById(targetId)
+          : btn.closest('.code-panel')?.querySelector('code');
+        if (!codeEl) return;
+        const text = codeEl.innerText.trim();
         try {
-          await navigator.clipboard.writeText(targetCode.innerText.trim());
-          
-          btn.innerHTML = '<i data-feather="check" class="icon-sm" style="color: #10b981;"></i>';
-          feather.replace();
-          
+          await navigator.clipboard.writeText(text);
+          const prev = btn.textContent;
+          btn.textContent = 'Copied';
+          btn.classList.add('copied');
           setTimeout(() => {
-            btn.innerHTML = '<i data-feather="copy" class="icon-sm"></i>';
-            feather.replace();
-          }, 2000);
-        } catch (err) {
-          console.error('Failed to copy code: ', err);
+            btn.textContent = prev;
+            btn.classList.remove('copied');
+          }, 1500);
+        } catch (_) {
+          // Fallback selection for restricted contexts
+          const range = document.createRange();
+          range.selectNodeContents(codeEl);
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(range);
+          document.execCommand('copy');
+          sel.removeAllRanges();
+          btn.textContent = 'Copied';
+          setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
         }
-      }
-    });
-  });
-
-  // ==========================================
-  // 3. Getting Started Tab Switcher
-  // ==========================================
-  const tabButtons = document.querySelectorAll('.tab-btn');
-  const tabPanes = document.querySelectorAll('.tab-pane');
-
-  tabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      tabButtons.forEach(b => b.classList.remove('active'));
-      tabPanes.forEach(p => p.classList.remove('active'));
-
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-tab');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
-      }
-    });
-  });
-
-  // ==========================================
-  // 4. Interactive Terminal Sandbox Switcher
-  // ==========================================
-  const sandboxBtns = document.querySelectorAll('.sandbox-btn');
-  const terminalPanes = document.querySelectorAll('.terminal-pane');
-  const terminalFilename = document.getElementById('terminal-filename');
-
-  const fileMap = {
-    'term-query': 'mcp-rpc-request.json',
-    'term-contradict': 'mcp-rpc-response.json',
-    'term-audit': 'compliance-export.md',
-    'term-remember': 'remember-bypass.log'
-  };
-
-  sandboxBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      sandboxBtns.forEach(b => b.classList.remove('active'));
-      terminalPanes.forEach(p => p.classList.remove('active'));
-
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-terminal');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
-      }
-
-      // Update filename in window header
-      if (terminalFilename && fileMap[targetId]) {
-        terminalFilename.textContent = fileMap[targetId];
-      }
-    });
-  });
-
-  // ==========================================
-  // 5. Theme Toggle (Dark / Light Mode)
-  // ==========================================
-  const themeToggle = document.getElementById('theme-toggle');
-  
-  if (themeToggle) {
-    const savedTheme = localStorage.getItem('theme');
-    const initialTheme = savedTheme || 'light';
-    
-    setTheme(initialTheme);
-    
-    themeToggle.addEventListener('click', () => {
-      const currentTheme = document.documentElement.getAttribute('data-theme');
-      const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
-      setTheme(newTheme);
+      });
     });
   }
+  attachCopyHandlers();
 
-  function setTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('theme', theme);
-    
-    if (themeToggle) {
-      if (theme === 'dark') {
-        themeToggle.innerHTML = '<i data-feather="sun" class="theme-icon"></i>';
-      } else {
-        themeToggle.innerHTML = '<i data-feather="moon" class="theme-icon"></i>';
+  /* ------------------------------------------------------------
+     3. Landing Page Interactive Terminal Playground
+     ------------------------------------------------------------ */
+  const out = document.getElementById('term-out');
+  if (out) {
+    const OUTPUTS = {
+      init: [
+        ['', '$ node index.js init --mcp=claude-desktop', 'c-blue'],
+        ['420', '\u2713 Workspace boundary locked to canonical repo hash', 'c-green'],
+        ['240', '\u2713 Encrypted SQLite DB ready at ~/.scopekeep/workspaces/ws_e2c760\u2026', 'c-green'],
+        ['240', '\u2713 Ed25519 evidence keypair generated (mode 0600)', 'c-green'],
+        ['240', '\u2713 Claude Desktop config written (stdio, zero open ports)', 'c-green'],
+        ['360', '', ''],
+        ['0', 'Ready. Quit & reopen your client — it auto-spawns ScopeKeep on demand.', 'c-orange']
+      ],
+      save: [
+        ['', '// auto-saved via MCP stdio: save_conversation_insights', 'c-dim'],
+        ['320', '{', 'c-pink'],
+        ['70', '  "insights": ["Decision: Frontend migrated from Vue 3 to React 19"],', 'c-pink'],
+        ['70', '  "auto_supersede": true', 'c-pink'],
+        ['160', '}', 'c-pink'],
+        ['300', '', ''],
+        ['0', '\u2713 Contradiction detected against #12 (Vue 3) \u00b7 closed valid_until on #12', 'c-orange'],
+        ['160', '\u2713 Memory #41 active \u00b7 384-dim MiniLM vector indexed \u00b7 secrets redacted', 'c-green']
+      ],
+      search: [
+        ['', '// tool call: search_memories("frontend framework and rate limits")', 'c-dim'],
+        ['380', '#41  Decision: Frontend migrated to React 19             RRF 0.94', ''],
+        ['110', '#19  Config: getUserById rate-limited to 60 req/min      RRF 0.88', ''],
+        ['110', '     (Archived #12 Vue 3 excluded automatically; preserved in history)', 'c-dim'],
+        ['320', '', ''],
+        ['0', '\u2713 Attestation a-9f3e\u2026 signed (Ed25519) \u00b7 SHA-256 chain head verified', 'c-green']
+      ],
+      status: [
+        ['', '$ node index.js status', 'c-blue'],
+        ['320', 'ScopeKeep 3.0.0-alpha.2', ''],
+        ['120', 'Workspace ID: ws_e2c760b2deaedbf0eb51', ''],
+        ['120', 'Database:     ~/.scopekeep/workspaces/ws_e2c760b2deaedbf0eb51/scopekeep.db', ''],
+        ['120', 'Encryption:   enabled (keyfile, AES-256 SQLCipher)', 'c-green'],
+        ['120', 'Memories:     41 active, 6 archived (superseded)', 'c-green'],
+        ['120', 'HTTP gateway: off (stdio on-demand mode)', 'c-orange']
+      ],
+      verify: [
+        ['', '// tool call: verify_attestation("a-9f3e\u2026")', 'c-dim'],
+        ['420', '{', 'c-pink'],
+        ['70', '  "valid": true,', 'c-pink'],
+        ['70', '  "signature": "ed25519 \u2713",', 'c-pink'],
+        ['70', '  "hash_chain": "\u2713 linked to previous entry",', 'c-pink'],
+        ['70', '  "query": "<sha256-hashed>", "memories_returned": [41, 19]', 'c-pink'],
+        ['140', '}', 'c-pink'],
+        ['300', '', ''],
+        ['0', 'Evidence holds: exact context returned, timestamp, and agent ID.', 'c-orange']
+      ]
+    };
+
+    let token = 0;
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const presets = document.querySelectorAll('.preset');
+
+    async function play(cmd) {
+      if (!OUTPUTS[cmd]) return;
+      presets.forEach((b) => b.classList.toggle('active', b.dataset.cmd === cmd));
+      const my = ++token;
+      out.textContent = '';
+      out.classList.add('cursor-blink');
+      for (const [delay, text, cls] of OUTPUTS[cmd]) {
+        if (my !== token) return;
+        if (delay) await sleep(delay);
+        if (my !== token) return;
+        if (!text) {
+          out.appendChild(document.createElement('br'));
+          continue;
+        }
+        const line = document.createElement('span');
+        if (cls) line.className = cls;
+        line.textContent = text + '\n';
+        out.appendChild(line);
       }
-      feather.replace();
+    }
+
+    presets.forEach((b) => b.addEventListener('click', () => play(b.dataset.cmd)));
+    play('init');
+  }
+
+  /* ------------------------------------------------------------
+     4. Landing Page Interactive Quick-Start Switcher (Client + OS)
+     ------------------------------------------------------------ */
+  const qsCode = document.getElementById('install-snippet');
+  const qsLabel = document.getElementById('qs-panel-label');
+  const qsNote = document.getElementById('qs-note');
+  if (qsCode) {
+    let activeClient = 'claude-desktop';
+    let activeOs = 'unix';
+
+    const SNIPPETS = {
+      'claude-desktop': {
+        label: 'CLAUDE DESKTOP (STDIO)',
+        unix: `# 1. Clone and install (Node.js >= 20.19 LTS)
+git clone https://github.com/ZayniBaloch/persyst.git && cd persyst
+npm install
+
+# 2. Wire up Claude Desktop automatically
+node index.js init --mcp=claude-desktop
+
+# 3. Verify health, then fully quit & reopen Claude Desktop
+node index.js doctor && node index.js status`,
+        win: `# 1. Clone and install in PowerShell (Node.js 20/22 LTS)
+git clone https://github.com/ZayniBaloch/persyst.git; cd persyst
+npm install
+
+# 2. Wire up Claude Desktop automatically
+node index.js init --mcp=claude-desktop
+
+# 3. Verify health, then fully quit & reopen Claude Desktop
+node index.js doctor; node index.js status`,
+        noteUnix: 'Writes <code>~/.config/Claude/claude_desktop_config.json</code> (Linux) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS). Claude auto-spawns ScopeKeep over stdio when opened.',
+        noteWin: 'Writes <code>%APPDATA%\\Claude\\claude_desktop_config.json</code> with normalized forward-slash paths. Quit Claude completely from the system tray and reopen.'
+      },
+      vscode: {
+        label: 'VS CODE (.vscode/mcp.json)',
+        unix: `# Inside your project folder:
+npx scopekeep@latest init --mcp=vscode
+
+# Or from a local source checkout:
+node index.js init --mcp=vscode
+
+# Check health & start via Command Palette -> "MCP: List Servers"
+node index.js doctor`,
+        win: `# Inside your project folder (PowerShell):
+npx scopekeep@latest init --mcp=vscode
+
+# Or from a local source checkout:
+node index.js init --mcp=vscode
+
+# Check health & start via Command Palette -> "MCP: List Servers"
+node index.js doctor`,
+        noteUnix: 'Creates a portable <code>.vscode/mcp.json</code> bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
+        noteWin: 'Creates a portable <code>.vscode\\mcp.json</code> bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
+      },
+      cursor: {
+        label: 'CURSOR (~/.cursor/mcp.json)',
+        unix: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
+node index.js init --mcp=cursor
+
+# Verify workspace database & encryption
+node index.js status`,
+        win: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
+node index.js init --mcp=cursor
+
+# Verify workspace database & encryption
+node index.js status`,
+        noteUnix: 'Registers ScopeKeep in <code>~/.cursor/mcp.json</code> and creates <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>.',
+        noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
+      },
+      antigravity: {
+        label: 'ANTIGRAVITY / GEMINI',
+        unix: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
+node index.js init --mcp=gemini
+
+# Verify health and active memory count
+node index.js doctor && node index.js status`,
+        win: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
+node index.js init --mcp=gemini
+
+# Verify health and active memory count
+node index.js doctor; node index.js status`,
+        noteUnix: 'Writes <code>~/.gemini/config/mcp_config.json</code> and injects live context into <code>.agents/AGENTS.md</code>. Spawns on-demand over stdio.',
+        noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\config\\mcp_config.json</code> and injects live context into <code>.agents\\AGENTS.md</code>.'
+      },
+      opencode: {
+        label: 'OPENCODE (opencode.json)',
+        unix: `# Add opencode.json to your project root:
+cat <<'EOF' > opencode.json
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "scopekeep": {
+      "type": "local",
+      "command": ["npx", "-y", "scopekeep"]
     }
   }
+}
+EOF`,
+        win: `# Save as opencode.json in your project root:
+@'
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "scopekeep": {
+      "type": "local",
+      "command": ["npx", "-y", "scopekeep"]
+    }
+  }
+}
+'@ | Set-Content opencode.json`,
+        noteUnix: 'OpenCode launches ScopeKeep as a local stdio process on startup and closes it automatically when you exit OpenCode.',
+        noteWin: 'For a local source checkout, replace <code>["npx", "-y", "scopekeep"]</code> with <code>["node", "C:/path/to/persyst/index.js"]</code>.'
+      },
+      'claude-code': {
+        label: 'CLAUDE CODE (~/.claude.json)',
+        unix: `# Register MCP server in ~/.claude.json + install hooks
+node index.js init --mcp=claude-code
+node index.js setup
 
-  // ==========================================
-  // 6. Developer SDK Tab Switcher
-  // ==========================================
-  const sdkTabButtons = document.querySelectorAll('.sdk-tab-btn');
-  const sdkTabPanes = document.querySelectorAll('.sdk-tab-pane');
+# Check health
+node index.js doctor`,
+        win: `# Register MCP server in %USERPROFILE%\\.claude.json
+node index.js init --mcp=claude-code
+node index.js setup
 
-  sdkTabButtons.forEach(btn => {
-    btn.addEventListener('click', () => {
-      // Deactivate all buttons & panes
-      sdkTabButtons.forEach(b => b.classList.remove('active'));
-      sdkTabPanes.forEach(p => p.classList.remove('active'));
-
-      // Activate selected button & pane
-      btn.classList.add('active');
-      const targetId = btn.getAttribute('data-sdk-tab');
-      const targetPane = document.getElementById(targetId);
-      if (targetPane) {
-        targetPane.classList.add('active');
+# Check health
+node index.js doctor`,
+        noteUnix: 'Registers ScopeKeep in <code>~/.claude.json</code> and installs optional session hooks via <code>setup</code>.',
+        noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.claude.json</code>. Always run <code>npm install</code> natively on Windows (never copy Linux <code>node_modules</code>).'
       }
+    };
+
+    function renderQuickStart() {
+      const item = SNIPPETS[activeClient] || SNIPPETS['claude-desktop'];
+      qsCode.textContent = activeOs === 'win' ? item.win : item.unix;
+      if (qsLabel) qsLabel.textContent = `${item.label} · ${activeOs === 'win' ? 'WINDOWS' : 'LINUX / MACOS'}`;
+      if (qsNote) qsNote.innerHTML = activeOs === 'win' ? item.noteWin : item.noteUnix;
+      document.querySelectorAll('[data-qs-client]').forEach((b) =>
+        b.classList.toggle('active', b.dataset.qsClient === activeClient)
+      );
+      document.querySelectorAll('[data-qs-os]').forEach((b) =>
+        b.classList.toggle('active', b.dataset.qsOs === activeOs)
+      );
+    }
+
+    document.querySelectorAll('[data-qs-client]').forEach((b) =>
+      b.addEventListener('click', () => {
+        activeClient = b.dataset.qsClient;
+        renderQuickStart();
+      })
+    );
+    document.querySelectorAll('[data-qs-os]').forEach((b) =>
+      b.addEventListener('click', () => {
+        activeOs = b.dataset.qsOs;
+        renderQuickStart();
+      })
+    );
+    renderQuickStart();
+  }
+
+  /* ------------------------------------------------------------
+     5. Generic Tab Groups (used heavily in docs.html)
+     ------------------------------------------------------------ */
+  document.querySelectorAll('[data-tab-group]').forEach((group) => {
+    const buttons = group.querySelectorAll('[data-tab]');
+    const panels = group.querySelectorAll('[data-tab-panel]');
+    buttons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const target = btn.dataset.tab;
+        buttons.forEach((b) => b.classList.toggle('active', b === btn));
+        panels.forEach((p) => p.classList.toggle('active', p.dataset.tabPanel === target));
+      });
     });
   });
-});
+
+  /* ------------------------------------------------------------
+     6. Docs Page: Live Search Filter, Mobile TOC & Scroll-Spy
+     ------------------------------------------------------------ */
+  const searchInput = document.getElementById('docs-search');
+  const searchStatus = document.getElementById('docs-search-status');
+  const docSections = Array.from(document.querySelectorAll('.doc-section'));
+  const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+
+  if (searchInput && docSections.length) {
+    // Press '/' anywhere outside inputs to jump to docs search
+    document.addEventListener('keydown', (e) => {
+      if (e.key === '/' && !['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName)) {
+        e.preventDefault();
+        searchInput.focus();
+      }
+    });
+
+    searchInput.addEventListener('input', () => {
+      const q = searchInput.value.trim().toLowerCase();
+      if (!q) {
+        docSections.forEach((sec) => sec.classList.remove('is-hidden'));
+        tocLinks.forEach((a) => (a.style.display = ''));
+        if (searchStatus) searchStatus.textContent = '';
+        return;
+      }
+
+      const terms = q.split(/\s+/).filter(Boolean);
+      let shown = 0;
+      const visibleIds = new Set();
+
+      docSections.forEach((sec) => {
+        const haystack = (sec.dataset.keywords + ' ' + sec.innerText).toLowerCase();
+        const match = terms.every((t) => haystack.includes(t));
+        sec.classList.toggle('is-hidden', !match);
+        if (match) {
+          shown++;
+          if (sec.id) visibleIds.add(sec.id);
+        }
+      });
+
+      tocLinks.forEach((a) => {
+        const id = (a.getAttribute('href') || '').replace('#', '');
+        a.style.display = visibleIds.has(id) ? '' : 'none';
+      });
+
+      if (searchStatus) {
+        searchStatus.textContent = shown === 0
+          ? 'No sections match that query.'
+          : `Showing ${shown} of ${docSections.length} sections`;
+      }
+    });
+  }
+
+  // Mobile TOC collapse button
+  const mobileTocBtn = document.getElementById('mobile-toc-btn');
+  const tocCollapse = document.getElementById('toc-collapse');
+  if (mobileTocBtn && tocCollapse) {
+    mobileTocBtn.addEventListener('click', () => {
+      const open = tocCollapse.classList.toggle('open');
+      mobileTocBtn.setAttribute('aria-expanded', String(open));
+      mobileTocBtn.querySelector('span:last-child').textContent = open ? 'Hide' : 'Show';
+    });
+    tocLinks.forEach((link) => {
+      link.addEventListener('click', () => {
+        tocCollapse.classList.remove('open');
+        mobileTocBtn.setAttribute('aria-expanded', 'false');
+        mobileTocBtn.querySelector('span:last-child').textContent = 'Show';
+      });
+    });
+  }
+
+  // Scroll-spy for Docs TOC
+  if (tocLinks.length && docSections.length && 'IntersectionObserver' in window) {
+    const linkById = new Map();
+    tocLinks.forEach((a) => {
+      const id = (a.getAttribute('href') || '').replace('#', '');
+      if (id) linkById.set(id, a);
+    });
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (!visible.length) return;
+        const activeId = visible[0].target.id;
+        tocLinks.forEach((a) => a.classList.remove('active'));
+        const activeLink = linkById.get(activeId);
+        if (activeLink) activeLink.classList.add('active');
+      },
+      { rootMargin: '-88px 0px -65% 0px', threshold: 0.01 }
+    );
+    docSections.forEach((sec) => observer.observe(sec));
+  }
+})();

@@ -9,7 +9,7 @@ on:
 
 jobs:
   # ============================================================
-  # TEST JOB — runs on every push and PR
+  # TEST JOB - runs on every push and PR
   # ============================================================
   test:
     name: Test (Node ${{ matrix.node-version }}, ${{ matrix.os }})
@@ -30,16 +30,26 @@ jobs:
           node-version: ${{ matrix.node-version }}
           cache: 'npm'
 
+      - name: Guard against personal paths in tracked files
+        shell: bash
+        run: |
+          # Generated rule files carry injected personal context and must stay
+          # untracked. Fail if a home-directory path appears in tracked source.
+          if git grep -nE '(/home/[a-z]|/Users/[a-z]|C:\\Users\\)' -- . ':!.github/workflows/ci.yml'; then
+            echo '::error::Personal home-directory path found in tracked files (see above). Untrack generated rule files and scrub paths.'
+            exit 1
+          fi
+
       - name: Install dependencies
         run: npm ci
 
-      - name: Run smoke tests
+      - name: Run complete test suite
         run: npm test
         env:
           NODE_ENV: test
 
   # ============================================================
-  # PUBLISH JOB — runs only on version tags (v*)
+  # PUBLISH JOB - runs only on version tags (v*)
   # ============================================================
   publish:
     name: Publish to npm
@@ -72,12 +82,20 @@ jobs:
           echo "Package version: $PKG_VERSION"
           echo "Tag version: $TAG_VERSION"
           if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
-            echo "❌ Version mismatch: package.json=$PKG_VERSION, tag=$TAG_VERSION"
+            echo "Version mismatch: package.json=$PKG_VERSION, tag=$TAG_VERSION"
             exit 1
           fi
 
       - name: Publish to npm
-        run: npm publish --provenance --access public
+        # Prerelease versions (e.g. 3.0.0-alpha.2) publish under the alpha
+        # dist-tag so `npx scopekeep` never silently installs an alpha.
+        run: |
+          PKG_VERSION=$(node -p "require('./package.json').version")
+          if [[ "$PKG_VERSION" == *-* ]]; then
+            npm publish --provenance --access public --tag alpha
+          else
+            npm publish --provenance --access public
+          fi
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
@@ -85,4 +103,5 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          make_latest: true
+          prerelease: ${{ contains(github.ref, '-') }}
+          make_latest: ${{ !contains(github.ref, '-') }}

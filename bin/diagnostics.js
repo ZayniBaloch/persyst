@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+
+import { accessSync, constants, existsSync, readFileSync } from 'fs';
+import { join, resolve } from 'path';
+import db, {
+  ACTIVE_DATABASE_PATH,
+  DATABASE_ENCRYPTION_STATUS,
+  WORKSPACE_ID,
+  WORKSPACE_ROOT,
+  closeDatabase
+} from '../src/database.js';
+import { computeWorkspaceSavings } from '../src/metrics.js';
+import { createRequire } from 'module';
+
+function nodeVersionSupported() {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  return major > 20 || (major === 20 && minor >= 19);
+}
+
+export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
+  const configPath = join(workspaceRoot, '.vscode', 'mcp.json');
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+
+  try {
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    const server = config?.servers?.scopekeep;
+    if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+
+    const portableRoot = server.env?.SCOPEKEEP_WORKSPACE_ROOT === '${workspaceFolder}';
+    const base = {
+      configured: true,
+      path: configPath,
+      transport: server.type || 'stdio',
+      command: server.command,
+      args: server.args || [],
+      portable_root: portableRoot,
+    };
+
+    // A config that points at a nonexistent server must FAIL doctor, not pass.
+    const command = String(server.command || '');
+    const args = Array.isArray(server.args) ? server.args.map(String) : [];
+    if (!command) {
+      return { ...base, valid: false, reason: 'missing command; re-run `scopekeep init --mcp=vscode`' };
+    }
+    if (/(^|[\\/])node(\.exe)?$/i.test(command)) {
+      const target = (args[0] || '').replaceAll('${workspaceFolder}', workspaceRoot);
+      if (!target || !existsSync(target)) {
+        return { ...base, valid: false, reason: `server entry does not exist: ${args[0] || '(none)'}; re-run \`scopekeep init --mcp=vscode\`` };
+      }
+      return { ...base, valid: true };
+    }
+    if (/(^|[\\/])npx(\.cmd|\.exe)?$/i.test(command)) {
+      const pkg = args.find(a => a === 'scopekeep' || a.startsWith('scopekeep@'));
+      if (!pkg) return { ...base, valid: false, reason: 'npx config does not launch scopekeep; re-run `scopekeep init --mcp=vscode`' };
+      if (pkg === 'scopekeep' || pkg === 'scopekeep@latest') {
+        return { ...base, valid: false, reason: `unpinned package "${pkg}" auto-upgrades on every start; pin scopekeep@<version>` };
+      }
+      return { ...base, valid: true };
+    }
+    if (/(^|[\\/])scopekeep(\.cmd|\.exe)?$/i.test(command)) {
+      return { ...base, valid: true };
+    }
+    return { ...base, valid: false, reason: `unrecognized server command "${command}"; re-run \`scopekeep init --mcp=vscode\`` };
+  } catch (error) {
+    return { configured: false, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+  }
+}
+
+export function collectStatus() {
+  const memoryCounts = db.prepare(`
+    SELECT
+      COUNT(*) AS total,
+      SUM(CASE WHEN valid_until IS NULL THEN 1 ELSE 0 END) AS active,
+      SUM(CASE WHEN valid_until IS NOT NULL THEN 1 ELSE 0 END) AS archived
+    FROM memories
+    WHERE workspace_id = ?
+  `).get(WORKSPACE_ID);
+
+  return {
+    version: JSON.parse(
+      readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')
+    ).version,
+    workspace_root: WORKSPACE_ROOT,
+    workspace_id: WORKSPACE_ID,
+    database: ACTIVE_DATABASE_PATH,
+    database_encryption: DATABASE_ENCRYPTION_STATUS,
+    memories: {
+      total: Number(memoryCounts.total || 0),
+      active: Number(memoryCounts.active || 0),
+      archived: Number(memoryCounts.archived || 0)
+    },
+    embeddings: (() => { try { createRequire(import.meta.url).resolve('@huggingface/transformers'); return 'semantic (optional package installed)'; } catch { return 'lightweight (default; opt in: npm install @huggingface/transformers)'; } })(),
+    capture: process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'enabled' : 'off',
+    http_gateway: process.env.PERSYST_HTTP_ENABLED === '1' ? 'enabled' : 'off',
+    vscode: inspectVSCodeConfig()
+  };
+}
+
+export function runStatus() {
+  try {
+    const status = collectStatus();
+    console.log('');
+    console.log(`ScopeKeep ${status.version}`);
+    console.log(`Workspace:    ${status.workspace_root}`);
+    console.log(`Workspace ID: ${status.workspace_id}`);
+    console.log(`Database:     ${status.database}`);
+    console.log(`Encryption:   ${status.database_encryption.enabled ? `enabled (${status.database_encryption.key_source})` : 'disabled'}`);
+    console.log(`Memories:     ${status.memories.active} active, ${status.memories.archived} archived`);
+    try {
+      const roi = computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT });
+      console.log(`Token ROI:    ${roi.verdict_label} (${roi.retrieval.combined_saved_tokens.toLocaleString('en-US')} tok saved · rules ${roi.rules_context.injected_tokens} tok/turn)`);
+    } catch (_) {}
+    console.log(`Embeddings:   ${status.embeddings}`);
+    console.log(`Capture:      ${status.capture}`);
+    console.log(`HTTP gateway: ${status.http_gateway}`);
+    console.log(`VS Code MCP:  ${status.vscode.configured && status.vscode.valid ? 'configured' : status.vscode.configured ? `broken (${status.vscode.reason})` : `not configured (${status.vscode.reason})`}`);
+    console.log('');
+    return status;
+  } finally {
+    closeDatabase();
+  }
+}
+
+export function runDoctor() {
+  let failures = 0;
+  let warnings = 0;
+  const report = [];
+
+  const check = (label, passed, detail, severity = 'error') => {
+    const state = passed ? 'PASS' : severity === 'warning' ? 'WARN' : 'FAIL';
+    report.push({ label, state, detail });
+    if (!passed && severity === 'warning') warnings += 1;
+    if (!passed && severity !== 'warning') failures += 1;
+  };
+
+  try {
+    check('Node.js', nodeVersionSupported(), `v${process.versions.node}; requires >=20.19`);
+
+    let writable = true;
+    try { accessSync(WORKSPACE_ROOT, constants.R_OK | constants.W_OK); } catch (_) { writable = false; }
+    check('Workspace access', writable, WORKSPACE_ROOT);
+
+    const integrity = db.pragma('quick_check', { simple: true });
+    check('SQLite integrity', integrity === 'ok', String(integrity));
+    check(
+      'Database encryption',
+      DATABASE_ENCRYPTION_STATUS.enabled,
+      DATABASE_ENCRYPTION_STATUS.enabled
+        ? `enabled (${DATABASE_ENCRYPTION_STATUS.key_source})`
+        : 'disabled by configuration',
+      'warning'
+    );
+
+    const vscode = inspectVSCodeConfig();
+    // Missing config is a warning (other editors may be in use); a present
+    // but broken config is a blocking failure.
+    check(
+      'VS Code MCP',
+      vscode.configured && vscode.valid,
+      vscode.configured && vscode.valid
+        ? vscode.path
+        : `${vscode.path}: ${vscode.reason}`,
+      vscode.configured ? 'error' : 'warning'
+    );
+    if (vscode.configured) {
+      check(
+        'Portable boundary',
+        vscode.portable_root,
+        vscode.portable_root ? '${workspaceFolder}' : 'SCOPEKEEP_WORKSPACE_ROOT is not portable',
+        'warning'
+      );
+    }
+
+    check(
+      'Transcript capture',
+      process.env.PERSYST_CAPTURE_ENABLED !== '1',
+      process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'explicitly enabled' : 'off by default',
+      'warning'
+    );
+
+    console.log('');
+    console.log('ScopeKeep doctor');
+    for (const item of report) {
+      console.log(`${item.state.padEnd(4)}  ${item.label.padEnd(20)} ${item.detail}`);
+    }
+    console.log('');
+    console.log(failures === 0
+      ? `Ready${warnings ? ` with ${warnings} warning(s)` : ''}.`
+      : `${failures} blocking check(s) failed.`);
+    console.log('');
+
+    if (failures > 0) process.exitCode = 1;
+    return { failures, warnings, report };
+  } finally {
+    closeDatabase();
+  }
+}

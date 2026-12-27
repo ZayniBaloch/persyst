@@ -1,18 +1,18 @@
 #!/usr/bin/env node
 
 /**
- * Persyst MCP Server — Entry Point
+ * ScopeKeep MCP Server - Entry Point
  * 
  * A local-first memory server for coding agents.
  * Starts the MCP server on stdio transport.
  * 
  * Usage:
- *   node index.js          (direct — starts MCP server)
- *   npx persyst-mcp        (via npm — starts MCP server)
- *   npx persyst-mcp setup  (install Claude Code hooks)
- *   npx persyst-mcp init   (initialize workspace rules & git hooks)
- *   npx persyst-mcp ingest (manually ingest git commits)
- *   persyst-mcp            (if installed globally)
+ *   node index.js          (direct - starts MCP server)
+ *   npx scopekeep          (via npm - starts MCP server)
+ *   npx scopekeep setup    (install Claude Code hooks)
+ *   npx scopekeep init     (initialize workspace rules and git hooks)
+ *   npx scopekeep ingest   (manually ingest git commits)
+ *   scopekeep              (if installed globally)
  */
 
 // If running inside Bun (like Qwen's internal runtime), spawn Node.js instead
@@ -81,7 +81,67 @@ if (process.platform === 'win32') {
 // Handle subcommands before starting the server
 const subcommand = process.argv[2];
 
-if (subcommand === 'setup') {
+const COMMANDS = {
+  init: 'Initialize workspace rules, editor MCP config, and git hook (see: init --help)',
+  setup: 'Install Claude Code hooks',
+  doctor: 'Check installation, database, and editor MCP config',
+  status: 'Show workspace, database, and memory status',
+  ingest: 'Ingest recent git commits into memory',
+  extract: 'Extract memories from text',
+  export: 'Export memories to a JSONL file',
+  import: 'Import memories from a JSONL file',
+  'privacy-export': 'Export all records owned by the active workspace',
+  'purge-workspace': 'Purge the active workspace (requires --confirm=<workspace-id>)',
+  savings: 'Show token-savings metrics (aliases: roi, metrics)',
+  daemon: 'Run the ScopeKeep daemon',
+  monitor: 'Monitor a running ScopeKeep server',
+  aider: 'Run the Aider integration',
+  worker: 'Run the background extraction worker',
+  uninstall: 'Remove workspace integration without deleting memories',
+};
+
+function printHelp() {
+  console.log('ScopeKeep - governed, project-scoped memory for AI coding tools');
+  console.log('');
+  console.log('Usage:');
+  console.log('  scopekeep                 Start the MCP server on stdio');
+  console.log('  scopekeep <command>       Run a command');
+  console.log('  scopekeep --help          Show this help');
+  console.log('  scopekeep --version       Show the version');
+  console.log('');
+  console.log('Commands:');
+  for (const [name, desc] of Object.entries(COMMANDS)) {
+    console.log(`  ${name.padEnd(16)} ${desc}`);
+  }
+}
+
+if (subcommand === '--help' || subcommand === '-h' || subcommand === 'help') {
+  printHelp();
+  process.exit(0);
+}
+
+if (subcommand === '--version' || subcommand === '-v' || subcommand === 'version') {
+  const { readFileSync } = await import('fs');
+  const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+  console.log(pkg.version);
+  process.exit(0);
+}
+
+const KNOWN_SUBCOMMANDS = new Set([
+  ...Object.keys(COMMANDS), 'roi', 'metrics',
+]);
+if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand)) {
+  console.error(`Unknown command: ${subcommand}`);
+  console.error('Run "scopekeep --help" to see available commands.');
+  process.exit(2);
+}
+
+if (subcommand === 'daemon') {
+  await import('./bin/daemon.js');
+} else if (subcommand === 'monitor') {
+  process.argv.splice(2, 1);
+  await import('./bin/monitor.js');
+} else if (subcommand === 'setup') {
   // Delegate to the setup CLI
   await import('./bin/setup.js');
 } else if (subcommand === 'aider') {
@@ -90,7 +150,8 @@ if (subcommand === 'setup') {
   await import('./bin/aider.js');
 } else if (subcommand === 'init') {
   // Delegate to the rules init CLI
-  await import('./bin/init.js');
+  const { run } = await import('./bin/init.js');
+  await run();
 } else if (subcommand === 'ingest') {
   // Shift 'ingest' from process.argv so ingest.js gets the correct arguments
   process.argv.splice(2, 1);
@@ -110,11 +171,24 @@ if (subcommand === 'setup') {
   // Import memories from a JSONL file
   process.argv.splice(2, 1);
   await import('./bin/import.js');
+} else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace') {
+  const { runPrivacyCommand } = await import('./bin/privacy.js');
+  await runPrivacyCommand(subcommand);
+} else if (subcommand === 'doctor' || subcommand === 'status') {
+  const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
+  if (subcommand === 'doctor') runDoctor();
+  else runStatus();
+} else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
+  const { runSavings } = await import('./bin/savings.js');
+  await runSavings(process.argv.slice(3));
+} else if (subcommand === 'uninstall') {
+  const { runUninstall } = await import('./bin/uninstall.js');
+  runUninstall();
 } else {
   // Default: start the MCP server
   const { startServer } = await import('./src/server.js');
   await startServer().catch(err => {
-    console.error('❌ Persyst failed to start:', err.message);
+    console.error('[ERROR] ScopeKeep failed to start:', err.message);
     process.exit(1);
   });
 }

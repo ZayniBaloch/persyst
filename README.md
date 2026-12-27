@@ -136,3 +136,9 @@ npm run test:smoke
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Governance benchmark
+
+Reproducible, run it yourself: `node bench/governance-benchmark.mjs`
+
+Latest run (2026-12-28, lightweight embeddings): cross-project leakage 0/20 queries, secret redaction 10/10 fixtures, contradiction detection 5/5 pairs, search p50 22ms including MCP spawn. Raw results in `bench/governance-results.json`. Small fixture sets, not a substitute for independent evaluation.

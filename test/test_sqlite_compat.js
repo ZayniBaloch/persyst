@@ -33,7 +33,8 @@ test('formatNativeAddonError preserves cause and includes recovery steps', () =>
   assert.match(formatted.message, /npm rebuild better-sqlite3-multiple-ciphers/);
 });
 
-test('node:sqlite compatibility wrapper supports pragmas, transactions, pluck, and sqlite-vec', () => {
+const [maj,min]=process.versions.node.split('.').map(Number); const hasNodeSqlite=maj>22||(maj===22&&min>=5);
+test('node:sqlite compatibility wrapper supports pragmas, transactions, pluck, and sqlite-vec', { skip: !hasNodeSqlite && 'node:sqlite requires Node >= 22.5' }, () => {
   const prevDriver = process.env.SCOPEKEEP_SQLITE_DRIVER;
   process.env.SCOPEKEEP_SQLITE_DRIVER = 'node';
   let connection;

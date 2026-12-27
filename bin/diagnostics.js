@@ -10,6 +10,7 @@ import db, {
   closeDatabase
 } from '../src/database.js';
 import { computeWorkspaceSavings } from '../src/metrics.js';
+import { createRequire } from 'module';
 
 function nodeVersionSupported() {
   const [major, minor] = process.versions.node.split('.').map(Number);
@@ -90,6 +91,7 @@ export function collectStatus() {
       active: Number(memoryCounts.active || 0),
       archived: Number(memoryCounts.archived || 0)
     },
+    embeddings: (() => { try { createRequire(import.meta.url).resolve('@huggingface/transformers'); return 'semantic (optional package installed)'; } catch { return 'lightweight (default; opt in: npm install @huggingface/transformers)'; } })(),
     capture: process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'enabled' : 'off',
     http_gateway: process.env.PERSYST_HTTP_ENABLED === '1' ? 'enabled' : 'off',
     vscode: inspectVSCodeConfig()
@@ -110,6 +112,7 @@ export function runStatus() {
       const roi = computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT });
       console.log(`Token ROI:    ${roi.verdict_label} (${roi.retrieval.combined_saved_tokens.toLocaleString('en-US')} tok saved · rules ${roi.rules_context.injected_tokens} tok/turn)`);
     } catch (_) {}
+    console.log(`Embeddings:   ${status.embeddings}`);
     console.log(`Capture:      ${status.capture}`);
     console.log(`HTTP gateway: ${status.http_gateway}`);
     console.log(`VS Code MCP:  ${status.vscode.configured && status.vscode.valid ? 'configured' : status.vscode.configured ? `broken (${status.vscode.reason})` : `not configured (${status.vscode.reason})`}`);

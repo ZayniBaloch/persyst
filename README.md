@@ -12,7 +12,8 @@ ScopeKeep is governed, project-scoped memory for AI coding tools. It runs locall
 - Supports MCP over stdio for VS Code, Cursor, Claude Code, and other MCP clients.
 - Keeps transcript capture off by default. Explicit capture directories and `PERSYST_CAPTURE_ENABLED=1` are required.
 - Redacts common credential patterns before memory persistence.
-- Uses local SQLite, FTS5, sqlite-vec, and local embeddings by default.
+- Uses local SQLite, FTS5, and sqlite-vec. Default install is slim: lightweight deterministic embeddings, no ONNX download.
+- Optional semantic embeddings: `npm install @huggingface/transformers` next to ScopeKeep (large, ~700MB with ONNX runtimes) for MiniLM vector search.
 - Turns consolidation and contradiction handling into review proposals instead of silently mutating stored knowledge.
 - Provides a complete workspace privacy export and a confirmation-gated, verified workspace purge.
 - Keeps the HTTP gateway off in production unless explicitly enabled and authenticated.
@@ -135,3 +136,9 @@ npm run test:smoke
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Governance benchmark
+
+Reproducible, run it yourself: `node bench/governance-benchmark.mjs`
+
+Latest run (2026-12-28, lightweight embeddings): cross-project leakage 0/20 queries, secret redaction 10/10 fixtures, contradiction detection 5/5 pairs, search p50 22ms including MCP spawn. Raw results in `bench/governance-results.json`. Small fixture sets, not a substitute for independent evaluation.

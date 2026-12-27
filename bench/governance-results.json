@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-27T19:45:21.243Z",
+  "leakage": {
+    "cross_queries": 20,
+    "leaks": 0,
+    "rate": 0
+  },
+  "secret_redaction": {
+    "tested": 10,
+    "redacted": 10,
+    "rate": 1
+  },
+  "contradiction_detection": {
+    "tested": 5,
+    "detected": 5,
+    "rate": 1
+  },
+  "search_latency_ms": {
+    "p50": 22,
+    "samples": 20,
+    "note": "includes MCP process spawn per call"
+  }
+}

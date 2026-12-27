@@ -56,6 +56,12 @@ const HOOK_CONFIG = {
       hooks: [{ ...HOOK_ENTRY }]
     }
   ],
+  PostCompact: [
+    {
+      matcher: '',
+      hooks: [{ ...HOOK_ENTRY }]
+    }
+  ],
   UserPromptSubmit: [
     {
       matcher: '',

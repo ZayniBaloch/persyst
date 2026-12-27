@@ -25,7 +25,7 @@ async function loadModel() {
     return;
   }
 
-  logInfo('[scopekeep] Loading embedding model (first run downloads ~50MB)...');
+  logInfo('[scopekeep] Loading optional semantic embedding model...');
   try {
     await initWasmRuntime();
     const { env, pipeline } = await import('@huggingface/transformers');
@@ -35,7 +35,7 @@ async function loadModel() {
   } catch (error) {
     useFallbackEmbeddings = true;
     const message = error instanceof Error ? error.message : String(error);
-    logInfo(`[scopekeep] Embedding model unavailable, using deterministic fallback embeddings (${message})`);
+    logInfo(`[scopekeep] Semantic embeddings not installed; using lightweight deterministic embeddings. For semantic search: npm install @huggingface/transformers (${message})`);
   }
 }
 
@@ -106,4 +106,13 @@ export async function generateEmbedding(text) {
     logInfo(`[scopekeep] Embedding inference failed, using deterministic fallback embeddings (${message})`);
     return generateFallbackEmbedding(text);
   }
+}
+
+export function embeddingsStatus() {
+  return {
+    mode: extractor ? 'semantic' : 'lightweight',
+    semantic_installed: Boolean(extractor),
+    dimensions: EMBED_DIM,
+    opt_in: 'npm install @huggingface/transformers'
+  };
 }

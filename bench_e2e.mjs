@@ -5,7 +5,7 @@ import Database from 'better-sqlite3';
 import { insertMemory, insertVector, deleteMemory, searchKeyword, getMemoryById } from './src/database.js';
 import { generateEmbedding } from './src/embeddings.js';
 
-const DATA_FILE = 'C:/Users/Super/AppData/Local/Temp/opencode/bench/data/longmemeval_s_cleaned.json';
+const DATA_FILE = process.env.LONGMEMEVAL_DATA_FILE || './data/longmemeval_s_cleaned.json';
 const SAMPLE_SIZE = 15;
 const MAX_SESSION_CHARS = 6000;
 const GH_TOKEN = 'gh auth token 2>&1';

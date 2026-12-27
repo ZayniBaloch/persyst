@@ -93,6 +93,7 @@
     "better-sqlite3-multiple-ciphers@12.11.1": true,
     "protobufjs@7.6.5": true
   },
+  "mcpName": "io.github.ZayniBaloch/scopekeep",
   "peerDependencies": {
     "@huggingface/transformers": "^4.2.0"
   },

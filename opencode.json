@@ -3,7 +3,11 @@
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["npx", "-y", "scopekeep"]
+      "command": [
+        "npx",
+        "-y",
+        "scopekeep@3.0.0-alpha.2"
+      ]
     }
   }
 }

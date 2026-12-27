@@ -2,7 +2,9 @@
 
 ScopeKeep is governed, project-scoped memory for AI coding tools. It runs locally, keeps retrieval inside an explicit workspace boundary, proposes conflicting-memory changes for review, and can produce signed retrieval evidence.
 
-> **Release status:** ScopeKeep 3 is a public alpha. The older `persyst-mcp` package is not equivalent to this hardened release.
+> **Release status:** ScopeKeep 3 is a public alpha, published under the npm `alpha` dist-tag — not `latest`. Pin the exact version in configs so an alpha never auto-upgrades under you.
+>
+> **Migrating from `persyst-mcp`:** `persyst-mcp` is the older, pre-hardening package and is not equivalent to this release. Install `scopekeep` instead, re-run `init` for your editor (existing configs are backed up first), then remove the old `persyst` MCP server entry from your editor config once the `scopekeep` entry works. Your local memories are not migrated automatically; export from the old install and `import` if you need them.
 
 ## What the current release does
 
@@ -23,10 +25,12 @@ ScopeKeep is governed, project-scoped memory for AI coding tools. It runs locall
 ## Quick start
 
 ```bash
-npx scopekeep@latest init --mcp=vscode
-scopekeep doctor
-scopekeep status
+npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode
+npx -y scopekeep@3.0.0-alpha.2 doctor
+npx -y scopekeep@3.0.0-alpha.2 status
 ```
+
+No global install is required; every command goes through the same pinned `npx` invocation. `init --dry-run` prints every file it would create or modify without writing anything, and `init --minimal` writes only the editor MCP config. Existing editor configs and git hooks are backed up before modification, never overwritten.
 
 For VS Code, the setup command creates `.vscode/mcp.json` with a local stdio server and a portable `${workspaceFolder}` boundary. VS Code will ask the user to trust the MCP server before it starts.
 
@@ -47,7 +51,7 @@ The generated workspace configuration follows VS Code's native MCP format:
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep"],
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
         "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
       }
@@ -93,7 +97,7 @@ node index.js import memories.jsonl
 Remove ScopeKeep's workspace integration without deleting memories:
 
 ```bash
-scopekeep uninstall
+npx -y scopekeep@3.0.0-alpha.2 uninstall
 ```
 
 ## Optional HTTP gateway

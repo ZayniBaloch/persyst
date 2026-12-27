@@ -305,7 +305,7 @@ function spawnWorker() {
 /**
  * Handle SessionStart: load project-wide context and ingest git history.
  */
-async function handleSessionStart(input) {
+async function handleSessionStart(input, eventName = 'SessionStart') {
   const cwd = input.cwd || process.cwd();
   const repoName = cwd.replace(/\\/g, '/').split('/').pop();
 
@@ -352,7 +352,7 @@ async function handleSessionStart(input) {
 
   return {
     hookSpecificOutput: {
-      hookEventName: 'SessionStart',
+      hookEventName: eventName,
       additionalContext: additionalContext || undefined
     }
   };
@@ -462,7 +462,7 @@ async function main() {
     }
 
     // Only handle events we care about
-    if (eventName !== 'SessionStart' && eventName !== 'UserPromptSubmit') {
+    if (eventName !== 'SessionStart' && eventName !== 'PostCompact' && eventName !== 'UserPromptSubmit') {
       console.log(JSON.stringify({}));
       return;
     }
@@ -470,8 +470,8 @@ async function main() {
     const hookStart = Date.now();
 
     let response;
-    if (eventName === 'SessionStart') {
-      response = await handleSessionStart(input);
+    if (eventName === 'SessionStart' || eventName === 'PostCompact') {
+      response = await handleSessionStart(input, eventName);
     } else if (eventName === 'UserPromptSubmit') {
       // Apply hard timeout for prompt-time hook execution
       response = await Promise.race([

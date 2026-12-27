@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ZayniBaloch/scopekeep",
+  "description": "Governed, project-scoped memory for AI coding agents. Local-first, sealed per project.",
+  "version": "3.0.0-alpha.2",
+  "repository": { "url": "https://github.com/ZayniBaloch/persyst", "source": "github" },
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "scopekeep",
+      "version": "3.0.0-alpha.2",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        { "name": "SCOPEKEEP_WORKSPACE_ROOT", "description": "Project root that scopes all memory for this server instance", "isRequired": false }
+      ]
+    }
+  ]
+}

@@ -12,7 +12,8 @@
  * Environment variables:
  *   PORT             — HTTP gateway port (default: 4321)
  *   PERSYST_HOST     — Bind address (default: 127.0.0.1, use 0.0.0.0 for Docker/remote)
- *   PERSYST_API_KEY  — Optional auth token. If set, all endpoints (except /health) require
+ *   PERSYST_API_KEY  — Optional auth token. If set, all endpoints require it;
+ *                      /health returns liveness only without it. Endpoints require
  *                      Authorization: Bearer <token>
  *
  * All logging goes to stderr via console.error().
@@ -178,17 +179,27 @@ function formatSystemPrompt(contextData, format, agentId) {
 // REQUEST HANDLERS
 // ============================================================
 
-async function handleGetRequest(req, res, url) {
+async function handleGetRequest(req, res, url, configuredApiKey = null) {
   const path = url.pathname;
 
   // ----------------------------------------------------------
   // GET /health — server liveness check for orchestrators
   // ----------------------------------------------------------
   if (path === '/health') {
+    // Unauthenticated callers get liveness only. Version, memory count and
+    // client count are operational details and require the gateway token
+    // (when auth is disabled for tests/local dev, full detail is returned).
+    const authHeader = req.headers['authorization'] || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const authorized = !configuredApiKey || tokenMatches(token, configuredApiKey);
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    if (!authorized) {
+      res.end(JSON.stringify({ ok: true, service: SERVICE_ID }));
+      return;
+    }
     const uptime = Math.floor((Date.now() - SERVER_START_TIME) / 1000);
     let memories = 0;
     try { memories = getActiveMemoryCount(); } catch (e) { logInfo(`[scopekeep-server] Memory count check error: ${e.message}`); }
-    res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
       ok: true,
       service: SERVICE_ID,
@@ -914,7 +925,7 @@ export async function startServer() {
       const path = url.pathname;
 
       if (req.method === 'GET') {
-        handleGetRequest(req, res, url);
+        handleGetRequest(req, res, url, configuredApiKey);
         return;
       }
 

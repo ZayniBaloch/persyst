@@ -16,26 +16,54 @@ function nodeVersionSupported() {
   return major > 20 || (major === 20 && minor >= 19);
 }
 
-function inspectVSCodeConfig() {
-  const configPath = join(WORKSPACE_ROOT, '.vscode', 'mcp.json');
+export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
+  const configPath = join(workspaceRoot, '.vscode', 'mcp.json');
   if (!existsSync(configPath)) {
-    return { configured: false, path: configPath, reason: 'not found' };
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
   }
 
   try {
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
     const server = config?.servers?.scopekeep;
-    if (!server) return { configured: false, path: configPath, reason: 'scopekeep server missing' };
+    if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+
     const portableRoot = server.env?.SCOPEKEEP_WORKSPACE_ROOT === '${workspaceFolder}';
-    return {
+    const base = {
       configured: true,
       path: configPath,
       transport: server.type || 'stdio',
       command: server.command,
-      portable_root: portableRoot
+      args: server.args || [],
+      portable_root: portableRoot,
     };
+
+    // A config that points at a nonexistent server must FAIL doctor, not pass.
+    const command = String(server.command || '');
+    const args = Array.isArray(server.args) ? server.args.map(String) : [];
+    if (!command) {
+      return { ...base, valid: false, reason: 'missing command; re-run `scopekeep init --mcp=vscode`' };
+    }
+    if (/(^|[\\/])node(\.exe)?$/i.test(command)) {
+      const target = (args[0] || '').replaceAll('${workspaceFolder}', workspaceRoot);
+      if (!target || !existsSync(target)) {
+        return { ...base, valid: false, reason: `server entry does not exist: ${args[0] || '(none)'}; re-run \`scopekeep init --mcp=vscode\`` };
+      }
+      return { ...base, valid: true };
+    }
+    if (/(^|[\\/])npx(\.cmd|\.exe)?$/i.test(command)) {
+      const pkg = args.find(a => a === 'scopekeep' || a.startsWith('scopekeep@'));
+      if (!pkg) return { ...base, valid: false, reason: 'npx config does not launch scopekeep; re-run `scopekeep init --mcp=vscode`' };
+      if (pkg === 'scopekeep' || pkg === 'scopekeep@latest') {
+        return { ...base, valid: false, reason: `unpinned package "${pkg}" auto-upgrades on every start; pin scopekeep@<version>` };
+      }
+      return { ...base, valid: true };
+    }
+    if (/(^|[\\/])scopekeep(\.cmd|\.exe)?$/i.test(command)) {
+      return { ...base, valid: true };
+    }
+    return { ...base, valid: false, reason: `unrecognized server command "${command}"; re-run \`scopekeep init --mcp=vscode\`` };
   } catch (error) {
-    return { configured: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+    return { configured: false, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
 }
 
@@ -84,7 +112,7 @@ export function runStatus() {
     } catch (_) {}
     console.log(`Capture:      ${status.capture}`);
     console.log(`HTTP gateway: ${status.http_gateway}`);
-    console.log(`VS Code MCP:  ${status.vscode.configured ? 'configured' : `not configured (${status.vscode.reason})`}`);
+    console.log(`VS Code MCP:  ${status.vscode.configured && status.vscode.valid ? 'configured' : status.vscode.configured ? `broken (${status.vscode.reason})` : `not configured (${status.vscode.reason})`}`);
     console.log('');
     return status;
   } finally {
@@ -123,11 +151,15 @@ export function runDoctor() {
     );
 
     const vscode = inspectVSCodeConfig();
+    // Missing config is a warning (other editors may be in use); a present
+    // but broken config is a blocking failure.
     check(
       'VS Code MCP',
-      vscode.configured,
-      vscode.configured ? vscode.path : `${vscode.path}: ${vscode.reason}`,
-      'warning'
+      vscode.configured && vscode.valid,
+      vscode.configured && vscode.valid
+        ? vscode.path
+        : `${vscode.path}: ${vscode.reason}`,
+      vscode.configured ? 'error' : 'warning'
     );
     if (vscode.configured) {
       check(

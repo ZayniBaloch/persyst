@@ -39,4 +39,6 @@ skills-lock.json
 vscode-extension/*.vsix
 
 # FYP documents (kept locally / in private backup, not in the product repo)
-fyp-30-percent/
+fyp/
+fyp-*/
+fyp_*/

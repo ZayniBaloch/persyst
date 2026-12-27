@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync, existsSync } from 'fs';
-import { join } from 'path';
+import { join, resolve, sep } from 'path';
+import { tmpdir } from 'os';
 import { getOptimizedContext } from './search.js';
 import { autoRepoIngest } from './repo-ingest.js';
 import { compressFact } from './summarizer.js';
@@ -87,6 +88,19 @@ function formatMarkdownContext(contextData) {
  * @returns {Promise<{success: boolean, updated_files?: number, error?: string, message?: string}>}
  */
 export async function updateWorkspaceRules(projectPath = process.cwd()) {
+  // Tests must never rewrite rule files in a real checkout (e.g. this repo):
+  // in test mode only temp workspaces are updated, unless explicitly opted in.
+  if (
+    process.env.NODE_ENV === 'test' &&
+    process.env.SCOPEKEEP_UPDATE_RULES_IN_TEST !== '1'
+  ) {
+    const resolved = resolve(projectPath);
+    const tmp = resolve(tmpdir());
+    if (resolved !== tmp && !resolved.startsWith(tmp + sep)) {
+      return { success: false, message: 'Skipped rules update outside a temp workspace during tests.' };
+    }
+  }
+
   const ruleFiles = [
     join(projectPath, '.agents', 'AGENTS.md'),
     join(projectPath, '.cursor', 'rules', 'scopekeep.mdc'),

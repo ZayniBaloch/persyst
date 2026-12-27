@@ -81,6 +81,61 @@ if (process.platform === 'win32') {
 // Handle subcommands before starting the server
 const subcommand = process.argv[2];
 
+const COMMANDS = {
+  init: 'Initialize workspace rules, editor MCP config, and git hook (see: init --help)',
+  setup: 'Install Claude Code hooks',
+  doctor: 'Check installation, database, and editor MCP config',
+  status: 'Show workspace, database, and memory status',
+  ingest: 'Ingest recent git commits into memory',
+  extract: 'Extract memories from text',
+  export: 'Export memories to a JSONL file',
+  import: 'Import memories from a JSONL file',
+  'privacy-export': 'Export all records owned by the active workspace',
+  'purge-workspace': 'Purge the active workspace (requires --confirm=<workspace-id>)',
+  savings: 'Show token-savings metrics (aliases: roi, metrics)',
+  daemon: 'Run the ScopeKeep daemon',
+  monitor: 'Monitor a running ScopeKeep server',
+  aider: 'Run the Aider integration',
+  worker: 'Run the background extraction worker',
+  uninstall: 'Remove workspace integration without deleting memories',
+};
+
+function printHelp() {
+  console.log('ScopeKeep - governed, project-scoped memory for AI coding tools');
+  console.log('');
+  console.log('Usage:');
+  console.log('  scopekeep                 Start the MCP server on stdio');
+  console.log('  scopekeep <command>       Run a command');
+  console.log('  scopekeep --help          Show this help');
+  console.log('  scopekeep --version       Show the version');
+  console.log('');
+  console.log('Commands:');
+  for (const [name, desc] of Object.entries(COMMANDS)) {
+    console.log(`  ${name.padEnd(16)} ${desc}`);
+  }
+}
+
+if (subcommand === '--help' || subcommand === '-h' || subcommand === 'help') {
+  printHelp();
+  process.exit(0);
+}
+
+if (subcommand === '--version' || subcommand === '-v' || subcommand === 'version') {
+  const { readFileSync } = await import('fs');
+  const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
+  console.log(pkg.version);
+  process.exit(0);
+}
+
+const KNOWN_SUBCOMMANDS = new Set([
+  ...Object.keys(COMMANDS), 'roi', 'metrics',
+]);
+if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand)) {
+  console.error(`Unknown command: ${subcommand}`);
+  console.error('Run "scopekeep --help" to see available commands.');
+  process.exit(2);
+}
+
 if (subcommand === 'daemon') {
   await import('./bin/daemon.js');
 } else if (subcommand === 'monitor') {

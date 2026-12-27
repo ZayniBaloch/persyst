@@ -35,7 +35,7 @@ test('Persyst 30% FYP MVP: RRF (k=60), Auto-Supersession (M3), and Claude Deskto
     assert.equal(elaboration.contradicts, false);
   });
 
-  await t.test('2. writeClaudeDesktopConfig merges persyst MCP server while preserving existing preferences', () => {
+  await t.test('2. writeClaudeDesktopConfig merges scopekeep MCP server while preserving existing preferences', () => {
     const tempDir = mkdtempSync(join(tmpdir(), 'persyst-claude-desktop-'));
     const cfgPath = join(tempDir, 'claude_desktop_config.json');
     writeFileSync(cfgPath, JSON.stringify({ isHardwareAccelerationDisabled: true, preferences: { sidebarMode: 'chat' } }), 'utf8');
@@ -45,9 +45,9 @@ test('Persyst 30% FYP MVP: RRF (k=60), Auto-Supersession (M3), and Claude Deskto
       const updated = JSON.parse(readFileSync(cfgPath, 'utf8'));
       assert.equal(updated.isHardwareAccelerationDisabled, true);
       assert.equal(updated.preferences.sidebarMode, 'chat');
-      assert.ok(updated.mcpServers.persyst, 'persyst server entry must exist');
-      assert.equal(updated.mcpServers.persyst.env.PERSYST_SEARCH_MODE, 'rrf');
-      assert.equal(updated.mcpServers.persyst.env.PERSYST_AUTO_SUPERSEDE, '1');
+      assert.ok(updated.mcpServers.scopekeep, 'scopekeep server entry must exist');
+      assert.equal(updated.mcpServers.scopekeep.env.PERSYST_SEARCH_MODE, 'rrf');
+      assert.equal(updated.mcpServers.scopekeep.env.PERSYST_AUTO_SUPERSEDE, '1');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

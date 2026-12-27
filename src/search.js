@@ -571,10 +571,10 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
   const suggested_actions = generateSuggestedActions(accepted, intent, urgency);
 
   // 6. Format compact LLM injection context string
-  let context = `=== MEMORY CONTEXT [${intent}|${urgency}] ===\n`;
+  let context = `=== MEMORY CONTEXT [Intent: ${intent} | Urgency: ${urgency}] ===\n`;
 
   if (suggested_actions.length > 0) {
-    context += '[Actions]\n';
+    context += '[Suggested Actions]\n';
     for (const action of suggested_actions.slice(0, 3)) {
       context += `- ${action}\n`;
     }

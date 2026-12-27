@@ -13,7 +13,7 @@ import { insertMemory, insertVector, deleteMemory, searchKeyword, searchVector, 
 import { generateEmbedding } from './src/embeddings.js';
 
 // Config
-const DATA_FILE = 'C:/Users/Super/AppData/Local/Temp/opencode/bench/data/longmemeval_s_cleaned.json';
+const DATA_FILE = process.env.LONGMEMEVAL_DATA_FILE || './data/longmemeval_s_cleaned.json';
 const SAMPLE_SIZE = 50;
 const MAX_SESSION_CHARS = 8000;
 

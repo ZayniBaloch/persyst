@@ -18,13 +18,15 @@ import db, {
   getProvenance,
   getMemoriesByEntity,
   getAllEntities,
-  WORKSPACE_ID
+  WORKSPACE_ID,
+  WORKSPACE_ROOT
 } from './database.js';
 import { generateEmbedding } from './embeddings.js';
 import { createAttestation } from './attestation.js';
 import { searchCache, LRUCache } from './cache.js';
 import { jaccardSimilarity, logInfo } from './text-utils.js';
 import { compressFact } from './summarizer.js';
+import { annotateStalenessList, formatStalePrefix } from './anchors.js';
 import {
   applyProjectOverGlobalPrecedence,
   assertGlobalAllowed,
@@ -118,6 +120,7 @@ function searchLayerRRF(store, queryText, queryEmbedding, parsedLimit, {
       last_accessed: row.last_accessed,
       valid_from: row.valid_from,
       valid_until: row.valid_until,
+      code_anchors: row.code_anchors ?? null,
       similarity: Number((similarities.get(id) ?? 0).toFixed(4)),
       rrf_score: Number(scores.get(id).toFixed(6)),
       hybrid_score: Number(scores.get(id).toFixed(6)),
@@ -188,6 +191,7 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
         importance_score: memory.importance_score,
         created_at: memory.created_at,
         last_accessed: memory.last_accessed,
+        code_anchors: memory.code_anchors ?? null,
         similarity: Math.round(r.similarity * 10000) / 10000,
         hybrid_score: Math.round(finalScore * 10000) / 10000,
         keyword_match: r.keyword_match,
@@ -341,16 +345,17 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
       .slice(0, parsedLimit);
   }
 
-  results.mode = modeInfo.mode;
-  results.overridden_global = overriddenGlobal;
+  const annotatedResults = annotateStalenessList(results, WORKSPACE_ROOT);
+  annotatedResults.mode = modeInfo.mode;
+  annotatedResults.overridden_global = overriddenGlobal;
 
   if (!skipAttestation) {
-    results.attestation = createAttestation(queryText, results, agentId, sessionId, { mode: modeInfo.mode });
+    annotatedResults.attestation = createAttestation(queryText, annotatedResults, agentId, sessionId, { mode: modeInfo.mode });
   } else {
-    results.attestation = null;
+    annotatedResults.attestation = null;
   }
 
-  return results;
+  return annotatedResults;
 }
 
 export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false, scope = 'auto') {
@@ -389,7 +394,12 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
   const cached = searchCache.get(cacheKey);
   if (cached) {
     logInfo(`[scopekeep-cache] Cache HIT for query: "${queryText.slice(0, 50)}..."`);
-    return cached;
+    // Always re-evaluate code-anchor staleness against live files even on warm cache hits
+    const refreshed = annotateStalenessList(cached, WORKSPACE_ROOT);
+    refreshed.mode = cached.mode;
+    refreshed.overridden_global = cached.overridden_global;
+    refreshed.attestation = cached.attestation;
+    return refreshed;
   }
 
   const queryEmbedding = await generateEmbedding(queryText);
@@ -466,6 +476,7 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
           importance_score: memory.importance_score,
           created_at: memory.created_at,
           last_accessed: memory.last_accessed,
+          code_anchors: memory.code_anchors ?? null,
           similarity: Math.round(r.similarity * 10000) / 10000,
           hybrid_score: Math.round(finalScore * 10000) / 10000,
           keyword_match: r.keyword_match,
@@ -512,10 +523,14 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
     mmrResults.attestation = attestation;
   }
 
-  // --- Store in LRU cache (Feature 1) ---
+  // --- Store raw hits in LRU cache (Feature 1), then attach live code-anchor staleness ---
   searchCache.set(cacheKey, mmrResults);
 
-  return mmrResults;
+  const annotatedMmr = annotateStalenessList(mmrResults, WORKSPACE_ROOT);
+  annotatedMmr.mode = mmrResults.mode;
+  annotatedMmr.overridden_global = mmrResults.overridden_global;
+  annotatedMmr.attestation = mmrResults.attestation;
+  return annotatedMmr;
 }
 
 /**
@@ -650,6 +665,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
         importance_score: hit.importance_score,
         created_at: hit.created_at,
         last_accessed: hit.last_accessed,
+        code_anchors: hit.code_anchors ?? null,
         score: parseFloat(hit.hybrid_score),
         provenance: hit.provenance,
         source: 'search'
@@ -748,6 +764,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
           importance_score: other.importance_score,
           created_at: other.created_at,
           last_accessed: other.last_accessed,
+          code_anchors: other.code_anchors ?? null,
           score: baseScore,
           provenance: otherProv,
           source: 'hop'
@@ -771,6 +788,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
           importance_score: hit.importance_score,
           created_at: hit.created_at,
           last_accessed: hit.last_accessed,
+          code_anchors: hit.code_anchors ?? null,
           score: parseFloat(hit.hybrid_score),
           provenance: hit.provenance,
           source: 'search'
@@ -799,6 +817,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
           importance_score: mem.importance_score,
           created_at: mem.created_at,
           last_accessed: mem.last_accessed,
+          code_anchors: mem.code_anchors ?? null,
           score: Number(mem.importance_score || 0.5),
           provenance: getProvenance(mem.id),
           source: 'fallback_important'
@@ -821,6 +840,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
             importance_score: mem.importance_score,
             created_at: mem.created_at,
             last_accessed: mem.last_accessed,
+            code_anchors: mem.code_anchors ?? null,
             score: Number(mem.importance_score || 0.5) * 0.9,
             provenance: mem.provenance,
             source: 'fallback_important'
@@ -895,9 +915,10 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     }
   }
 
-  const suggested_actions = generateSuggestedActions(accepted, intent, urgency);
+  const annotatedAccepted = annotateStalenessList(accepted, WORKSPACE_ROOT);
+  const suggested_actions = generateSuggestedActions(annotatedAccepted, intent, urgency);
 
-  // 6. Format compact LLM injection context string with scope labels
+  // 6. Format compact LLM injection context string with scope labels & stale warnings
   let context = `=== MEMORY CONTEXT [Intent: ${intent} | Urgency: ${urgency}] ===\n`;
 
   if (suggested_actions.length > 0) {
@@ -908,25 +929,31 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
   }
 
   context += '[Memories]\n';
-  if (accepted.length === 0) {
+  if (annotatedAccepted.length === 0) {
     context += 'No relevant memories retrieved.\n';
   } else {
-    for (const a of accepted) {
+    const maxContextChars = Math.max(256, targetMaxTokens * 4);
+    for (const a of annotatedAccepted) {
       const scopeTag = a.scope ? `[${a.scope}] ` : '';
-      context += `${scopeTag}#${a.id}: ${a.rendered_text || a.content}\n`;
+      const stalePrefix = formatStalePrefix(a);
+      const line = `${stalePrefix}${scopeTag}#${a.id}: ${a.rendered_text || a.content}\n`;
+      if (context.length + line.length + 12 > maxContextChars && context.includes('#')) {
+        break;
+      }
+      context += line;
     }
   }
   context += '=== END ===';
 
   // Bug 8 fix: Skip attestation when no results to avoid audit noise
   let attestation = null;
-  if (accepted.length > 0) {
-    attestation = createAttestation(queryText, accepted, agentId, sessionId, { mode: modeInfo.mode });
+  if (annotatedAccepted.length > 0) {
+    attestation = createAttestation(queryText, annotatedAccepted, agentId, sessionId, { mode: modeInfo.mode });
   }
 
   return {
     context,
-    memories: accepted,
+    memories: annotatedAccepted,
     overridden_global: overriddenGlobal,
     mode: modeInfo.mode,
     attestation,

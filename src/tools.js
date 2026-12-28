@@ -67,6 +67,7 @@ import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
 import { SAVE_REMINDER } from './server-instructions.js';
 import { isEnvEnabled } from './env.js';
+import { resolveCodeAnchors, annotateStaleness, annotateStalenessList } from './anchors.js';
 import {
   VALID_TOOL_PROFILES,
   CORE_PROFILE_TOOLS,
@@ -194,7 +195,7 @@ function validateMemoryContent(content) {
  * Internal logic for storing a new memory (dedup, vector creation, contradiction detection).
  * Shared by both the stdio MCP tool and the HTTP Gateway server.
  */
-export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false, scope = 'project' }) {
+export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false, scope = 'project', anchors, file_paths }) {
   try {
     const modeInfo = resolveWorkspaceMode();
     const targetScope = String(scope || 'project').trim().toLowerCase();
@@ -268,6 +269,14 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       };
     }
 
+    const explicitAnchors = Array.isArray(anchors) ? anchors : (Array.isArray(file_paths) ? file_paths : null);
+    const anchorResult = resolveCodeAnchors({
+      explicitAnchors,
+      content: redactedContent,
+      projectRoot: WORKSPACE_ROOT,
+      scope: targetScope
+    });
+
     const provPayload = {
       source_type: normalizedAgentId ? 'agent' : 'manual',
       source_id: normalizedAgentId,
@@ -275,8 +284,8 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
     };
 
     const id = targetScope === 'global'
-      ? globalStore.insertMemory(redactedContent, importance, provPayload, namespace)
-      : insertMemory(redactedContent, importance, provPayload, namespace);
+      ? globalStore.insertMemory(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json)
+      : insertMemory(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json);
 
     const embedding = await generateEmbedding(redactedContent);
     if (targetScope === 'global') {
@@ -467,7 +476,9 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       ref: newRef,
       mode: modeInfo.mode,
       namespace,
-      message: `Memory #${id} stored (${newRef})`
+      message: `Memory #${id} stored (${newRef})`,
+      ...(anchorResult.anchors.length > 0 ? { anchors: anchorResult.anchors.map(a => a.path) } : {}),
+      ...(anchorResult.warnings.length > 0 ? { anchor_warnings: anchorResult.warnings } : {})
     };
     if (contradictions.length > 0) {
       result.contradictions_detected = contradictions;
@@ -631,10 +642,12 @@ export function registerTools(server, options = {}) {
       session_id: z.string().optional().describe('Session ID'),
       shared: z.boolean().default(true).describe('If true, memory is visible to all agents in the layer. If false, only visible to this agent.'),
       scope: z.enum(['project', 'global']).optional().default('project').describe('Storage layer: "project" (default, repo-scoped) or "global" (user preferences shared across non-sealed repos)'),
-      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older same-layer memories superseded by Stage-1/Stage-2 contradiction rules (never auto-supersedes across layers).')
+      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older same-layer memories superseded by Stage-1/Stage-2 contradiction rules (never auto-supersedes across layers).'),
+      anchors: z.array(z.string()).optional().describe('Optional repo-relative file paths to anchor this memory for staleness detection (max 10)'),
+      file_paths: z.array(z.string()).optional().describe('Alias for anchors: optional repo-relative file paths for staleness detection (max 10)')
     },
-    async ({ content, importance, agent_id, session_id, shared, scope, auto_supersede }) => {
-      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, scope, auto_supersede });
+    async ({ content, importance, agent_id, session_id, shared, scope, auto_supersede, anchors, file_paths }) => {
+      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, scope, auto_supersede, anchors, file_paths });
       if (res.error) {
         return text({ error: res.error });
       }
@@ -652,9 +665,11 @@ export function registerTools(server, options = {}) {
       agent_id: z.string().default('claude-desktop').describe('Agent identifier storing the insights'),
       session_id: z.string().optional().describe('Conversation or session ID'),
       scope: z.enum(['project', 'global']).optional().describe('Optional explicit layer override ("project" or "global"). Omit to route Preference: to global (shared mode) and everything else to project.'),
-      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older same-layer facts')
+      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older same-layer facts'),
+      anchors: z.array(z.string()).optional().describe('Optional repo-relative file paths to anchor saved technical insights for staleness detection (max 10)'),
+      file_paths: z.array(z.string()).optional().describe('Alias for anchors: optional repo-relative file paths (max 10)')
     },
-    async ({ insights, conversation_text, agent_id, session_id, scope, auto_supersede }) => {
+    async ({ insights, conversation_text, agent_id, session_id, scope, auto_supersede, anchors, file_paths }) => {
       try {
         const modeInfo = resolveWorkspaceMode();
         if (scope === 'global' && modeInfo.sealed) {
@@ -686,6 +701,7 @@ export function registerTools(server, options = {}) {
         const stored = [];
         const superseded = [];
         const review_proposals = [];
+        const anchor_warnings = [];
         for (const item of candidateInsights) {
           const targetScope = detectInsightScope(item.content, scope || null, modeInfo.sealed, { inferred: item.inferred });
           const res = await addMemoryInternal({
@@ -695,7 +711,9 @@ export function registerTools(server, options = {}) {
             session_id,
             shared: true,
             scope: targetScope,
-            auto_supersede
+            auto_supersede,
+            anchors,
+            file_paths
           });
           if (!res.error) {
             stored.push({
@@ -703,11 +721,15 @@ export function registerTools(server, options = {}) {
               scope: res.scope,
               ref: res.ref,
               content: item.content,
-              message: res.message
+              message: res.message,
+              ...(res.anchors ? { anchors: res.anchors } : {})
             });
             for (const c of res.contradictions_detected || []) {
               if (c.status === 'superseded') superseded.push(c);
               else if (c.status === 'review_required') review_proposals.push(c);
+            }
+            if (Array.isArray(res.anchor_warnings)) {
+              anchor_warnings.push(...res.anchor_warnings);
             }
           }
         }
@@ -719,7 +741,8 @@ export function registerTools(server, options = {}) {
           superseded_count: superseded.length,
           stored,
           superseded,
-          ...(review_proposals.length > 0 ? { review_proposals } : {})
+          ...(review_proposals.length > 0 ? { review_proposals } : {}),
+          ...(anchor_warnings.length > 0 ? { anchor_warnings } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -788,6 +811,10 @@ export function registerTools(server, options = {}) {
             if (r.similarity !== undefined) item.similarity = r.similarity;
             if (r.reputation_warning) item.reputation_warning = true;
             if (r.provenance?.source_id) item.source = `${r.provenance.source_type || 'agent'}:${r.provenance.source_id}`;
+            if (r.stale) item.stale = true;
+            if (r.stale_reason) item.stale_reason = r.stale_reason;
+            if (r.stale_paths) item.stale_paths = r.stale_paths;
+            if (r.skipped_paths) item.skipped_paths = r.skipped_paths;
             return item;
           }),
           count: results.length,
@@ -860,17 +887,19 @@ export function registerTools(server, options = {}) {
         }
         if (!memory) return text({ error: `Memory ${target.ref} not found` });
 
+        const annotated = annotateStaleness(memory, WORKSPACE_ROOT);
+
         memoryEventBus.emit('memory_retrieved', {
           tool: 'get_memory',
           query: target.ref,
           count: 1,
           agent_id: agent_id || 'unknown',
-          namespace: memory.namespace || 'shared',
+          namespace: annotated.namespace || 'shared',
           memory_ids: [target.id],
           memory_refs: [target.ref]
         });
 
-        return text(memory);
+        return text(annotated);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -886,9 +915,11 @@ export function registerTools(server, options = {}) {
       ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
       scope: z.enum(['project', 'global']).optional().describe('Memory layer when passing numeric id (default: "project")'),
       content: z.string().describe('New memory content'),
-      agent_id: z.string().optional().describe('Agent ID making this update')
+      agent_id: z.string().optional().describe('Agent ID making this update'),
+      anchors: z.array(z.string()).optional().describe('Optional repo-relative file paths to re-anchor this memory against current files; omit to preserve existing anchors unchanged'),
+      file_paths: z.array(z.string()).optional().describe('Alias for anchors: optional repo-relative file paths')
     },
-    async ({ id, ref, scope, content, agent_id }) => {
+    async ({ id, ref, scope, content, agent_id, anchors, file_paths }) => {
       try {
         const target = parseMemoryRef(ref, id, scope);
         if (target.scope === 'global') {
@@ -915,6 +946,28 @@ export function registerTools(server, options = {}) {
         }
         if (!oldMemory) return text({ error: `Memory ${target.ref} not found` });
 
+        // Re-anchor ONLY when new anchors are explicitly provided; otherwise carry old anchors forward unchanged
+        const hasNewAnchors = anchors !== undefined || file_paths !== undefined;
+        let nextAnchorsJson = oldMemory.code_anchors || null;
+        let anchorWarnings = [];
+        let reanchoredPaths = [];
+        if (hasNewAnchors) {
+          const requestedAnchors = anchors !== undefined ? anchors : file_paths;
+          if (Array.isArray(requestedAnchors) && requestedAnchors.length > 0) {
+            const anchorRes = resolveCodeAnchors({
+              explicitAnchors: requestedAnchors,
+              content: redactedContent,
+              projectRoot: WORKSPACE_ROOT,
+              scope: target.scope
+            });
+            nextAnchorsJson = anchorRes.json;
+            anchorWarnings = anchorRes.warnings;
+            reanchoredPaths = anchorRes.anchors.map(a => a.path);
+          } else {
+            nextAnchorsJson = null;
+          }
+        }
+
         const oldProv = target.scope === 'global'
           ? globalStore.getProvenance(target.id)
           : getProvenance(target.id);
@@ -927,8 +980,8 @@ export function registerTools(server, options = {}) {
         };
 
         const newId = target.scope === 'global'
-          ? globalStore.insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id)
-          : insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id);
+          ? globalStore.insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id, 3, nextAnchorsJson)
+          : insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id, 3, nextAnchorsJson);
 
         const embedding = await generateEmbedding(redactedContent);
         if (target.scope === 'global') {
@@ -956,7 +1009,9 @@ export function registerTools(server, options = {}) {
           id: newId,
           scope: target.scope,
           ref: newRef,
-          message: `Memory ${target.ref} updated. New version stored as ${newRef}`
+          message: `Memory ${target.ref} updated. New version stored as ${newRef}`,
+          ...(reanchoredPaths.length > 0 ? { anchors: reanchoredPaths } : {}),
+          ...(anchorWarnings.length > 0 ? { anchor_warnings: anchorWarnings } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -1046,9 +1101,12 @@ export function registerTools(server, options = {}) {
           ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
         }
 
-        const memories = [...projectRows, ...activeGlobal]
-          .sort((a, b) => (Number(b.created_at || 0) - Number(a.created_at || 0)) || (Number(b.id) - Number(a.id)))
-          .slice(0, limit);
+        const memories = annotateStalenessList(
+          [...projectRows, ...activeGlobal]
+            .sort((a, b) => (Number(b.created_at || 0) - Number(a.created_at || 0)) || (Number(b.id) - Number(a.id)))
+            .slice(0, limit),
+          WORKSPACE_ROOT
+        );
 
         return text({
           memories,
@@ -1096,9 +1154,12 @@ export function registerTools(server, options = {}) {
           ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
         }
 
-        const memories = [...projectRows, ...activeGlobal]
-          .sort((a, b) => (Number(b.valid_from || 0) - Number(a.valid_from || 0)) || (Number(b.id) - Number(a.id)))
-          .slice(0, limit);
+        const memories = annotateStalenessList(
+          [...projectRows, ...activeGlobal]
+            .sort((a, b) => (Number(b.valid_from || 0) - Number(a.valid_from || 0)) || (Number(b.id) - Number(a.id)))
+            .slice(0, limit),
+          WORKSPACE_ROOT
+        );
 
         return text({
           memories,
@@ -1146,9 +1207,12 @@ export function registerTools(server, options = {}) {
           ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
         }
 
-        const memories = [...projectRows, ...activeGlobal]
-          .sort((a, b) => (Number(b.importance_score || 0) - Number(a.importance_score || 0)) || (Number(b.created_at || 0) - Number(a.created_at || 0)))
-          .slice(0, limit);
+        const memories = annotateStalenessList(
+          [...projectRows, ...activeGlobal]
+            .sort((a, b) => (Number(b.importance_score || 0) - Number(a.importance_score || 0)) || (Number(b.created_at || 0) - Number(a.created_at || 0)))
+            .slice(0, limit),
+          WORKSPACE_ROOT
+        );
 
         return text({
           memories,
@@ -1358,7 +1422,7 @@ export function registerTools(server, options = {}) {
           ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(allProjectMems, globalMems));
         }
 
-        const memories = [...projectMems, ...activeGlobal];
+        const memories = annotateStalenessList([...projectMems, ...activeGlobal], WORKSPACE_ROOT);
 
         return text({
           entity: entities[0],
@@ -1401,7 +1465,7 @@ export function registerTools(server, options = {}) {
         const histories = {};
 
         const decorateChain = (chain, layerScope) => {
-          const decorated = chain.map(item => decorateMemory(item, layerScope));
+          const decorated = annotateStalenessList(chain.map(item => decorateMemory(item, layerScope)), WORKSPACE_ROOT);
           for (let idx = 0; idx < decorated.length; idx++) {
             decorated[idx].diff_from_previous = idx > 0
               ? diffWords(decorated[idx - 1].content, decorated[idx].content)
@@ -1573,7 +1637,10 @@ export function registerTools(server, options = {}) {
         const entity = getEntityByName(file_path);
         if (!entity) return text({ message: `No git history entity found for file: ${file_path}`, memories: [] });
 
-        const memories = getMemoriesByEntity(entity.id, getAccessNamespace(agent_id));
+        const memories = annotateStalenessList(
+          getMemoriesByEntity(entity.id, getAccessNamespace(agent_id)).map(m => decorateMemory(m, 'project')),
+          WORKSPACE_ROOT
+        );
         return text({ file_path, memories, count: memories.length });
       } catch (err) {
         return text({ error: err.message });
@@ -1677,7 +1744,7 @@ export function registerTools(server, options = {}) {
           context: contextData.context,
           memories: (contextData.memories || []).map(m => {
             const itemScope = m.scope || 'project';
-            return {
+            const entry = {
               id: m.id,
               scope: itemScope,
               ref: m.ref || formatMemoryRef(itemScope, m.id),
@@ -1685,6 +1752,11 @@ export function registerTools(server, options = {}) {
               score: Number(Number(m.score || 0).toFixed(3)),
               compressed: Boolean(m.compressed)
             };
+            if (m.stale) entry.stale = true;
+            if (m.stale_reason) entry.stale_reason = m.stale_reason;
+            if (m.stale_paths) entry.stale_paths = m.stale_paths;
+            if (m.skipped_paths) entry.skipped_paths = m.skipped_paths;
+            return entry;
           }),
           mode: workspaceMode,
           intent: contextData.intent,

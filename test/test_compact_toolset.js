@@ -68,7 +68,7 @@ test('compact mode exposes 5 core tools + 1 validated router with 100% capabilit
   // Missing required args produce a clean Zod validation error with expected_params
   const badRes = parseToolText(await router({ action: 'update_memory', args: {} }));
   assert.ok(badRes.error && badRes.error.includes('Invalid args for update_memory'));
-  assert.deepEqual(badRes.expected_params, ['id', 'ref', 'scope', 'content', 'agent_id']);
+  assert.deepEqual(badRes.expected_params, ['id', 'ref', 'scope', 'content', 'agent_id', 'anchors', 'file_paths']);
 
   // End-to-end write via core tool, then update + time-travel + entity + stats via compact router
   const addCore = srv.registered.get('add_memory').handler;

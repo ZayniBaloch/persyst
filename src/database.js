@@ -327,7 +327,8 @@ db.exec(`
     access_count    INTEGER DEFAULT 0,
     valid_from      INTEGER DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
     valid_until     INTEGER DEFAULT NULL,
-    assertion_time  INTEGER DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER))
+    assertion_time  INTEGER DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)),
+    code_anchors    TEXT    DEFAULT NULL
   )
 `);
 
@@ -338,7 +339,9 @@ function columnExists(table, name) {
 }
 
 if (!columnExists('memories', 'valid_from')) {
-  db.exec('ALTER TABLE memories ADD COLUMN valid_from INTEGER DEFAULT (unixepoch())');
+  // SQLite only permits constant defaults in ALTER TABLE ADD COLUMN.
+  db.exec('ALTER TABLE memories ADD COLUMN valid_from INTEGER DEFAULT NULL');
+  db.exec("UPDATE memories SET valid_from = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE valid_from IS NULL");
 }
 
 if (!columnExists('memories', 'valid_until')) {
@@ -346,7 +349,8 @@ if (!columnExists('memories', 'valid_until')) {
 }
 
 if (!columnExists('memories', 'assertion_time')) {
-  db.exec('ALTER TABLE memories ADD COLUMN assertion_time INTEGER DEFAULT (unixepoch())');
+  db.exec('ALTER TABLE memories ADD COLUMN assertion_time INTEGER DEFAULT NULL');
+  db.exec("UPDATE memories SET assertion_time = CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) WHERE assertion_time IS NULL");
 }
 
 // ScopeKeep 3.0 uses millisecond precision so rapid consecutive updates have
@@ -386,6 +390,11 @@ if (!columnExists('memories', 'workspace_id')) {
 // --- Migration: add parent_id column for history tracing ---
 if (!columnExists('memories', 'parent_id')) {
   db.exec('ALTER TABLE memories ADD COLUMN parent_id INTEGER DEFAULT NULL');
+}
+
+// --- Migration: add nullable code_anchors JSON column (#40) ---
+if (!columnExists('memories', 'code_anchors')) {
+  db.exec('ALTER TABLE memories ADD COLUMN code_anchors TEXT DEFAULT NULL');
 }
 
 // --- Index on namespace for fast filtered queries ---
@@ -563,6 +572,8 @@ if (!currentTokenizer || currentTokenizer.value !== 'porter_unicode61') {
   db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('fts_tokenizer', 'porter_unicode61')").run();
 }
 
+db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('code_anchors_migrated', '1')").run();
+
 // --- Vector table for semantic search (384-dim embeddings) ---
 const vecDim = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
 const prevVecBackend = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
@@ -676,7 +687,7 @@ logInfo('[scopekeep] Schema initialized ✓');
 stmtsInstance = {
   // -- Insert --
   insertMemory: db.prepare(
-    'INSERT INTO memories (content, summary, importance_score, namespace, parent_id, hierarchy_level, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    'INSERT INTO memories (content, summary, importance_score, namespace, parent_id, hierarchy_level, workspace_id, code_anchors) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
   ),
   insertVec: db.prepare(
     'INSERT OR REPLACE INTO memories_vec (rowid, embedding) VALUES (?, ?)'
@@ -1142,7 +1153,7 @@ export function redactSecrets(content) {
  * @param {string} namespace - Namespace for agent isolation (default: 'shared')
  * @returns {number} The new memory's ID
  */
-export function insertMemory(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3) {
+export function insertMemory(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3, codeAnchors = null) {
   const redactedContent = redactSecrets(content);
   if (redactedContent && redactedContent.length > 10000) {
     throw new Error('Memory content exceeds maximum length of 10000 characters.');
@@ -1151,6 +1162,9 @@ export function insertMemory(content, importance = 1.0, provenanceInfo = null, n
   const clampedImportance = Math.max(0.0, Math.min(1.0, Math.round(importance * 10000) / 10000));
   const normalizedNamespace = String(namespace || 'shared').trim().toLowerCase();
   if (normalizedNamespace === 'all') throw new Error('The "all" namespace cannot be stored.');
+  const serializedAnchors = typeof codeAnchors === 'string'
+    ? codeAnchors
+    : (Array.isArray(codeAnchors) && codeAnchors.length > 0 ? JSON.stringify(codeAnchors) : null);
   const result = stmts.insertMemory.run(
     redactedContent,
     summary,
@@ -1158,7 +1172,8 @@ export function insertMemory(content, importance = 1.0, provenanceInfo = null, n
     normalizedNamespace,
     parentId,
     hierarchyLevel || 3,
-    WORKSPACE_ID
+    WORKSPACE_ID,
+    serializedAnchors
   );
   const id = Number(result.lastInsertRowid);
 

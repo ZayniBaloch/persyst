@@ -3,6 +3,17 @@
 All notable changes to ScopeKeep are documented here. The project is in
 public alpha; versions before 3.0.0 may break without notice.
 
+## Unreleased
+
+- **Default mode changed to shared two-layer memory with opt-in sealed mode per repo (#28)**:
+  - Workspaces now default to **shared mode**: a physically separate encrypted global user database (`~/.scopekeep/global/scopekeep-global.db`, key `~/.scopekeep/global/scopekeep.key`, `workspace_id = "global"`) stores cross-repo user preferences (`scope: "global"`), while repo-specific memories (`scope: "project"`) remain isolated in their existing per-workspace databases.
+  - Existing installs upgrade safely without rewriting project databases (the global DB starts empty and is created lazily on first global write).
+  - Project memories override conflicting global memories on retrieval; cross-layer conflicts always produce `review_required` proposals and never auto-supersede across layers.
+  - Memories carry `scope` and stable `ref` (`project:<id>` / `global:<id>`); `get_memory`, `update_memory`, `delete_memory`, and `get_memory_history` accept `ref` or `id` + `scope` (bare `id` remains project-scoped).
+  - Opt-in **sealed mode** (`scopekeep init --sealed`, optional `--commit-config` writing `.scopekeep.json`, or `SCOPEKEEP_SEALED=1`) fully disables global reads and writes and never opens the global database.
+  - Added `scopekeep init --shared`, `privacy-export --include-global`, `purge-global --confirm=global`, and mode/global reporting in `status`, `doctor`, and signed attestations.
+- **Compaction survival hook fix (#27)**: switched Claude Code compaction re-injection to `SessionStart` (`source: "compact"`), kept `PostCompact` as a harmless side-effect-only no-op, updated `scopekeep setup`, and added compaction hook diagnostics in `doctor`.
+
 ## 3.0.0-alpha.2
 
 - Generated MCP configs (VS Code, Cursor, Claude Code/Desktop, Continue,

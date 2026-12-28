@@ -1,7 +1,7 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.ZayniBaloch/scopekeep",
-  "description": "Governed, project-scoped memory for AI coding agents. Local-first, sealed per project.",
+  "description": "Governed local-first memory shared across AI coding tools, with opt-in sealed mode per repo.",
   "version": "3.0.0-alpha.2",
   "repository": { "url": "https://github.com/ZayniBaloch/persyst", "source": "github" },
   "packages": [
@@ -11,7 +11,8 @@
       "version": "3.0.0-alpha.2",
       "transport": { "type": "stdio" },
       "environmentVariables": [
-        { "name": "SCOPEKEEP_WORKSPACE_ROOT", "description": "Project root that scopes all memory for this server instance", "isRequired": false }
+        { "name": "SCOPEKEEP_WORKSPACE_ROOT", "description": "Project root that scopes project-layer memory for this server instance", "isRequired": false },
+        { "name": "SCOPEKEEP_SEALED", "description": "Set to 1 to force sealed mode (project-only isolation, disables global user layer) or 0 to force shared mode", "isRequired": false }
       ]
     }
   ]

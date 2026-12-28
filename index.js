@@ -90,8 +90,9 @@ const COMMANDS = {
   extract: 'Extract memories from text',
   export: 'Export memories to a JSONL file',
   import: 'Import memories from a JSONL file',
-  'privacy-export': 'Export all records owned by the active workspace',
-  'purge-workspace': 'Purge the active workspace (requires --confirm=<workspace-id>)',
+  'privacy-export': 'Export all records owned by the active workspace (add --include-global in shared mode)',
+  'purge-workspace': 'Purge the active workspace (requires --confirm=<workspace-id>; preserves global layer)',
+  'purge-global': 'Purge the global user preference layer (requires --confirm=global)',
   savings: 'Show token-savings metrics (aliases: roi, metrics)',
   daemon: 'Run the ScopeKeep daemon',
   monitor: 'Monitor a running ScopeKeep server',
@@ -101,7 +102,7 @@ const COMMANDS = {
 };
 
 function printHelp() {
-  console.log('ScopeKeep - governed, project-scoped memory for AI coding tools');
+  console.log('ScopeKeep - governed memory for AI coding tools (shared by default, opt-in sealed mode)');
   console.log('');
   console.log('Usage:');
   console.log('  scopekeep                 Start the MCP server on stdio');
@@ -171,7 +172,7 @@ if (subcommand === 'daemon') {
   // Import memories from a JSONL file
   process.argv.splice(2, 1);
   await import('./bin/import.js');
-} else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace') {
+} else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace' || subcommand === 'purge-global') {
   const { runPrivacyCommand } = await import('./bin/privacy.js');
   await runPrivacyCommand(subcommand);
 } else if (subcommand === 'doctor' || subcommand === 'status') {

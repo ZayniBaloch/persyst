@@ -23,8 +23,182 @@ import { createAttestation } from './attestation.js';
 import { searchCache, LRUCache } from './cache.js';
 import { jaccardSimilarity, logInfo } from './text-utils.js';
 import { compressFact } from './summarizer.js';
+import {
+  applyProjectOverGlobalPrecedence,
+  assertGlobalAllowed,
+  formatMemoryRef,
+  getGlobalStore,
+  resolveWorkspaceMode
+} from './scopes.js';
 
 let lastDataVersion = 0;
+let lastGlobalDataVersion = 0;
+
+function resolveEffectiveScope(requestedScope = 'auto', action = 'search global memories') {
+  const modeInfo = resolveWorkspaceMode();
+  const normalized = String(requestedScope || 'auto').trim().toLowerCase();
+  if (!['auto', 'project', 'global'].includes(normalized)) {
+    throw new Error(`Invalid scope "${requestedScope}". Expected "auto", "project", or "global".`);
+  }
+  if (normalized === 'global' && modeInfo.sealed) {
+    assertGlobalAllowed(action);
+  }
+  const effectiveScope = modeInfo.sealed ? 'project' : normalized;
+  return { modeInfo, effectiveScope };
+}
+
+function searchLayerRRF(store, queryText, queryEmbedding, parsedLimit, {
+  mode = 'rrf',
+  k = 60,
+  namespace = 'shared',
+  asOf = null,
+  applyValidityFilter = true
+}) {
+  const poolSize = Math.max(parsedLimit * 4, 20);
+  const scores = new Map();
+  const bm25Ranks = new Map();
+  const vectorRanks = new Map();
+  const similarities = new Map();
+
+  if (mode === 'rrf' || mode === 'bm25') {
+    const keywordHits = queryText && queryText.trim()
+      ? store.searchKeyword(queryText, poolSize, namespace)
+      : [];
+    keywordHits.forEach((hit, idx) => {
+      const id = Number(hit.id);
+      const rank = idx + 1;
+      bm25Ranks.set(id, rank);
+      scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
+    });
+  }
+
+  if (mode === 'rrf' || mode === 'vector') {
+    const vecHits = store.searchVector(queryEmbedding, poolSize, namespace);
+    vecHits.forEach((hit, idx) => {
+      const id = Number(hit.rowid);
+      const rank = idx + 1;
+      const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
+      vectorRanks.set(id, rank);
+      similarities.set(id, sim);
+      if (mode === 'vector' || sim >= 0.25 || bm25Ranks.has(id)) {
+        scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
+      }
+    });
+  }
+
+  const candidateIds = Array.from(scores.keys()).sort((a, b) => scores.get(b) - scores.get(a));
+  const results = [];
+
+  for (const id of candidateIds) {
+    const row = store.getAnyMemoryById(id);
+    if (!row) continue;
+
+    if (applyValidityFilter) {
+      if (asOf !== null && asOf !== undefined) {
+        const validFrom = Number(row.valid_from || 0);
+        const validUntil = row.valid_until === null ? Infinity : Number(row.valid_until);
+        const assertedAt = Number(row.assertion_time || validFrom);
+        if (!(validFrom <= asOf && asOf < validUntil && assertedAt <= asOf)) continue;
+      } else if (row.valid_until !== null) {
+        continue;
+      }
+    }
+
+    const prov = store.getProvenance(id);
+    results.push({
+      id: row.id,
+      scope: 'global',
+      ref: formatMemoryRef('global', row.id),
+      content: row.content,
+      summary: row.summary || null,
+      importance_score: row.importance_score,
+      created_at: row.created_at,
+      last_accessed: row.last_accessed,
+      valid_from: row.valid_from,
+      valid_until: row.valid_until,
+      similarity: Number((similarities.get(id) ?? 0).toFixed(4)),
+      rrf_score: Number(scores.get(id).toFixed(6)),
+      hybrid_score: Number(scores.get(id).toFixed(6)),
+      bm25_rank: bm25Ranks.get(id) ?? null,
+      vector_rank: vectorRanks.get(id) ?? null,
+      keyword_match: bm25Ranks.has(id),
+      mode,
+      provenance: prov || null
+    });
+
+    if (results.length >= parsedLimit) break;
+  }
+
+  return results;
+}
+
+function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
+  const keywordHits = store.searchKeyword(queryText, parsedLimit * 2, ns);
+  const keywordIds = new Set(keywordHits.map(r => r.id));
+
+  const vecHits = store.searchVector(queryEmbedding, parsedLimit * 2, ns);
+  const semanticResults = vecHits.map(r => ({
+    id: Number(r.rowid),
+    distance: r.distance,
+    similarity: Math.max(0, 1 - (r.distance * r.distance) / 2)
+  }));
+
+  const combined = semanticResults
+    .map(r => {
+      const isKeywordMatch = keywordIds.has(r.id);
+      return {
+        id: r.id,
+        similarity: r.similarity,
+        hybrid_score: r.similarity + (isKeywordMatch ? 0.2 : 0),
+        keyword_match: isKeywordMatch
+      };
+    })
+    .filter(r => r.keyword_match || r.similarity >= 0.30);
+
+  const semanticIds = new Set(semanticResults.map(r => r.id));
+  for (const id of keywordIds) {
+    if (!semanticIds.has(id)) {
+      combined.push({ id, similarity: 0, hybrid_score: 0.2, keyword_match: true });
+    }
+  }
+
+  const finalResults = combined
+    .map(r => {
+      const memory = store.getMemoryById(r.id, ns);
+      if (!memory) return null;
+      store.boostMemory(r.id);
+
+      let reputationScore = 1.0;
+      let reputationWarning = false;
+      const prov = memory.provenance;
+      if (prov && prov.source_type === 'agent' && prov.source_id) {
+        reputationScore = store.getReputationScore(prov.source_id);
+        if (reputationScore < 0.5) reputationWarning = true;
+      }
+
+      const finalScore = r.hybrid_score * reputationScore;
+      return {
+        id: memory.id,
+        scope: 'global',
+        ref: formatMemoryRef('global', memory.id),
+        content: memory.content,
+        summary: memory.summary || memory.content,
+        importance_score: memory.importance_score,
+        created_at: memory.created_at,
+        last_accessed: memory.last_accessed,
+        similarity: Math.round(r.similarity * 10000) / 10000,
+        hybrid_score: Math.round(finalScore * 10000) / 10000,
+        keyword_match: r.keyword_match,
+        reputation_warning: reputationWarning,
+        provenance: prov
+      };
+    })
+    .filter(Boolean);
+
+  finalResults.sort((a, b) => parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score));
+  const pruned = pruneRedundantHits(finalResults, 0.70);
+  return applyMMR(pruned, parsedLimit);
+}
 
 /**
  * Search memories using both keyword and semantic strategies.
@@ -50,86 +224,125 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
     applyValidityFilter = true,
     agentId = null,
     sessionId = null,
-    skipAttestation = false
+    skipAttestation = false,
+    scope = 'auto'
   } = options;
 
+  const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'search global memories');
   const parsedLimit = Math.max(1, Math.floor(limit));
   const poolSize = Math.max(parsedLimit * 4, 20);
-  const scores = new Map();
-  const bm25Ranks = new Map();
-  const vectorRanks = new Map();
-  const similarities = new Map();
+  const queryEmbedding = (mode === 'rrf' || mode === 'vector')
+    ? await generateEmbedding(queryText || '')
+    : null;
 
-  if (mode === 'rrf' || mode === 'bm25') {
-    const keywordHits = queryText && queryText.trim()
-      ? searchKeyword(queryText, poolSize, namespace)
-      : [];
-    keywordHits.forEach((hit, idx) => {
-      const id = Number(hit.id);
-      const rank = idx + 1;
-      bm25Ranks.set(id, rank);
-      scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
-    });
-  }
+  let projectResults = [];
+  if (effectiveScope === 'project' || effectiveScope === 'auto') {
+    const scores = new Map();
+    const bm25Ranks = new Map();
+    const vectorRanks = new Map();
+    const similarities = new Map();
 
-  if (mode === 'rrf' || mode === 'vector') {
-    const queryEmbedding = await generateEmbedding(queryText || '');
-    const vecHits = searchVector(queryEmbedding, poolSize, namespace);
-    vecHits.forEach((hit, idx) => {
-      const id = Number(hit.rowid);
-      const rank = idx + 1;
-      const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-      vectorRanks.set(id, rank);
-      similarities.set(id, sim);
-      if (mode === 'vector' || sim >= 0.25 || bm25Ranks.has(id)) {
+    if (mode === 'rrf' || mode === 'bm25') {
+      const keywordHits = queryText && queryText.trim()
+        ? searchKeyword(queryText, poolSize, namespace)
+        : [];
+      keywordHits.forEach((hit, idx) => {
+        const id = Number(hit.id);
+        const rank = idx + 1;
+        bm25Ranks.set(id, rank);
         scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
-      }
-    });
-  }
-
-  const candidateIds = Array.from(scores.keys()).sort((a, b) => scores.get(b) - scores.get(a));
-  const results = [];
-
-  for (const id of candidateIds) {
-    const row = db.prepare('SELECT * FROM memories WHERE id = ? AND workspace_id = ?').get(id, WORKSPACE_ID);
-    if (!row) continue;
-
-    if (applyValidityFilter) {
-      if (asOf !== null && asOf !== undefined) {
-        const validFrom = Number(row.valid_from || 0);
-        const validUntil = row.valid_until === null ? Infinity : Number(row.valid_until);
-        const assertedAt = Number(row.assertion_time || validFrom);
-        if (!(validFrom <= asOf && asOf < validUntil && assertedAt <= asOf)) continue;
-      } else if (row.valid_until !== null) {
-        continue;
-      }
+      });
     }
 
-    const prov = getProvenance(id);
-    results.push({
-      id: row.id,
-      content: row.content,
-      summary: row.summary || null,
-      importance_score: row.importance_score,
-      created_at: row.created_at,
-      last_accessed: row.last_accessed,
-      valid_from: row.valid_from,
-      valid_until: row.valid_until,
-      similarity: Number((similarities.get(id) ?? 0).toFixed(4)),
-      rrf_score: Number(scores.get(id).toFixed(6)),
-      hybrid_score: Number(scores.get(id).toFixed(6)),
-      bm25_rank: bm25Ranks.get(id) ?? null,
-      vector_rank: vectorRanks.get(id) ?? null,
-      keyword_match: bm25Ranks.has(id),
-      mode,
-      provenance: prov || null
-    });
+    if (mode === 'rrf' || mode === 'vector') {
+      const vecHits = searchVector(queryEmbedding, poolSize, namespace);
+      vecHits.forEach((hit, idx) => {
+        const id = Number(hit.rowid);
+        const rank = idx + 1;
+        const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
+        vectorRanks.set(id, rank);
+        similarities.set(id, sim);
+        if (mode === 'vector' || sim >= 0.25 || bm25Ranks.has(id)) {
+          scores.set(id, (scores.get(id) || 0) + 1 / (k + rank));
+        }
+      });
+    }
 
-    if (results.length >= parsedLimit) break;
+    const candidateIds = Array.from(scores.keys()).sort((a, b) => scores.get(b) - scores.get(a));
+    for (const id of candidateIds) {
+      const row = db.prepare('SELECT * FROM memories WHERE id = ? AND workspace_id = ?').get(id, WORKSPACE_ID);
+      if (!row) continue;
+
+      if (applyValidityFilter) {
+        if (asOf !== null && asOf !== undefined) {
+          const validFrom = Number(row.valid_from || 0);
+          const validUntil = row.valid_until === null ? Infinity : Number(row.valid_until);
+          const assertedAt = Number(row.assertion_time || validFrom);
+          if (!(validFrom <= asOf && asOf < validUntil && assertedAt <= asOf)) continue;
+        } else if (row.valid_until !== null) {
+          continue;
+        }
+      }
+
+      const prov = getProvenance(id);
+      projectResults.push({
+        id: row.id,
+        scope: 'project',
+        ref: formatMemoryRef('project', row.id),
+        content: row.content,
+        summary: row.summary || null,
+        importance_score: row.importance_score,
+        created_at: row.created_at,
+        last_accessed: row.last_accessed,
+        valid_from: row.valid_from,
+        valid_until: row.valid_until,
+        similarity: Number((similarities.get(id) ?? 0).toFixed(4)),
+        rrf_score: Number(scores.get(id).toFixed(6)),
+        hybrid_score: Number(scores.get(id).toFixed(6)),
+        bm25_rank: bm25Ranks.get(id) ?? null,
+        vector_rank: vectorRanks.get(id) ?? null,
+        keyword_match: bm25Ranks.has(id),
+        mode,
+        provenance: prov || null
+      });
+
+      if (projectResults.length >= parsedLimit) break;
+    }
   }
 
+  let globalResults = [];
+  if (effectiveScope === 'global' || effectiveScope === 'auto') {
+    const globalStore = getGlobalStore({ createIfMissing: false });
+    if (globalStore) {
+      globalResults = searchLayerRRF(globalStore, queryText, queryEmbedding, parsedLimit, {
+        mode, k, namespace, asOf, applyValidityFilter
+      });
+    }
+  }
+
+  let results;
+  let overriddenGlobal = [];
+  if (effectiveScope === 'global') {
+    results = globalResults.slice(0, parsedLimit);
+  } else if (effectiveScope === 'project' || globalResults.length === 0) {
+    results = projectResults.slice(0, parsedLimit);
+  } else {
+    const precedence = applyProjectOverGlobalPrecedence(projectResults, globalResults);
+    overriddenGlobal = precedence.overriddenGlobal;
+    results = [...projectResults, ...precedence.activeGlobal]
+      .sort((a, b) => {
+        const diff = (b.rrf_score ?? 0) - (a.rrf_score ?? 0);
+        if (Math.abs(diff) > 1e-6) return diff;
+        return a.scope === 'project' && b.scope !== 'project' ? -1 : 1;
+      })
+      .slice(0, parsedLimit);
+  }
+
+  results.mode = modeInfo.mode;
+  results.overridden_global = overriddenGlobal;
+
   if (!skipAttestation) {
-    results.attestation = createAttestation(queryText, results, agentId, sessionId);
+    results.attestation = createAttestation(queryText, results, agentId, sessionId, { mode: modeInfo.mode });
   } else {
     results.attestation = null;
   }
@@ -137,10 +350,11 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
   return results;
 }
 
-export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false) {
+export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false, scope = 'auto') {
   if (typeof limit !== 'number' || isNaN(limit) || limit <= 0) {
     throw new Error('Limit must be a positive integer.');
   }
+  const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'search global memories');
   const parsedLimit = Math.floor(limit);
   const ns = namespace || 'shared';
 
@@ -151,117 +365,146 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
       searchCache.invalidate();
       lastDataVersion = currentDataVersion;
     }
-  } catch (_) {
-    // Fallback if pragma fails
+  } catch (_) {}
+
+  const globalStore = (effectiveScope === 'global' || effectiveScope === 'auto')
+    ? getGlobalStore({ createIfMissing: false })
+    : null;
+
+  if (globalStore) {
+    const gv = globalStore.getDataVersion();
+    if (gv !== lastGlobalDataVersion) {
+      searchCache.invalidate();
+      lastGlobalDataVersion = gv;
+    }
   }
 
   // --- Check LRU cache first (Feature 1) ---
-  // Include namespace in cache key to prevent cross-namespace cache hits
-  const cacheKey = LRUCache.key(`${ns}:${queryText}`, parsedLimit);
+  // Include mode, scope, and namespace in cache key to prevent cross-layer/cross-namespace cache hits
+  const cacheKey = LRUCache.key(`${modeInfo.mode}:${effectiveScope}:${ns}:${queryText}`, parsedLimit);
   const cached = searchCache.get(cacheKey);
   if (cached) {
     logInfo(`[scopekeep-cache] Cache HIT for query: "${queryText.slice(0, 50)}..."`);
     return cached;
   }
 
-  // --- Step 1: Keyword search (fast, exact matches) ---
-  const keywordHits = searchKeyword(queryText, parsedLimit * 2, ns);
-  const keywordIds = new Set(keywordHits.map(r => r.id));
-
-  // --- Step 2: Semantic search (meaning-based) ---
   const queryEmbedding = await generateEmbedding(queryText);
-  const vecHits = searchVector(queryEmbedding, parsedLimit * 2, ns);
 
-  const semanticResults = vecHits.map(r => ({
-    id: Number(r.rowid),
-    distance: r.distance,
-    // Convert L2 distance to 0-1 similarity score
-    similarity: Math.max(0, 1 - (r.distance * r.distance) / 2)
-  }));
+  let projectResults = [];
+  if (effectiveScope === 'project' || effectiveScope === 'auto') {
+    // --- Step 1: Keyword search (fast, exact matches) ---
+    const keywordHits = searchKeyword(queryText, parsedLimit * 2, ns);
+    const keywordIds = new Set(keywordHits.map(r => r.id));
 
-  // --- Step 3: Merge results with keyword boost ---
-  const combined = semanticResults
-    .map(r => {
-      const isKeywordMatch = keywordIds.has(r.id);
-      return {
-        id: r.id,
-        similarity: r.similarity,
-        hybrid_score: r.similarity + (isKeywordMatch ? 0.2 : 0),
-        keyword_match: isKeywordMatch
-      };
-    })
-    // Filter out low similarity semantic matches if they have no keyword match (threshold 0.30)
-    .filter(r => r.keyword_match || r.similarity >= 0.30);
+    // --- Step 2: Semantic search (meaning-based) ---
+    const vecHits = searchVector(queryEmbedding, parsedLimit * 2, ns);
 
-  // Add keyword-only hits that semantic search missed
-  const semanticIds = new Set(semanticResults.map(r => r.id));
-  for (const id of keywordIds) {
-    if (!semanticIds.has(id)) {
-      combined.push({
-        id,
-        similarity: 0,
-        hybrid_score: 0.2,  // Keyword-only base score
-        keyword_match: true
-      });
+    const semanticResults = vecHits.map(r => ({
+      id: Number(r.rowid),
+      distance: r.distance,
+      similarity: Math.max(0, 1 - (r.distance * r.distance) / 2)
+    }));
+
+    // --- Step 3: Merge results with keyword boost ---
+    const combined = semanticResults
+      .map(r => {
+        const isKeywordMatch = keywordIds.has(r.id);
+        return {
+          id: r.id,
+          similarity: r.similarity,
+          hybrid_score: r.similarity + (isKeywordMatch ? 0.2 : 0),
+          keyword_match: isKeywordMatch
+        };
+      })
+      .filter(r => r.keyword_match || r.similarity >= 0.30);
+
+    const semanticIds = new Set(semanticResults.map(r => r.id));
+    for (const id of keywordIds) {
+      if (!semanticIds.has(id)) {
+        combined.push({
+          id,
+          similarity: 0,
+          hybrid_score: 0.2,
+          keyword_match: true
+        });
+      }
     }
-  }
 
-  // --- Step 4: Fetch full details, apply namespace filter, reputation adjust, sort and return top N ---
-  const finalResults = combined
-    .map(r => {
-      // Use namespace-aware getMemoryById to filter by agent namespace
-      const memory = getMemoryById(r.id, ns);
-      if (!memory) return null; // Memory was archived, deleted, or not in namespace
+    // --- Step 4: Fetch full details, apply namespace filter, reputation adjust ---
+    const finalResults = combined
+      .map(r => {
+        const memory = getMemoryById(r.id, ns);
+        if (!memory) return null;
 
-      // Boost memory access metrics
-      boostMemory(r.id);
+        boostMemory(r.id);
 
-      // Fetch reputation stats for weighting
-      let reputationScore = 1.0;
-      let reputationWarning = false;
-      const prov = memory.provenance;
-      if (prov && prov.source_type === 'agent' && prov.source_id) {
-        const agentRow = stmts.getReputationScore.get(prov.source_id, WORKSPACE_ID);
-        if (agentRow) {
-          reputationScore = agentRow.reputation_score;
-          if (reputationScore < 0.5) {
-            reputationWarning = true;
+        let reputationScore = 1.0;
+        let reputationWarning = false;
+        const prov = memory.provenance;
+        if (prov && prov.source_type === 'agent' && prov.source_id) {
+          const agentRow = stmts.getReputationScore.get(prov.source_id, WORKSPACE_ID);
+          if (agentRow) {
+            reputationScore = agentRow.reputation_score;
+            if (reputationScore < 0.5) {
+              reputationWarning = true;
+            }
           }
         }
-      }
 
-      // Final score formula: base_score * agent_reputation
-      const finalScore = r.hybrid_score * reputationScore;
+        const finalScore = r.hybrid_score * reputationScore;
 
-      return {
-        id: memory.id,
-        content: memory.content,
-        summary: memory.summary || memory.content,
-        importance_score: memory.importance_score,
-        created_at: memory.created_at,
-        last_accessed: memory.last_accessed,
-        similarity: Math.round(r.similarity * 10000) / 10000,
-        hybrid_score: Math.round(finalScore * 10000) / 10000,
-        keyword_match: r.keyword_match,
-        reputation_warning: reputationWarning,
-        provenance: prov
-      };
-    })
-    .filter(Boolean);
+        return {
+          id: memory.id,
+          scope: 'project',
+          ref: formatMemoryRef('project', memory.id),
+          content: memory.content,
+          summary: memory.summary || memory.content,
+          importance_score: memory.importance_score,
+          created_at: memory.created_at,
+          last_accessed: memory.last_accessed,
+          similarity: Math.round(r.similarity * 10000) / 10000,
+          hybrid_score: Math.round(finalScore * 10000) / 10000,
+          keyword_match: r.keyword_match,
+          reputation_warning: reputationWarning,
+          provenance: prov
+        };
+      })
+      .filter(Boolean);
 
-  // Sort by final score descending
-  finalResults.sort((a, b) => parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score));
+    finalResults.sort((a, b) => parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score));
+    const prunedResults = pruneRedundantHits(finalResults, 0.70);
+    projectResults = applyMMR(prunedResults, parsedLimit);
+  }
 
-  // --- Step 4.5: Query-Time Distinct Semantic Pruning ---
-  const prunedResults = pruneRedundantHits(finalResults, 0.70);
+  let globalResults = [];
+  if (globalStore && (effectiveScope === 'global' || effectiveScope === 'auto')) {
+    globalResults = searchGlobalHybrid(globalStore, queryText, queryEmbedding, parsedLimit, ns);
+  }
 
-  // --- Step 5: Apply MMR for diverse retrieval (Feature 3) ---
-  const mmrResults = applyMMR(prunedResults, parsedLimit);
+  let mmrResults;
+  let overriddenGlobal = [];
+  if (effectiveScope === 'global') {
+    mmrResults = globalResults;
+  } else if (effectiveScope === 'project' || globalResults.length === 0) {
+    mmrResults = projectResults;
+  } else {
+    const precedence = applyProjectOverGlobalPrecedence(projectResults, globalResults);
+    overriddenGlobal = precedence.overriddenGlobal;
+    const merged = [...projectResults, ...precedence.activeGlobal].sort((a, b) => {
+      const diff = parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score);
+      if (Math.abs(diff) > 1e-6) return diff;
+      return a.scope === 'project' && b.scope !== 'project' ? -1 : 1;
+    });
+    mmrResults = applyMMR(merged, parsedLimit);
+  }
+
+  mmrResults.mode = modeInfo.mode;
+  mmrResults.overridden_global = overriddenGlobal;
 
   // Generate cryptographic attestation for audit trails (skip if called internally)
   let attestation = null;
   if (!skipAttestation) {
-    attestation = createAttestation(queryText, mmrResults, agentId, sessionId);
+    attestation = createAttestation(queryText, mmrResults, agentId, sessionId, { mode: modeInfo.mode });
     mmrResults.attestation = attestation;
   }
 
@@ -365,7 +608,9 @@ function applyMMR(candidates, limit, lambda = 0.7) {
  * @param {string|null} agentId - Querying agent identifier
  * @param {string|null} sessionId - Current session ID
  */
-export async function getOptimizedContext(queryText, maxTokens, agentId = null, sessionId = null, namespace = null, intentParam = null) {
+export async function getOptimizedContext(queryText, maxTokens, agentId = null, sessionId = null, namespace = null, intentParam = null, scope = 'auto') {
+  const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'read global context');
+
   // Classify intent and urgency early to adjust token budget dynamically
   const { intent, urgency } = classifyIntentAndUrgency(queryText, intentParam);
   let targetMaxTokens = maxTokens;
@@ -373,165 +618,194 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     targetMaxTokens = Math.min(maxTokens, 1500);
   }
 
-  // Extract entities mentioned in the query text to seed the graph search directly
-  const entities = getAllEntities(100);
-  const matchedEntityIds = new Set();
-  for (const ent of entities) {
-    const entNameLower = ent.name.toLowerCase();
-    if (queryText.toLowerCase().includes(entNameLower)) {
-      matchedEntityIds.add(ent.id);
-    }
-  }
+  const projectCandidates = new Map();
+  const globalCandidates = new Map();
 
-  // 1. Run hybrid search to fetch top 20 memories as seeds (skip attestation to avoid double-write)
-  const searchHits = await searchHybrid(queryText, 20, agentId, sessionId, namespace, true);
-  const candidates = new Map();
-
-  for (const hit of searchHits) {
-    candidates.set(hit.id, {
-      id: hit.id,
-      content: hit.content,
-      summary: hit.summary || compressFact(hit.content),
-      importance_score: hit.importance_score,
-      created_at: hit.created_at,
-      last_accessed: hit.last_accessed,
-      score: parseFloat(hit.hybrid_score),
-      provenance: hit.provenance,
-      source: 'search'
-    });
-  }
-
-  // 2. Perform Graph Hop (multi-hop traversal) globally
-  const hopQueue = [];
-  const visitedNodes = new Set(); // Stores "type:id" keys
-
-  // Seed with matched entities from query text
-  for (const entId of matchedEntityIds) {
-    const key = `entity:${entId}`;
-    if (!visitedNodes.has(key)) {
-      visitedNodes.add(key);
-      hopQueue.push({ id: entId, type: 'entity', depth: 0 });
-    }
-  }
-
-  // Seed with search hit memories
-  for (const hit of searchHits) {
-    const key = `memory:${hit.id}`;
-    if (!visitedNodes.has(key)) {
-      visitedNodes.add(key);
-      hopQueue.push({ id: hit.id, type: 'memory', depth: 0 });
-    }
-  }
-
-  // BFS to traverse memories and entities uniformly up to depth 6
-  while (hopQueue.length > 0) {
-    const { id, type, depth } = hopQueue.shift();
-    if (depth >= 6) continue;
-
-    // --- 2a. Explicit Graph Edges (from edges table) ---
-    const connectedEdges = stmts.getEdgesBySourceAndType.all(WORKSPACE_ID, id, type, id, type);
-
-    for (const edge of connectedEdges) {
-      let nextId, nextType;
-      if (edge.source_id === id && edge.source_type === type) {
-        nextId = edge.target_id;
-        nextType = edge.target_type;
-      } else {
-        nextId = edge.source_id;
-        nextType = edge.source_type;
+  if (effectiveScope === 'project' || effectiveScope === 'auto') {
+    // Extract entities mentioned in the query text to seed the graph search directly
+    const entities = getAllEntities(100);
+    const matchedEntityIds = new Set();
+    for (const ent of entities) {
+      const entNameLower = ent.name.toLowerCase();
+      if (queryText.toLowerCase().includes(entNameLower)) {
+        matchedEntityIds.add(ent.id);
       }
+    }
 
-      const key = `${nextType}:${nextId}`;
+    // 1. Run project hybrid search to fetch top 20 memories as seeds
+    const searchHits = await searchHybrid(queryText, 20, agentId, sessionId, namespace, true, 'project');
+
+    for (const hit of searchHits) {
+      projectCandidates.set(hit.id, {
+        id: hit.id,
+        scope: 'project',
+        ref: formatMemoryRef('project', hit.id),
+        content: hit.content,
+        summary: hit.summary || compressFact(hit.content),
+        importance_score: hit.importance_score,
+        created_at: hit.created_at,
+        last_accessed: hit.last_accessed,
+        score: parseFloat(hit.hybrid_score),
+        provenance: hit.provenance,
+        source: 'search'
+      });
+    }
+
+    // 2. Perform Graph Hop (multi-hop traversal) inside project DB
+    const hopQueue = [];
+    const visitedNodes = new Set();
+
+    for (const entId of matchedEntityIds) {
+      const key = `entity:${entId}`;
       if (!visitedNodes.has(key)) {
         visitedNodes.add(key);
-        hopQueue.push({ id: nextId, type: nextType, depth: depth + 1 });
+        hopQueue.push({ id: entId, type: 'entity', depth: 0 });
       }
     }
 
-    // --- 2b. Implicit Name-Based Edges (for robustness when explicit edges are missing) ---
-    if (type === 'memory') {
-      const memoryRow = stmts.getMemoryContentById.get(id, WORKSPACE_ID);
-      if (memoryRow && memoryRow.content) {
-        const contentLower = memoryRow.content.toLowerCase();
-        for (const ent of entities) {
-          if (contentLower.includes(ent.name.toLowerCase())) {
-            const nextKey = `entity:${ent.id}`;
+    for (const hit of searchHits) {
+      const key = `memory:${hit.id}`;
+      if (!visitedNodes.has(key)) {
+        visitedNodes.add(key);
+        hopQueue.push({ id: hit.id, type: 'memory', depth: 0 });
+      }
+    }
+
+    while (hopQueue.length > 0) {
+      const { id, type, depth } = hopQueue.shift();
+      if (depth >= 6) continue;
+
+      const connectedEdges = stmts.getEdgesBySourceAndType.all(WORKSPACE_ID, id, type, id, type);
+      for (const edge of connectedEdges) {
+        let nextId, nextType;
+        if (edge.source_id === id && edge.source_type === type) {
+          nextId = edge.target_id;
+          nextType = edge.target_type;
+        } else {
+          nextId = edge.source_id;
+          nextType = edge.source_type;
+        }
+        const key = `${nextType}:${nextId}`;
+        if (!visitedNodes.has(key)) {
+          visitedNodes.add(key);
+          hopQueue.push({ id: nextId, type: nextType, depth: depth + 1 });
+        }
+      }
+
+      if (type === 'memory') {
+        const memoryRow = stmts.getMemoryContentById.get(id, WORKSPACE_ID);
+        if (memoryRow && memoryRow.content) {
+          const contentLower = memoryRow.content.toLowerCase();
+          for (const ent of entities) {
+            if (contentLower.includes(ent.name.toLowerCase())) {
+              const nextKey = `entity:${ent.id}`;
+              if (!visitedNodes.has(nextKey)) {
+                visitedNodes.add(nextKey);
+                hopQueue.push({ id: ent.id, type: 'entity', depth: depth + 1 });
+              }
+            }
+          }
+        }
+      } else if (type === 'entity') {
+        const ent = entities.find(e => e.id === id);
+        if (ent && ent.name) {
+          const matchingMemories = stmts.getMemoryLikeContent.all(`%${ent.name}%`, WORKSPACE_ID);
+          for (const row of matchingMemories) {
+            const nextKey = `memory:${row.id}`;
             if (!visitedNodes.has(nextKey)) {
               visitedNodes.add(nextKey);
-              hopQueue.push({ id: ent.id, type: 'entity', depth: depth + 1 });
+              hopQueue.push({ id: row.id, type: 'memory', depth: depth + 1 });
             }
           }
         }
       }
-    } else if (type === 'entity') {
-      const ent = entities.find(e => e.id === id);
-      if (ent && ent.name) {
-        const matchingMemories = stmts.getMemoryLikeContent.all(`%${ent.name}%`, WORKSPACE_ID);
-        for (const row of matchingMemories) {
-          const nextKey = `memory:${row.id}`;
-          if (!visitedNodes.has(nextKey)) {
-            visitedNodes.add(nextKey);
-            hopQueue.push({ id: row.id, type: 'memory', depth: depth + 1 });
-          }
+    }
+
+    for (const key of visitedNodes) {
+      const [type, idStr] = key.split(':');
+      if (type === 'memory') {
+        const memId = Number(idStr);
+        if (projectCandidates.has(memId)) continue;
+        const other = getMemoryById(memId, namespace);
+        if (!other) continue;
+        let baseScore = 0.4;
+        if (searchHits.length > 0) {
+          const maxSearchScore = Math.max(...searchHits.map(h => parseFloat(h.hybrid_score)));
+          baseScore = maxSearchScore * 0.5;
         }
+        const otherProv = getProvenance(memId);
+        projectCandidates.set(memId, {
+          id: other.id,
+          scope: 'project',
+          ref: formatMemoryRef('project', other.id),
+          content: other.content,
+          summary: other.summary || compressFact(other.content),
+          importance_score: other.importance_score,
+          created_at: other.created_at,
+          last_accessed: other.last_accessed,
+          score: baseScore,
+          provenance: otherProv,
+          source: 'hop'
+        });
       }
     }
   }
 
-  // Now collect all hopped memories from the visited nodes
-  for (const key of visitedNodes) {
-    const [type, idStr] = key.split(':');
-    if (type === 'memory') {
-      const memId = Number(idStr);
-      if (candidates.has(memId)) continue; // Keep search hit info
-
-      // Check namespace filter if present
-      const other = getMemoryById(memId, namespace);
-      if (!other) continue;
-
-      let baseScore = 0.4;
-      if (searchHits.length > 0) {
-        const maxSearchScore = Math.max(...searchHits.map(h => parseFloat(h.hybrid_score)));
-        baseScore = maxSearchScore * 0.5;
+  // Global layer candidates (only in shared mode when global store exists)
+  if (effectiveScope === 'global' || effectiveScope === 'auto') {
+    const globalStore = getGlobalStore({ createIfMissing: false });
+    if (globalStore) {
+      const globalHits = await searchHybrid(queryText, 20, agentId, sessionId, namespace, true, 'global');
+      for (const hit of globalHits) {
+        globalCandidates.set(hit.id, {
+          id: hit.id,
+          scope: 'global',
+          ref: formatMemoryRef('global', hit.id),
+          content: hit.content,
+          summary: hit.summary || compressFact(hit.content),
+          importance_score: hit.importance_score,
+          created_at: hit.created_at,
+          last_accessed: hit.last_accessed,
+          score: parseFloat(hit.hybrid_score),
+          provenance: hit.provenance,
+          source: 'search'
+        });
       }
-
-      const otherProv = getProvenance(memId);
-      candidates.set(memId, {
-        id: other.id,
-        content: other.content,
-        summary: other.summary || compressFact(other.content),
-        importance_score: other.importance_score,
-        created_at: other.created_at,
-        last_accessed: other.last_accessed,
-        score: baseScore,
-        provenance: otherProv,
-        source: 'hop'
-      });
     }
   }
+
+  // Project wins over conflicting global items
+  const projectList = Array.from(projectCandidates.values());
+  const globalList = Array.from(globalCandidates.values());
+  const { activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectList, globalList);
 
   // 3. Apply Scoring Adjustments
   const now = Math.floor(Date.now() / 1000);
-  const list = Array.from(candidates.values());
+  const list = [...projectList, ...activeGlobal];
 
   for (const c of list) {
-    // 3a. Temporal decay: score *= exp(-0.01 * hours_since_accessed)
     const hours = Math.max(0, (now - c.last_accessed) / 3600);
     c.score *= Math.exp(-0.01 * hours);
 
-    // 3b. Agent reputation weighting
     let reputationScore = 1.0;
     if (c.provenance && c.provenance.source_type === 'agent' && c.provenance.source_id) {
-      const agentRow = db.prepare('SELECT reputation_score FROM agent_stats WHERE agent_id = ?').get(c.provenance.source_id);
-      if (agentRow) {
-        reputationScore = agentRow.reputation_score;
+      if (c.scope === 'global') {
+        const gs = getGlobalStore({ createIfMissing: false });
+        if (gs) reputationScore = gs.getReputationScore(c.provenance.source_id);
+      } else {
+        const agentRow = db.prepare('SELECT reputation_score FROM agent_stats WHERE agent_id = ?').get(c.provenance.source_id);
+        if (agentRow) reputationScore = agentRow.reputation_score;
       }
     }
     c.score *= reputationScore;
   }
 
-  // 4. Sort candidates
-  list.sort((a, b) => b.score - a.score);
+  // 4. Sort candidates (project preferred on ties)
+  list.sort((a, b) => {
+    const diff = b.score - a.score;
+    if (Math.abs(diff) > 1e-6) return diff;
+    return a.scope === 'project' && b.scope !== 'project' ? -1 : 1;
+  });
 
   // 5. Compress context to fit maxTokens with on-the-fly diversity check & summary fallback
   let currentTokens = 0;
@@ -539,7 +813,6 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
   const accepted = [];
 
   for (const c of list) {
-    // Skip if too similar to any already accepted memory to prevent redundant context bloat
     let isRedundant = false;
     for (const acc of accepted) {
       const sim = jaccardSimilarity(c.content, acc.content);
@@ -550,17 +823,15 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     }
     if (isRedundant) continue;
 
-    // Heuristic: ~4 characters per token + format headers (~3 tokens for compact format)
-    const fullTokens = Math.max(1, Math.ceil(c.content.length / 4) + 3);
+    const fullTokens = Math.max(1, Math.ceil(c.content.length / 4) + 4);
     if (currentTokens + fullTokens <= targetMaxTokens) {
       currentTokens += fullTokens;
       accepted.push({ ...c, rendered_text: c.content, compressed: false });
       continue;
     }
 
-    // Fall back to dense summary when remaining budget is tight so high-signal facts aren't dropped
     const dense = c.summary || compressFact(c.content);
-    const denseTokens = Math.max(1, Math.ceil(dense.length / 4) + 3);
+    const denseTokens = Math.max(1, Math.ceil(dense.length / 4) + 4);
     if (dense && dense.length < c.content.length && currentTokens + denseTokens <= targetMaxTokens) {
       currentTokens += denseTokens;
       compressedUsed += 1;
@@ -570,7 +841,7 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
 
   const suggested_actions = generateSuggestedActions(accepted, intent, urgency);
 
-  // 6. Format compact LLM injection context string
+  // 6. Format compact LLM injection context string with scope labels
   let context = `=== MEMORY CONTEXT [Intent: ${intent} | Urgency: ${urgency}] ===\n`;
 
   if (suggested_actions.length > 0) {
@@ -585,7 +856,8 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     context += 'No relevant memories retrieved.\n';
   } else {
     for (const a of accepted) {
-      context += `#${a.id}: ${a.rendered_text || a.content}\n`;
+      const scopeTag = a.scope ? `[${a.scope}] ` : '';
+      context += `${scopeTag}#${a.id}: ${a.rendered_text || a.content}\n`;
     }
   }
   context += '=== END ===';
@@ -593,12 +865,14 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
   // Bug 8 fix: Skip attestation when no results to avoid audit noise
   let attestation = null;
   if (accepted.length > 0) {
-    attestation = createAttestation(queryText, accepted, agentId, sessionId);
+    attestation = createAttestation(queryText, accepted, agentId, sessionId, { mode: modeInfo.mode });
   }
 
   return {
     context,
     memories: accepted,
+    overridden_global: overriddenGlobal,
+    mode: modeInfo.mode,
     attestation,
     intent,
     urgency,
@@ -660,62 +934,100 @@ function checkRelationship(a, b) {
  * Performs memory consolidation by merging highly similar memories.
  * Bug 6 fix: DB mutations are wrapped in a transaction for atomicity.
  */
-export async function consolidateMemories(namespace = null) {
+export async function consolidateMemories(namespace = null, scope = 'auto') {
   if (namespace === 'all') throw new Error('Cross-workspace consolidation is disabled.');
-  const access = new Set(['shared']);
-  if (process.env.PERSYST_PROJECT) access.add(process.env.PERSYST_PROJECT.toLowerCase());
-  if (namespace) String(namespace).split(',').forEach(value => access.add(value.trim().toLowerCase()));
-  const allowed = Array.from(access).filter(Boolean);
-  const placeholders = allowed.map(() => '?').join(',');
-  const activeMemories = db.prepare(`
-    SELECT * FROM memories
-    WHERE workspace_id = ? AND valid_until IS NULL AND namespace IN (${placeholders})
-  `).all(WORKSPACE_ID, ...allowed);
+  const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'consolidate global memories');
 
-  // Consolidation is review-only. Retrieval heuristics may suggest merges, but
-  // only an explicit update/delete operation is allowed to change durable facts.
   const proposals = [];
-  const proposalVisited = new Set();
-  for (const memory of activeMemories) {
-    if (proposalVisited.has(memory.id)) continue;
-    const embedding = stmts.getVecByRowId.get(memory.id);
-    if (!embedding) continue;
+  if (effectiveScope === 'project' || effectiveScope === 'auto') {
+    const access = new Set(['shared']);
+    const configuredProject = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT;
+    if (configuredProject) access.add(configuredProject.toLowerCase());
+    if (namespace) String(namespace).split(',').forEach(value => access.add(value.trim().toLowerCase()));
+    const allowed = Array.from(access).filter(Boolean);
+    const placeholders = allowed.map(() => '?').join(',');
+    const activeMemories = db.prepare(`
+      SELECT * FROM memories
+      WHERE workspace_id = ? AND valid_until IS NULL AND namespace IN (${placeholders})
+    `).all(WORKSPACE_ID, ...allowed);
 
-    const candidates = [];
-    for (const hit of stmts.consolidateVecSearch.all(embedding.embedding)) {
-      const candidateId = Number(hit.id);
-      if (candidateId === memory.id || proposalVisited.has(candidateId)) continue;
-      const similarity = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-      if (similarity <= 0.80) continue;
-      const candidate = stmts.getMemoryByIdRaw.get(candidateId, WORKSPACE_ID);
-      if (!candidate || !allowed.includes(candidate.namespace)) continue;
-      const relationship = checkRelationship(memory.content, candidate.content);
-      if (relationship.type === 'different') continue;
-      candidates.push({
-        id: candidate.id,
-        content: candidate.content,
-        similarity: Math.round(similarity * 10000) / 10000,
-        relationship
-      });
-    }
+    const proposalVisited = new Set();
+    for (const memory of activeMemories) {
+      if (proposalVisited.has(memory.id)) continue;
+      const embedding = stmts.getVecByRowId.get(memory.id);
+      if (!embedding) continue;
 
-    if (candidates.length > 0) {
-      proposalVisited.add(memory.id);
-      candidates.forEach(candidate => proposalVisited.add(candidate.id));
-      proposals.push({
-        canonical_candidate: { id: memory.id, content: memory.content },
-        related_candidates: candidates,
-        status: 'review_required'
-      });
+      const candidates = [];
+      for (const hit of stmts.consolidateVecSearch.all(embedding.embedding)) {
+        const candidateId = Number(hit.id);
+        if (candidateId === memory.id || proposalVisited.has(candidateId)) continue;
+        const similarity = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
+        if (similarity <= 0.80) continue;
+        const candidate = stmts.getMemoryByIdRaw.get(candidateId, WORKSPACE_ID);
+        if (!candidate || !allowed.includes(candidate.namespace)) continue;
+        const relationship = checkRelationship(memory.content, candidate.content);
+        if (relationship.type === 'different') continue;
+        candidates.push({
+          id: candidate.id,
+          scope: 'project',
+          ref: formatMemoryRef('project', candidate.id),
+          content: candidate.content,
+          similarity: Math.round(similarity * 10000) / 10000,
+          relationship
+        });
+      }
+
+      if (candidates.length > 0) {
+        proposalVisited.add(memory.id);
+        candidates.forEach(candidate => proposalVisited.add(candidate.id));
+        proposals.push({
+          scope: 'project',
+          canonical_candidate: {
+            id: memory.id,
+            scope: 'project',
+            ref: formatMemoryRef('project', memory.id),
+            content: memory.content
+          },
+          related_candidates: candidates,
+          status: 'review_required'
+        });
+      }
     }
+  }
+
+  let globalProposals = [];
+  if (effectiveScope === 'global' || effectiveScope === 'auto') {
+    const globalStore = getGlobalStore({ createIfMissing: false });
+    if (globalStore) {
+      globalProposals = globalStore.consolidate(namespace);
+    }
+  }
+
+  if (effectiveScope === 'global') {
+    return {
+      success: true,
+      mode: 'review_only',
+      workspace_mode: modeInfo.mode,
+      scope: 'global',
+      consolidated_groups: 0,
+      proposed_groups: globalProposals.length,
+      proposals: globalProposals,
+      details: []
+    };
   }
 
   return {
     success: true,
     mode: 'review_only',
+    workspace_mode: modeInfo.mode,
+    scope: effectiveScope,
     consolidated_groups: 0,
     proposed_groups: proposals.length,
     proposals,
+    ...(modeInfo.sealed ? {} : {
+      global_proposed_groups: globalProposals.length,
+      global_proposals: globalProposals
+    }),
     details: []
   };
 }

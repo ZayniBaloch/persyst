@@ -11,6 +11,7 @@ import db, {
   closeDatabase
 } from '../src/database.js';
 import { computeWorkspaceSavings } from '../src/metrics.js';
+import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
 import { createRequire } from 'module';
 
@@ -154,6 +155,8 @@ export function inspectClaudeHooks(homeDir = homedir()) {
 }
 
 export function collectStatus() {
+  const modeInfo = resolveWorkspaceMode();
+  const globalInfo = getGlobalStatusSummary();
   const memoryCounts = db.prepare(`
     SELECT
       COUNT(*) AS total,
@@ -167,6 +170,10 @@ export function collectStatus() {
     version: JSON.parse(
       readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')
     ).version,
+    mode: modeInfo.mode,
+    mode_source: modeInfo.source,
+    mode_detail: modeInfo.detail,
+    sealed: modeInfo.sealed,
     workspace_root: WORKSPACE_ROOT,
     workspace_id: WORKSPACE_ID,
     database: ACTIVE_DATABASE_PATH,
@@ -176,9 +183,10 @@ export function collectStatus() {
       active: Number(memoryCounts.active || 0),
       archived: Number(memoryCounts.archived || 0)
     },
+    global: globalInfo,
     embeddings: (() => { try { createRequire(import.meta.url).resolve('@huggingface/transformers'); return 'semantic (optional package installed)'; } catch { return 'lightweight (default; opt in: npm install @huggingface/transformers)'; } })(),
-    capture: process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'enabled' : 'off',
-    http_gateway: process.env.PERSYST_HTTP_ENABLED === '1' ? 'enabled' : 'off',
+    capture: (process.env.SCOPEKEEP_CAPTURE_ENABLED || process.env.PERSYST_CAPTURE_ENABLED) === '1' ? 'enabled' : 'off',
+    http_gateway: (process.env.SCOPEKEEP_HTTP_ENABLED || process.env.PERSYST_HTTP_ENABLED) === '1' ? 'enabled' : 'off',
     vscode: inspectVSCodeConfig(),
     claude_hooks: inspectClaudeHooks()
   };
@@ -189,11 +197,21 @@ export function runStatus() {
     const status = collectStatus();
     console.log('');
     console.log(`ScopeKeep ${status.version}`);
+    console.log(`Mode:         ${status.mode} (${status.mode_detail})`);
     console.log(`Workspace:    ${status.workspace_root}`);
     console.log(`Workspace ID: ${status.workspace_id}`);
     console.log(`Database:     ${status.database}`);
     console.log(`Encryption:   ${status.database_encryption.enabled ? `enabled (${status.database_encryption.key_source})` : 'disabled'}`);
     console.log(`Memories:     ${status.memories.active} active, ${status.memories.archived} archived`);
+    if (status.sealed) {
+      console.log('Global DB:    disabled (sealed mode)');
+    } else if (status.global.disabled_by_db_override) {
+      console.log('Global DB:    disabled (explicit SCOPEKEEP_DB/PERSYST_DB override without SCOPEKEEP_GLOBAL_DB)');
+    } else if (status.global.exists) {
+      console.log(`Global DB:    ${status.global.path} (${status.global.active} active, ${status.global.archived} archived)`);
+    } else {
+      console.log(`Global DB:    ${status.global.path} (not yet created; 0 memories)`);
+    }
     try {
       const roi = computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT });
       console.log(`Token ROI:    ${roi.verdict_label} (${roi.retrieval.combined_saved_tokens.toLocaleString('en-US')} tok saved · rules ${roi.rules_context.injected_tokens} tok/turn)`);
@@ -224,6 +242,18 @@ export function runDoctor() {
 
   try {
     check('Node.js', nodeVersionSupported(), `v${process.versions.node}; requires >=20.19`);
+
+    const modeInfo = resolveWorkspaceMode();
+    const globalInfo = getGlobalStatusSummary();
+    check(
+      'Memory mode',
+      true,
+      modeInfo.sealed
+        ? `sealed (${modeInfo.detail}; global layer disabled)`
+        : globalInfo.disabled_by_db_override
+          ? `shared (${modeInfo.detail}; global layer disabled by explicit DB override)`
+          : `shared (${modeInfo.detail}; global DB: ${globalInfo.path}, ${globalInfo.active} active)`
+    );
 
     let writable = true;
     try { accessSync(WORKSPACE_ROOT, constants.R_OK | constants.W_OK); } catch (_) { writable = false; }

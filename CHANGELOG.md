@@ -5,6 +5,15 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **CLI/SQLite startup hardening**:
+  - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.
+  - Native addon ABI mismatches (for example Node.js 26 with a Node 22 prebuild) produce a clean diagnostic that recommends Node.js 20/22/24 LTS or `npm rebuild better-sqlite3-multiple-ciphers`, instead of an uncaught stack trace and `rm -rf ~/.npm/_npx`.
+  - `doctor` reports native SQLite status and continues remaining checks when an encrypted database cannot be opened.
+  - Production workspace paths containing the substring `test` no longer force an in-memory database.
+- **Search and hook edge cases**:
+  - FTS5 queries now quote tokens, ignore empty/whitespace input, tolerate punctuation/boolean operators, and cap very long queries.
+  - History LIKE fallbacks escape `%`/`_` wildcards.
+  - Claude Code hook handles empty/malformed stdin and missing events without throwing.
 - **Default MCP tool profile changed to lean `core` (8 tools) with `--profile full` opt-in (#39)**:
   - **Behavior change:** Default MCP server startup now registers the 8 everyday core tools (`add_memory`, `save_conversation_insights`, `search_memories`, `get_memory`, `update_memory`, `delete_memory`, `get_memory_history`, `get_optimized_context`) instead of all 23 tools, cutting `tools/list` schema size by **68.2%** (`6,665` chars / `~1,666` tokens vs `20,980` chars / `~5,245` tokens).
   - **One-line opt-out for all 23 tools:** Pass `--profile full` (or `--profile=full`) or set `SCOPEKEEP_TOOL_PROFILE=full` to restore all 23 tools identically.

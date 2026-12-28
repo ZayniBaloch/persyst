@@ -25,7 +25,8 @@ import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
 import { getScopeKeepDir } from '../src/paths.js';
-import { computeWorkspaceId } from '../src/database.js';
+import { computeWorkspaceId } from '../src/workspace.js';
+import { formatCliDatabaseError } from '../src/sqlite-compat.js';
 import {
   getRepoConfigPath,
   getWorkspaceSettingsPath,
@@ -653,7 +654,9 @@ async function runSetup(options) {
       if (ingestRes.added_count > 0) {
         console.log(`     [OK] Baseline repository ingested (${ingestRes.added_count} technical facts extracted from README/package.json/Git)`);
       }
-    } catch (_) {}
+    } catch (err) {
+      console.log(`     [Warning] Baseline ingest skipped: ${formatCliDatabaseError(err)}`);
+    }
   }
 
   if (!options.minimal) {
@@ -667,7 +670,7 @@ async function runSetup(options) {
         console.log(`     [Note] ${updateResult.message || 'No rules files updated'}`);
       }
     } catch (err) {
-      console.log(`     [Warning] Failed to update rules context: ${err.message}`);
+      console.log(`     [Warning] Failed to update rules context: ${formatCliDatabaseError(err)}`);
     }
   }
 

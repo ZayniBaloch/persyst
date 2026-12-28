@@ -8,13 +8,19 @@ import db, {
   DATABASE_ENCRYPTION_STATUS,
   WORKSPACE_ID,
   WORKSPACE_ROOT,
-  closeDatabase
+  closeDatabase,
+  isDatabaseOpen
 } from '../src/database.js';
 import { computeWorkspaceSavings } from '../src/metrics.js';
 import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
 import { createRequire } from 'module';
+import {
+  formatCliDatabaseError,
+  probeNativeSqliteAddon,
+  probeNodeSqlite
+} from '../src/sqlite-compat.js';
 
 const ROOT_PACKAGE = JSON.parse(
   readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')
@@ -257,6 +263,10 @@ export function runStatus() {
     console.log(`Claude hooks: ${status.claude_hooks.compaction_ready ? 'configured (SessionStart + compaction)' : status.claude_hooks.configured ? `incomplete (${status.claude_hooks.reason})` : `not configured (${status.claude_hooks.reason})`}`);
     console.log('');
     return status;
+  } catch (err) {
+    console.error(formatCliDatabaseError(err));
+    process.exitCode = 1;
+    return null;
   } finally {
     closeDatabase();
   }
@@ -277,32 +287,59 @@ export function runDoctor() {
   try {
     check('Node.js', nodeVersionSupported(), `v${process.versions.node}; requires >=20.19`);
 
+    const nativeProbe = probeNativeSqliteAddon();
+    const nodeSqliteProbe = probeNodeSqlite();
+    if (nativeProbe.ok) {
+      check('Native SQLite', true, `better-sqlite3-multiple-ciphers loaded for ${process.version}`);
+    } else {
+      check(
+        'Native SQLite',
+        false,
+        nativeProbe.abiMismatch
+          ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Use Node.js 20/22/24 LTS or rebuild better-sqlite3-multiple-ciphers.`
+          : `native addon failed to load (${nativeProbe.error?.message || nativeProbe.error})`,
+        nodeSqliteProbe.ok ? 'warning' : 'error'
+      );
+    }
+
     const modeInfo = resolveWorkspaceMode();
-    const globalInfo = getGlobalStatusSummary();
-    check(
-      'Memory mode',
-      true,
-      modeInfo.sealed
-        ? `sealed (${modeInfo.detail}; global layer disabled)`
-        : globalInfo.disabled_by_db_override
-          ? `shared (${modeInfo.detail}; global layer disabled by explicit DB override)`
-          : `shared (${modeInfo.detail}; global DB: ${globalInfo.path}, ${globalInfo.active} active)`
-    );
+    let globalInfo = { disabled_by_db_override: false, path: null, active: 0 };
+    try {
+      globalInfo = getGlobalStatusSummary();
+      check(
+        'Memory mode',
+        true,
+        modeInfo.sealed
+          ? `sealed (${modeInfo.detail}; global layer disabled)`
+          : globalInfo.disabled_by_db_override
+            ? `shared (${modeInfo.detail}; global layer disabled by explicit DB override)`
+            : `shared (${modeInfo.detail}; global DB: ${globalInfo.path}, ${globalInfo.active} active)`
+      );
+    } catch (err) {
+      check('Memory mode', false, formatCliDatabaseError(err));
+    }
 
     let writable = true;
     try { accessSync(WORKSPACE_ROOT, constants.R_OK | constants.W_OK); } catch (_) { writable = false; }
     check('Workspace access', writable, WORKSPACE_ROOT);
 
-    const integrity = db.pragma('quick_check', { simple: true });
-    check('SQLite integrity', integrity === 'ok', String(integrity));
-    check(
-      'Database encryption',
-      DATABASE_ENCRYPTION_STATUS.enabled,
-      DATABASE_ENCRYPTION_STATUS.enabled
-        ? `enabled (${DATABASE_ENCRYPTION_STATUS.key_source})`
-        : 'disabled by configuration',
-      'warning'
-    );
+    try {
+      const integrity = db.pragma('quick_check', { simple: true });
+      check('SQLite integrity', integrity === 'ok', String(integrity));
+      check(
+        'Database encryption',
+        DATABASE_ENCRYPTION_STATUS.enabled,
+        DATABASE_ENCRYPTION_STATUS.enabled
+          ? `enabled (${DATABASE_ENCRYPTION_STATUS.key_source})`
+          : (DATABASE_ENCRYPTION_STATUS.fallback_reason
+            ? 'disabled because the native SQLCipher addon is unavailable'
+            : 'disabled by configuration'),
+        'warning'
+      );
+    } catch (err) {
+      check('SQLite integrity', false, formatCliDatabaseError(err));
+      check('Database encryption', false, 'database could not be opened', 'warning');
+    }
 
     const vscode = inspectVSCodeConfig();
     // Missing config is a warning (other editors may be in use); a present
@@ -355,7 +392,12 @@ export function runDoctor() {
 
     if (failures > 0) process.exitCode = 1;
     return { failures, warnings, report };
+  } catch (err) {
+    console.error(formatCliDatabaseError(err));
+    process.exitCode = 1;
+    return { failures: 1, warnings: 0, report: [] };
   } finally {
-    closeDatabase();
+    if (isDatabaseOpen()) closeDatabase();
+    else closeDatabase();
   }
 }

@@ -67,6 +67,7 @@ test('Persyst 30% FYP MVP: RRF (k=60), Auto-Supersession (M3), and Claude Deskto
         SCOPEKEEP_DB: tempDbPath,
         SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
         SCOPEKEEP_WORKSPACE_ROOT: REPO_ROOT,
+        SCOPEKEEP_TOOL_PROFILE: 'full',
         PERSYST_PROJECT: 'persyst-demo',
         PERSYST_AUTO_SUPERSEDE: '1',
         PERSYST_SEARCH_MODE: 'rrf'

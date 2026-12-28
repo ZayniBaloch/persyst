@@ -106,10 +106,14 @@ function printHelp() {
   console.log('ScopeKeep - governed memory for AI coding tools (shared by default, opt-in sealed mode)');
   console.log('');
   console.log('Usage:');
-  console.log('  scopekeep                 Start the MCP server on stdio');
-  console.log('  scopekeep <command>       Run a command');
-  console.log('  scopekeep --help          Show this help');
-  console.log('  scopekeep --version       Show the version');
+  console.log('  scopekeep [--profile core|full|compact]  Start the MCP server on stdio (default profile: core)');
+  console.log('  scopekeep <command>                      Run a command');
+  console.log('  scopekeep --help                         Show this help');
+  console.log('  scopekeep --version                      Show the version');
+  console.log('');
+  console.log('Server flags:');
+  console.log('  --profile <mode>  MCP tool profile: core (default, 8 tools), full (all 23), compact (5 + router)');
+  console.log('  --compact         Legacy alias for --profile compact');
   console.log('');
   console.log('Commands:');
   for (const [name, desc] of Object.entries(COMMANDS)) {
@@ -132,7 +136,30 @@ if (subcommand === '--version' || subcommand === '-v' || subcommand === 'version
 const KNOWN_SUBCOMMANDS = new Set([
   ...Object.keys(COMMANDS), 'roi', 'metrics',
 ]);
-if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand)) {
+
+function isServerStartupFlag(arg) {
+  return arg === '--profile' || arg.startsWith('--profile=') || arg === '--compact';
+}
+
+function validateServerStartupArgs(args) {
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === '--profile') {
+      const next = args[i + 1];
+      if (next !== undefined && !next.startsWith('-')) {
+        i++;
+      }
+      continue;
+    }
+    if (arg.startsWith('--profile=') || arg === '--compact') {
+      continue;
+    }
+    return arg;
+  }
+  return null;
+}
+
+if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand) && !isServerStartupFlag(subcommand)) {
   console.error(`Unknown command: ${subcommand}`);
   console.error('Run "scopekeep --help" to see available commands.');
   process.exit(2);
@@ -190,7 +217,24 @@ try {
     const { runUninstall } = await import('./bin/uninstall.js');
     runUninstall();
   } else {
-    // Default: start the MCP server
+    // Default: validate server flags + MCP tool profile BEFORE starting stdio transport
+    const badArg = validateServerStartupArgs(process.argv.slice(2));
+    if (badArg) {
+      console.error(`Unknown option: ${badArg}`);
+      console.error('Run "scopekeep --help" to see available options.');
+      process.exit(2);
+    }
+    const { resolveToolsetMode } = await import('./src/tool-profile.js');
+    try {
+      resolveToolsetMode();
+    } catch (err) {
+      if (err?.code === 'INVALID_TOOL_PROFILE') {
+        console.error(err.message);
+        process.exit(2);
+      }
+      throw err;
+    }
+
     const { startServer } = await import('./src/server.js');
     await startServer().catch(async err => {
       const { formatCliDatabaseError } = await import('./src/sqlite-compat.js');

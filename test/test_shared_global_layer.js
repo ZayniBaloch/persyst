@@ -59,6 +59,7 @@ function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
       SCOPEKEEP_WORKSPACE_ROOT: workspaceDir,
       SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
       SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
+      ...(!extraEnv.SCOPEKEEP_TOOLSET && !extraEnv.SCOPEKEEP_TOOL_PROFILE ? { SCOPEKEEP_TOOL_PROFILE: 'full' } : {}),
       ...extraEnv
     },
     stdio: ['pipe', 'pipe', 'pipe']

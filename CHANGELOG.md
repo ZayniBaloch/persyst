@@ -14,6 +14,10 @@ public alpha; versions before 3.0.0 may break without notice.
   - FTS5 queries now quote tokens, ignore empty/whitespace input, tolerate punctuation/boolean operators, and cap very long queries.
   - History LIKE fallbacks escape `%`/`_` wildcards.
   - Claude Code hook handles empty/malformed stdin and missing events without throwing.
+- **Default MCP tool profile changed to lean `core` (8 tools) with `--profile full` opt-in (#39)**:
+  - **Behavior change:** Default MCP server startup now registers the 8 everyday core tools (`add_memory`, `save_conversation_insights`, `search_memories`, `get_memory`, `update_memory`, `delete_memory`, `get_memory_history`, `get_optimized_context`) instead of all 23 tools, cutting `tools/list` schema size by **68.2%** (`6,665` chars / `~1,666` tokens vs `20,980` chars / `~5,245` tokens).
+  - **One-line opt-out for all 23 tools:** Pass `--profile full` (or `--profile=full`) or set `SCOPEKEEP_TOOL_PROFILE=full` to restore all 23 tools identically.
+  - Legacy `--compact` / `SCOPEKEEP_TOOLSET=compact` (5 core tools + `scopekeep_advanced`) remains unchanged; invalid profile values exit with code `2` and a stderr message (never stdout).
 - **Code-anchored staleness detection for technical memories (#40)**:
   - Added idempotent nullable `code_anchors` JSON column migration to both project (`src/database.js`) and global (`src/scopes.js`) SQLite schemas, storing repo-relative POSIX paths, CRLF-normalized SHA-256 hashes, optional `git_sha`, and `anchored_at`.
   - Added `src/anchors.js` with strict path-traversal, escaping-symlink, secret-file (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git/`), and 1 MB size guardrails, plus optional `anchors` / `file_paths` parameters on `add_memory`, `save_conversation_insights`, and `update_memory` (carrying existing anchors forward unchanged on update unless new anchors are explicitly passed) and capped auto-detection for project-scoped technical memories.

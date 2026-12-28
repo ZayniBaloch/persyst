@@ -329,7 +329,8 @@ async function connectToScopeKeep(cwd) {
   const workspaceRoot = cwd || process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.cwd();
   const childEnv = {
     ...process.env,
-    SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot
+    SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
+    SCOPEKEEP_TOOL_PROFILE: process.env.SCOPEKEEP_TOOL_PROFILE || 'full'
   };
 
   const hasLocalEntry = existsSync(persystPath);

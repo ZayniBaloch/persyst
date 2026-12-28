@@ -16,7 +16,7 @@ test.before(() => {
     handlers[args[0]] = args[args.length - 1];
     return originalTool.call(server, ...args);
   };
-  registerTools(server);
+  registerTools(server, { mode: 'full' });
 });
 
 test.after(() => {

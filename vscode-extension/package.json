@@ -1,7 +1,7 @@
 {
   "name": "scopekeep-vscode",
   "displayName": "ScopeKeep",
-  "description": "Review and govern project-scoped AI memory from VS Code.",
+  "description": "Review and govern local-first AI memory (shared by default, opt-in sealed mode) from VS Code.",
   "version": "0.1.0",
   "publisher": "scopekeep",
   "license": "MIT",
@@ -52,8 +52,8 @@
       "properties": {
         "scopekeep.package": {
           "type": "string",
-          "default": "scopekeep@latest",
-          "description": "npm package spec used to start the local ScopeKeep service."
+          "default": "scopekeep@3.0.0-alpha.2",
+          "description": "Pinned npm package spec used to start the local ScopeKeep service."
         },
         "scopekeep.port": {
           "type": "number",

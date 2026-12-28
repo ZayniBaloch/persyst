@@ -175,9 +175,10 @@ test('CLI, Hook, Paths, Extension, and Docs Fixes', async (t) => {
     }
   });
 
-  await t.test('5. vscode-extension defaults to scopekeep@latest and activates cleanly', () => {
+  await t.test('5. vscode-extension defaults to pinned scopekeep@<version> and activates cleanly', () => {
+    const rootPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'));
     const extPkg = JSON.parse(readFileSync(join(REPO_ROOT, 'vscode-extension', 'package.json'), 'utf8'));
-    assert.equal(extPkg.contributes.configuration.properties['scopekeep.package'].default, 'scopekeep@latest');
+    assert.equal(extPkg.contributes.configuration.properties['scopekeep.package'].default, `scopekeep@${rootPkg.version}`);
 
     const require = createRequire(import.meta.url);
     const registeredCommands = [];

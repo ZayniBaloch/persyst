@@ -46,8 +46,8 @@ test('Persyst 30% FYP MVP: RRF (k=60), Auto-Supersession (M3), and Claude Deskto
       assert.equal(updated.isHardwareAccelerationDisabled, true);
       assert.equal(updated.preferences.sidebarMode, 'chat');
       assert.ok(updated.mcpServers.scopekeep, 'scopekeep server entry must exist');
-      assert.equal(updated.mcpServers.scopekeep.env.PERSYST_SEARCH_MODE, 'rrf');
-      assert.equal(updated.mcpServers.scopekeep.env.PERSYST_AUTO_SUPERSEDE, '1');
+      assert.equal(updated.mcpServers.scopekeep.env.SCOPEKEEP_SEARCH_MODE, 'rrf');
+      assert.equal(updated.mcpServers.scopekeep.env.SCOPEKEEP_AUTO_SUPERSEDE, '1');
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }

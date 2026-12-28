@@ -300,10 +300,11 @@ export function runDoctor() {
       'warning'
     );
 
+    const captureEnabled = (process.env.SCOPEKEEP_CAPTURE_ENABLED || process.env.PERSYST_CAPTURE_ENABLED) === '1';
     check(
       'Transcript capture',
-      process.env.PERSYST_CAPTURE_ENABLED !== '1',
-      process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'explicitly enabled' : 'off by default',
+      !captureEnabled,
+      captureEnabled ? 'explicitly enabled' : 'off by default',
       'warning'
     );
 

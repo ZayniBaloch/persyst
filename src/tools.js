@@ -1142,7 +1142,7 @@ export function registerTools(server, options = {}) {
             source_type: 'git',
             source_id: commit.hash,
             confidence: 0.8
-          }, process.env.PERSYST_PROJECT || 'shared');
+          }, process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || 'shared');
 
           const embedding = await generateEmbedding(commit.fullText);
           insertVector(id, embedding);

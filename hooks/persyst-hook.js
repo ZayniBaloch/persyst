@@ -71,6 +71,7 @@ function readGatewayToken() {
   const envToken = process.env.SCOPEKEEP_API_KEY || process.env.PERSYST_API_KEY;
   if (envToken) return envToken;
   const candidates = [
+    process.env.SCOPEKEEP_TOKEN_FILE,
     process.env.PERSYST_TOKEN_FILE,
     join(SCOPEKEEP_DIR, 'gateway-token'),
     join(homedir(), '.persyst', 'gateway-token')

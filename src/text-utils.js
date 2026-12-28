@@ -41,11 +41,11 @@ export function jaccardDistance(a, b) {
 }
 
 /**
- * Log informational messages to stderr only when PERSYST_DEBUG or DEBUG is enabled.
+ * Log informational messages to stderr only when SCOPEKEEP_DEBUG, PERSYST_DEBUG, or DEBUG is enabled.
  * Prevents MCP hosts (Cursor, Antigravity, VS Code) from treating startup info logs as MCP errors.
  */
 export function logInfo(...args) {
-  if (process.env.PERSYST_DEBUG || process.env.DEBUG) {
+  if (process.env.SCOPEKEEP_DEBUG || process.env.PERSYST_DEBUG || process.env.DEBUG) {
     console.error(...args);
   }
 }

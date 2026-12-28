@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ScopeKeep Documentation — Complete Manual &amp; Reference</title>
-  <meta name="description" content="Complete documentation for ScopeKeep (Persyst): MCP stdio lifecycle, client setup for Claude Desktop, VS Code, Cursor, Antigravity, OpenCode, Claude Code, Linux/macOS/Windows guide, memory export, all 21 MCP tools, CLI commands, HTTP gateway, and environment variables.">
+  <meta name="description" content="Complete documentation for ScopeKeep: shared-by-default two-layer memory with opt-in sealed mode, MCP stdio lifecycle, client setup for Claude Desktop, VS Code, Cursor, Antigravity, OpenCode, Claude Code, Linux/macOS/Windows guide, memory export, all 23 MCP tools, CLI commands, HTTP gateway, and SCOPEKEEP_* environment variables.">
   <meta name="theme-color" content="#f8f4ed">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -53,7 +53,7 @@
     <a href="#cross-platform">Linux / macOS / Windows</a>
     <a href="#memory-ops">Inspect, Export &amp; Purge</a>
     <a href="#cli-reference">CLI Reference</a>
-    <a href="#mcp-tools">All 21 MCP Tools</a>
+    <a href="#mcp-tools">All 23 MCP Tools</a>
     <a href="#http-gateway">HTTP Gateway &amp; Monitor</a>
     <a href="#env-vars">Environment Variables</a>
     <a href="#troubleshooting">Troubleshooting</a>
@@ -86,7 +86,7 @@
             <div class="toc-title">Operations</div>
             <a class="toc-link" href="#memory-ops">5. View, Export, Import &amp; Purge</a>
             <a class="toc-link" href="#cli-reference">6. Complete CLI Reference</a>
-            <a class="toc-link" href="#mcp-tools">7. All 21 MCP Tools</a>
+            <a class="toc-link" href="#mcp-tools">7. All 23 MCP Tools</a>
           </div>
           <div class="toc-group">
             <div class="toc-title">Internals &amp; Advanced</div>
@@ -101,15 +101,18 @@
       <!-- MAIN DOCS CONTENT -->
       <div class="docs-main">
         <div class="docs-hero">
-          <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.2</div>
+          <div class="eyebrow-row" style="margin-bottom:8px">
+            <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.2</div>
+            <span class="alpha-badge">Public alpha</span>
+          </div>
           <h1>ScopeKeep Documentation</h1>
-          <p>Everything you need to understand how ScopeKeep connects to AI clients, run or stop it cleanly, inspect and export encrypted memories, configure every MCP tool, and deploy across Linux, macOS, and Windows.</p>
+          <p>Shared by default across your coding tools (global preferences + project memory), with opt-in sealed mode per repo. Everything you need to connect MCP clients, run or stop ScopeKeep cleanly, inspect and export encrypted memories, configure all 23 MCP tools, and deploy across Linux, macOS, and Windows.</p>
           <div class="quick-jump">
             <a href="#connection-lifecycle">How stdio works</a>
             <a href="#clients">Connect Claude / VS Code / OpenCode</a>
             <a href="#memory-ops">View &amp; Export Memory</a>
             <a href="#cross-platform">Run on Windows / macOS</a>
-            <a href="#mcp-tools">21 MCP Tools</a>
+            <a href="#mcp-tools">23 MCP Tools</a>
             <a href="#http-gateway">HTTP Gateway</a>
           </div>
         </div>
@@ -146,7 +149,7 @@
 
           <div class="callout info">
             <strong>What about the HTTP Gateway (port 4321)?</strong>
-            The HTTP gateway is strictly <strong>opt-in</strong> and disabled by default in production. It only opens port <code>127.0.0.1:4321</code> if you explicitly launch ScopeKeep with <code>PERSYST_HTTP_ENABLED=1</code> (used for the real-time terminal <code>monitor</code>, <code>curl</code> queries, or multi-agent swarms).
+            The HTTP gateway is strictly <strong>opt-in</strong> and disabled by default in production. It only opens port <code>127.0.0.1:4321</code> if you explicitly launch ScopeKeep with <code>SCOPEKEEP_HTTP_ENABLED=1</code> (legacy alias <code>PERSYST_HTTP_ENABLED=1</code>) for the live terminal <code>monitor</code>, <code>curl</code> queries, or multi-agent swarms.
           </div>
 
           <h3>Check if any ScopeKeep process is currently running</h3>
@@ -189,12 +192,24 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
 
           <h3>Requirements</h3>
           <ul>
-            <li><strong>Node.js 20.19+</strong> (recommended: <strong>Node 20 LTS</strong> or <strong>Node 22 LTS</strong> so native packages <code>better-sqlite3-multiple-ciphers</code>, <code>sqlite-vec</code>, and <code>onnxruntime-node</code> install prebuilt binaries with zero C++ compilation).</li>
+            <li><strong>Node.js 20.19+</strong> (recommended: <strong>Node 20 LTS</strong> or <strong>Node 22 LTS</strong> so native packages <code>better-sqlite3-multiple-ciphers</code> and <code>sqlite-vec</code> install prebuilt binaries cleanly).</li>
             <li><strong>Git</strong> installed and available on <code>PATH</code>.</li>
-            <li><strong>Internet on first setup only:</strong> <code>npm install</code> fetches dependencies, and the very first memory save/search caches the ~50 MB <code>Xenova/all-MiniLM-L6-v2</code> ONNX model locally. Afterward, ScopeKeep runs 100% offline (and includes a deterministic hash-embedding fallback if offline from day one).</li>
+            <li><strong>Slim default install (zero ONNX download):</strong> ScopeKeep ships with deterministic 384-dim lightweight embeddings out of the box and works 100% offline with no model download. For optional on-device MiniLM semantic embeddings, install the optional peer dependency <code>npm install @huggingface/transformers</code> (~700 MB with ONNX runtimes).</li>
           </ul>
 
-          <h3>Option A: Source checkout (recommended for development &amp; evaluation)</h3>
+          <h3>Option A: Direct via pinned npx (recommended)</h3>
+          <div class="code-panel">
+            <div class="code-head"><span>TERMINAL</span><button class="copy-button">Copy</button></div>
+            <pre><code># Inside any project folder (pin exact alpha version):
+npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode
+npx -y scopekeep@3.0.0-alpha.2 doctor
+npx -y scopekeep@3.0.0-alpha.2 status
+
+# For confidential/client repos that must never touch global preferences:
+npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode --sealed</code></pre>
+          </div>
+
+          <h3>Option B: Source checkout (development &amp; evaluation)</h3>
           <div class="code-panel">
             <div class="code-head"><span>TERMINAL</span><button class="copy-button">Copy</button></div>
             <pre><code>git clone https://github.com/ZayniBaloch/persyst.git
@@ -207,15 +222,6 @@ node index.js status
 
 # Run fast smoke verification suite
 npm run test:smoke</code></pre>
-          </div>
-
-          <h3>Option B: Direct via npx (no manual clone)</h3>
-          <div class="code-panel">
-            <div class="code-head"><span>TERMINAL</span><button class="copy-button">Copy</button></div>
-            <pre><code># Inside any project folder:
-npx scopekeep@latest init --mcp=vscode
-npx scopekeep@latest doctor
-npx scopekeep@latest status</code></pre>
           </div>
 
           <div class="callout ok">
@@ -253,7 +259,7 @@ npx scopekeep@latest status</code></pre>
 
             <!-- Claude Desktop -->
             <div class="tab-panel active" data-tab-panel="c-claude">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=claude-desktop</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=claude-desktop</code></p>
               <p><strong>Config file locations:</strong><br>
                 Linux: <code>~/.config/Claude/claude_desktop_config.json</code><br>
                 macOS: <code>~/Library/Application Support/Claude/claude_desktop_config.json</code><br>
@@ -263,14 +269,14 @@ npx scopekeep@latest status</code></pre>
                 <div class="code-head"><span>claude_desktop_config.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
   "mcpServers": {
-    "persyst": {
-      "command": "node",
-      "args": ["/absolute/path/to/persyst/index.js"],
+    "scopekeep": {
+      "command": "npx",
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
-        "PERSYST_PROJECT": "persyst",
-        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/persyst",
-        "PERSYST_AUTO_SUPERSEDE": "1",
-        "PERSYST_SEARCH_MODE": "rrf"
+        "SCOPEKEEP_PROJECT": "my-project",
+        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project",
+        "SCOPEKEEP_AUTO_SUPERSEDE": "1",
+        "SCOPEKEEP_SEARCH_MODE": "rrf"
       }
     }
   }
@@ -279,14 +285,14 @@ npx scopekeep@latest status</code></pre>
               <div class="callout info">
                 <strong>Making auto-save 100% reliable in Claude Desktop:</strong>
                 ScopeKeep sends MCP <code>instructions</code> during the initialize handshake telling Claude to auto-recall and auto-save. Because an MCP server cannot force tool calls, add this one line under <strong>Claude Settings &rarr; Profile &rarr; Personal Preferences</strong>:<br>
-                <em>"Persyst is my project memory. Search it at the start of project questions, and save any decision, rule, config value, or preference I state using save_conversation_insights automatically, without asking me first."</em><br>
+                <em>"ScopeKeep is my project memory. Search it at the start of project questions, and save any decision, rule, config value, or preference I state using save_conversation_insights automatically, without asking me first."</em><br>
                 Then fully quit and reopen Claude Desktop.
               </div>
             </div>
 
             <!-- VS Code -->
             <div class="tab-panel" data-tab-panel="c-vscode">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=vscode</code> (or <code>npx scopekeep@latest init --mcp=vscode</code>)</p>
+              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode</code></p>
               <p><strong>Config file:</strong> <code>.vscode/mcp.json</code> inside your workspace root (portable via <code>${workspaceFolder}</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>.vscode/mcp.json</span><button class="copy-button">Copy</button></div>
@@ -294,10 +300,10 @@ npx scopekeep@latest status</code></pre>
   "servers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "node",
-      "args": ["${workspaceFolder}/index.js"],
+      "command": "npx",
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
-        "PERSYST_PROJECT": "persyst",
+        "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
       }
     }
@@ -309,7 +315,7 @@ npx scopekeep@latest status</code></pre>
 
             <!-- Cursor -->
             <div class="tab-panel" data-tab-panel="c-cursor">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=cursor</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=cursor</code></p>
               <p><strong>Config file:</strong> <code>~/.cursor/mcp.json</code> (plus project rule <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.cursor/mcp.json</span><button class="copy-button">Copy</button></div>
@@ -317,11 +323,11 @@ npx scopekeep@latest status</code></pre>
   "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/absolute/path/to/persyst/index.js"],
+      "command": "npx",
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
-        "PERSYST_PROJECT": "persyst",
-        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/persyst"
+        "SCOPEKEEP_PROJECT": "my-project",
+        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
       }
     }
   }
@@ -331,7 +337,7 @@ npx scopekeep@latest status</code></pre>
 
             <!-- Antigravity / Gemini -->
             <div class="tab-panel" data-tab-panel="c-antigravity">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=gemini</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=gemini</code></p>
               <p><strong>Config file:</strong> <code>~/.gemini/config/mcp_config.json</code> (and workspace instructions in <code>.agents/AGENTS.md</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.gemini/config/mcp_config.json</span><button class="copy-button">Copy</button></div>
@@ -339,11 +345,11 @@ npx scopekeep@latest status</code></pre>
   "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/absolute/path/to/persyst/index.js"],
+      "command": "npx",
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
-        "PERSYST_PROJECT": "persyst",
-        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/persyst"
+        "SCOPEKEEP_PROJECT": "my-project",
+        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
       }
     }
   }
@@ -353,7 +359,7 @@ npx scopekeep@latest status</code></pre>
 
             <!-- OpenCode -->
             <div class="tab-panel" data-tab-panel="c-opencode">
-              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root (already shipped in this repo).</p>
+              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root.</p>
               <div class="code-panel">
                 <div class="code-head"><span>opencode.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
@@ -361,17 +367,17 @@ npx scopekeep@latest status</code></pre>
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["node", "/absolute/path/to/persyst/index.js"]
+      "command": ["npx", "-y", "scopekeep@3.0.0-alpha.2"]
     }
   }
 }</code></pre>
               </div>
-              <p>To use the published npm package instead of a local checkout, set <code>"command": ["npx", "-y", "scopekeep"]</code>. OpenCode launches the local stdio process when started and closes it when you exit.</p>
+              <p>OpenCode launches the pinned local stdio process when started and closes it cleanly when you exit.</p>
             </div>
 
             <!-- Claude Code -->
             <div class="tab-panel" data-tab-panel="c-claudecode">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=claude-code</code> and optional hooks via <code>node index.js setup</code>.</p>
+              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=claude-code</code> and hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>npx -y scopekeep@3.0.0-alpha.2 setup</code>.</p>
               <p><strong>Config file:</strong> <code>~/.claude.json</code></p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.claude.json</span><button class="copy-button">Copy</button></div>
@@ -379,11 +385,11 @@ npx scopekeep@latest status</code></pre>
   "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "node",
-      "args": ["/absolute/path/to/persyst/index.js"],
+      "command": "npx",
+      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
       "env": {
-        "PERSYST_PROJECT": "persyst",
-        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/persyst"
+        "SCOPEKEEP_PROJECT": "my-project",
+        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
       }
     }
   }
@@ -422,7 +428,7 @@ npx scopekeep@latest status</code></pre>
             <tbody>
               <tr><td>Workspace DB &amp; Key</td><td><code>~/.scopekeep/workspaces/ws_&lt;id&gt;/</code></td><td><code>~/.scopekeep/workspaces/ws_&lt;id&gt;/</code></td><td><code>%USERPROFILE%\.scopekeep\workspaces\ws_&lt;id&gt;\</code></td></tr>
               <tr><td>Claude Desktop Config</td><td><code>~/.config/Claude/claude_desktop_config.json</code></td><td><code>~/Library/Application Support/Claude/claude_desktop_config.json</code></td><td><code>%APPDATA%\Claude\claude_desktop_config.json</code></td></tr>
-              <tr><td>Run with HTTP Gateway</td><td><code>PERSYST_HTTP_ENABLED=1 node index.js</code></td><td><code>PERSYST_HTTP_ENABLED=1 node index.js</code></td><td>PowerShell: <code>$env:PERSYST_HTTP_ENABLED="1"; node index.js</code><br>CMD: <code>set PERSYST_HTTP_ENABLED=1 &amp;&amp; node index.js</code></td></tr>
+              <tr><td>Run with HTTP Gateway</td><td><code>SCOPEKEEP_HTTP_ENABLED=1 node index.js</code></td><td><code>SCOPEKEEP_HTTP_ENABLED=1 node index.js</code></td><td>PowerShell: <code>$env:SCOPEKEEP_HTTP_ENABLED="1"; node index.js</code><br>CMD: <code>set SCOPEKEEP_HTTP_ENABLED=1 &amp;&amp; node index.js</code></td></tr>
               <tr><td>Check Port 4321</td><td><code>ss -tulpn | grep 4321</code></td><td><code>lsof -i :4321</code></td><td><code>netstat -ano | findstr :4321</code></td></tr>
               <tr><td>Stop Stray Process</td><td><code>pkill -f "persyst/index.js"</code></td><td><code>pkill -f "persyst/index.js"</code></td><td>Task Manager &rarr; end <code>node.exe</code> (or PowerShell <code>Stop-Process</code>)</td></tr>
             </tbody>
@@ -484,7 +490,7 @@ cat view.jsonl
 jq -r '"[#\(.id)] (\(.namespace)) \(.content)"' view.jsonl</code></pre>
               </div>
             </li>
-            <li><strong>Live Terminal Monitor (real-time stream):</strong> Start server with <code>PERSYST_HTTP_ENABLED=1 node index.js</code> and run <code>node index.js monitor</code> (or <code>node index.js monitor --context</code> for a one-shot snapshot) in a second terminal.</li>
+            <li><strong>Live Terminal Monitor (real-time stream):</strong> Start server with <code>SCOPEKEEP_HTTP_ENABLED=1 node index.js</code> and run <code>node index.js monitor</code> (or <code>node index.js monitor --context</code> for a one-shot snapshot) in a second terminal.</li>
             <li><strong>HTTP Gateway endpoints:</strong> Query <code>/stats</code> or <code>/system-prompt?format=markdown</code> with the bearer token from <code>~/.scopekeep/gateway-token</code>.</li>
           </ol>
 
@@ -547,14 +553,15 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           <div class="table-wrap"><table class="model-table">
             <thead><tr><th>Command</th><th>Description &amp; Flags</th></tr></thead>
             <tbody>
-              <tr><td><code>node index.js</code></td><td>Starts the MCP server on <strong>stdio</strong> (default mode). Add <code>PERSYST_HTTP_ENABLED=1</code> to also start the authenticated loopback HTTP gateway on port <code>4321</code>.</td></tr>
-              <tr><td><code>node index.js init [--mcp=...]</code></td><td>Initializes keys, workspace rule files, Git post-commit hook, baseline repo ingest, and MCP client configs. Accepts <code>vscode</code>, <code>cursor</code>, <code>claude-desktop</code>, <code>claude-code</code>, <code>gemini</code>, <code>aider</code>, <code>continue</code>.</td></tr>
-              <tr><td><code>node index.js status</code></td><td>Displays version, canonical workspace root, <code>workspace_id</code>, encrypted DB path, active vs archived memory counts, capture/HTTP status, and VS Code config status.</td></tr>
-              <tr><td><code>node index.js doctor</code></td><td>Runs preflight health checks: Node.js &gt;= 20.19, workspace permissions, SQLite <code>quick_check</code> integrity, encryption status, and portable MCP boundary.</td></tr>
+              <tr><td><code>node index.js</code></td><td>Starts the MCP server on <strong>stdio</strong> (default mode). Add <code>SCOPEKEEP_HTTP_ENABLED=1</code> to also start the authenticated loopback HTTP gateway on port <code>4321</code>.</td></tr>
+              <tr><td><code>node index.js init [--mcp=...] [--sealed [--commit-config] | --shared] [--dry-run] [--minimal]</code></td><td>Initializes keys, workspace rule files, Git post-commit hook, baseline repo ingest, and pinned MCP client configs. Use <code>--sealed</code> for project-only isolation (<code>--commit-config</code> writes <code>.scopekeep.json</code>) or <code>--shared</code> to remove local sealed setting.</td></tr>
+              <tr><td><code>node index.js status</code></td><td>Displays version, effective memory mode (<code>shared</code> or <code>sealed</code>) and source, canonical workspace root, <code>workspace_id</code>, encrypted DB path, active vs archived memory counts, global DB status, embeddings mode, capture/HTTP status, VS Code config, and Claude hook status.</td></tr>
+              <tr><td><code>node index.js doctor</code></td><td>Runs preflight health checks: Node.js &gt;= 20.19, memory mode, workspace permissions, SQLite <code>quick_check</code> integrity, encryption status, pinned VS Code MCP config, and Claude compaction hook readiness.</td></tr>
               <tr><td><code>node index.js export [file]</code></td><td>Exports workspace memories to JSONL. Flags: <code>--all</code> (include archived/superseded), <code>--namespace=&lt;ns&gt;</code>.</td></tr>
               <tr><td><code>node index.js import &lt;file&gt;</code></td><td>Imports JSONL memories with exact + semantic deduplication and 384-dim embedding rebuild. Flags: <code>--dry-run</code>, <code>--namespace=&lt;ns&gt;</code>, <code>--skip-embeddings</code>.</td></tr>
-              <tr><td><code>node index.js privacy-export [file]</code></td><td>Exports all workspace-owned records (memories, provenance, entities, attestations) to a <code>0600</code> JSON file.</td></tr>
-              <tr><td><code>node index.js purge-workspace --confirm=&lt;id&gt;</code></td><td>Confirmation-gated verified wipe of all workspace records, WAL checkpoint, and <code>VACUUM</code>.</td></tr>
+              <tr><td><code>node index.js privacy-export [file] [--include-global]</code></td><td>Exports all workspace-owned records (memories, provenance, entities, attestations) to a <code>0600</code> JSON file. Add <code>--include-global</code> in shared mode to include the global user layer.</td></tr>
+              <tr><td><code>node index.js purge-workspace --confirm=&lt;id&gt;</code></td><td>Confirmation-gated verified wipe of all project workspace records, WAL checkpoint, and <code>VACUUM</code>. Preserves the global user layer.</td></tr>
+              <tr><td><code>node index.js purge-global --confirm=global</code></td><td>Confirmation-gated verified wipe of all records in the global user layer (<code>~/.scopekeep/global/scopekeep-global.db</code>).</td></tr>
               <tr><td><code>node index.js ingest [repo] [count]</code></td><td>Manually ingests the last <code>count</code> Git commits (default 10) into memory and links author/file entities.</td></tr>
               <tr><td><code>node index.js monitor [--port N] [--context]</code></td><td>Attaches a live ANSI terminal dashboard to the HTTP gateway SSE stream (<code>--context</code> prints a one-shot snapshot).</td></tr>
               <tr><td><code>node index.js daemon</code></td><td>Alias (<code>scopekeepd</code>) that starts the server process with daemon startup banner.</td></tr>
@@ -570,12 +577,12 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           <p>When installed globally (<code>npm install -g scopekeep</code>), the package registers: <code>scopekeep</code>, <code>scopekeepd</code>, <code>scopekeep-init</code>, <code>scopekeep-setup</code>, <code>scopekeep-export</code>, and <code>scopekeep-import</code>. Inside a source checkout you can also run <code>npm start</code>, <code>npm run monitor</code>, <code>npm run monitor:context</code>, <code>npm run export</code>, <code>npm run import</code>, <code>npm run privacy:export</code>, <code>npm run test:smoke</code>, <code>npm run test:stress</code>, and <code>npm test</code>.</p>
         </section>
 
-        <!-- SECTION 7: ALL 21 MCP TOOLS -->
-        <section class="doc-section" id="mcp-tools" data-keywords="tools add_memory save_conversation_insights search_memories get_memory update_memory delete_memory get_recent_memories get_memories_as_of get_important_memories ingest_git_commits add_entity link_entity_memory search_by_entity get_memory_history get_agent_stats export_audit_log verify_attestation get_file_history watch_git_repo get_optimized_context consolidate_memories">
+        <!-- SECTION 7: ALL 23 MCP TOOLS -->
+        <section class="doc-section" id="mcp-tools" data-keywords="tools add_memory save_conversation_insights search_memories get_memory update_memory delete_memory get_recent_memories get_memories_as_of get_important_memories ingest_git_commits add_entity link_entity_memory search_by_entity get_memory_history get_agent_stats export_audit_log verify_attestation get_file_history watch_git_repo get_optimized_context consolidate_memories get_token_savings optimize_token_budget">
           <div class="doc-section-head">
             <div>
               <div class="mono">07 / MCP TOOL SURFACE</div>
-              <h2>All 21 Registered MCP Tools</h2>
+              <h2>All 23 Registered MCP Tools</h2>
             </div>
             <span class="badge blue">src/tools.js</span>
           </div>
@@ -621,13 +628,15 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
             </tbody>
           </table></div>
 
-          <h3>Cryptographic Audit &amp; Agent Stats</h3>
+          <h3>Cryptographic Audit, Agent Stats &amp; Token Economics</h3>
           <div class="table-wrap"><table class="model-table">
             <thead><tr><th>Tool Name</th><th>Purpose</th></tr></thead>
             <tbody>
-              <tr><td><code>export_audit_log</code></td><td>Exports signed query attestation records within a timestamp range for compliance audits.</td></tr>
+              <tr><td><code>export_audit_log</code></td><td>Exports signed query attestation records (including scope and workspace mode) within a timestamp range for compliance audits.</td></tr>
               <tr><td><code>verify_attestation</code></td><td>Verifies the Ed25519 cryptographic signature and SHA-256 hash-chain link of an attestation ID.</td></tr>
-              <tr><td><code>get_agent_stats</code></td><td>Returns per-agent memory creation, confirmation, contradiction, and reputation metrics.</td></tr>
+              <tr><td><code>get_agent_stats</code></td><td>Returns per-agent memory creation, confirmation, contradiction, and reputation metrics (plus separate global layer counts in shared mode).</td></tr>
+              <tr><td><code>get_token_savings</code></td><td>Returns an auditable token-savings and ROI telemetry report for the active workspace (corpus compression, live selective-retrieval savings, compact wire savings, rules overhead, and global counts in shared mode).</td></tr>
+              <tr><td><code>optimize_token_budget</code></td><td>Compresses verbose summaries via the on-device extractive summarizer and compacts workspace Active Context rule blocks.</td></tr>
             </tbody>
           </table></div>
         </section>
@@ -643,12 +652,12 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           </div>
 
           <ul>
-            <li><strong>Canonical Workspace Isolation:</strong> Every workspace is hashed from its canonical resolved path (<code>ws_</code> + first 20 hex chars of SHA-256) and stored in its own isolated SQLite file at <code>~/.scopekeep/workspaces/&lt;workspace_id&gt;/scopekeep.db</code>. Cross-workspace leakage is structurally impossible.</li>
-            <li><strong>Encryption at Rest:</strong> Databases use <code>better-sqlite3-multiple-ciphers</code> (SQLCipher AES-256) by default. ScopeKeep generates a per-workspace <code>scopekeep.key</code> file (<code>0600</code> permissions) or accepts <code>SCOPEKEEP_DB_KEY</code> / <code>SCOPEKEEP_DB_KEY_FILE</code> from a secret manager. Legacy plaintext DBs are checkpointed and rekeyed automatically on first open.</li>
-            <li><strong>Hybrid Retrieval (RRF k=60):</strong> Queries execute in parallel across SQLite FTS5 (BM25 exact keyword &amp; identifier matching, e.g., <code>getUserById</code>) and <code>sqlite-vec</code> (384-dim cosine similarity via local <code>all-MiniLM-L6-v2</code>), then fuse via Reciprocal Rank Fusion (<code>k = 60</code>) with temporal validity filtering (<code>valid_until IS NULL</code>).</li>
-            <li><strong>Two-Stage Contradiction &amp; Supersession:</strong> Incoming facts check top-20 semantic neighbors (cosine &gt; 0.70 in proposal mode, or &gt; 0.50 in auto-supersede mode) and run deterministic polarity, antonym, and key-term rules (<code>src/contradiction-detector.js</code>). When supersession occurs, the older record's <code>valid_until</code> is closed rather than deleted.</li>
-            <li><strong>Secret Redaction:</strong> Common API keys, bearer tokens, private keys, and credential patterns are redacted by <code>src/secret-scanner.js</code> before any record hits disk.</li>
-            <li><strong>Ed25519 + SHA-256 Evidence Chain:</strong> Retrieval attestations hash query text by default (set <code>PERSYST_ATTEST_QUERY_TEXT=1</code> only if plaintext queries are desired), bind returned memory content hashes + scores, chain to the previous attestation hash, and sign with your local Ed25519 private key.</li>
+            <li><strong>Two-Layer Shared Memory + Opt-In Sealed Mode:</strong> Workspaces default to <strong>shared mode</strong>: personal global preferences (<code>scope: "global"</code>) live in a separate encrypted SQLite database at <code>~/.scopekeep/global/scopekeep-global.db</code>, while repo-specific memories (<code>scope: "project"</code>) stay physically isolated in <code>~/.scopekeep/workspaces/&lt;workspace_id&gt;/scopekeep.db</code>. Project memories always override conflicting global memories, and cross-layer conflicts always return review proposals. Enable strict per-repo <strong>sealed mode</strong> via <code>scopekeep init --sealed</code>, <code>.scopekeep.json</code> (<code>{"sealed": true}</code>), or <code>SCOPEKEEP_SEALED=1</code>; a sealed process never opens or creates the global DB.</li>
+            <li><strong>Encryption at Rest:</strong> Both project and global databases use <code>better-sqlite3-multiple-ciphers</code> (SQLCipher AES-256) by default with separate <code>0600</code> key files (<code>scopekeep.key</code>) or <code>SCOPEKEEP_DB_KEY</code> / <code>SCOPEKEEP_DB_KEY_FILE</code> from your secret manager. Legacy plaintext DBs are checkpointed and rekeyed automatically on first open.</li>
+            <li><strong>Hybrid Retrieval (RRF k=60):</strong> Queries execute across SQLite FTS5 (BM25 exact keyword &amp; identifier matching, e.g., <code>getUserById</code>) and <code>sqlite-vec</code> KNN over 384-dim embeddings (lightweight deterministic embeddings by default with zero ONNX download; optional on-device MiniLM semantic search when <code>@huggingface/transformers</code> is installed), fused via Reciprocal Rank Fusion (<code>k = 60</code>) with temporal validity filtering (<code>valid_until IS NULL</code>).</li>
+            <li><strong>Two-Stage Contradiction &amp; Supersession:</strong> Incoming facts check semantic neighbors and run deterministic polarity, antonym, and key-term rules (<code>src/contradiction-detector.js</code>). Same-layer auto-supersession closes <code>valid_until</code> non-destructively; cross-layer conflicts always stay as review proposals.</li>
+            <li><strong>Secret Redaction:</strong> Common API keys, bearer tokens, private keys, and credential patterns are redacted by <code>src/secret-scanner.js</code> before persistence in both project and global layers.</li>
+            <li><strong>Ed25519 + SHA-256 Evidence Chain:</strong> Retrieval attestations hash query text by default (set <code>SCOPEKEEP_ATTEST_QUERY_TEXT=1</code> only if plaintext queries are desired), bind returned memory refs/content hashes + workspace mode (<code>shared</code> or <code>sealed</code>), chain to the previous attestation hash, and sign with your local Ed25519 private key.</li>
           </ul>
         </section>
 
@@ -667,7 +676,7 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           <div class="code-panel">
             <div class="code-head"><span>START SERVER + ATTACH LIVE MONITOR</span><button class="copy-button">Copy</button></div>
             <pre><code># Terminal 1 — start with HTTP gateway enabled (loopback 127.0.0.1:4321)
-PERSYST_HTTP_ENABLED=1 node index.js
+SCOPEKEEP_HTTP_ENABLED=1 node index.js
 
 # Terminal 2 — attach live ANSI activity monitor
 node index.js monitor              # live SSE event stream + stats
@@ -675,23 +684,23 @@ node index.js monitor --context    # one-shot context snapshot</code></pre>
           </div>
 
           <h3>Complete HTTP Gateway Endpoints</h3>
-          <p>All endpoints except <code>GET /health</code> require <code>Authorization: Bearer &lt;token&gt;</code> (read from <code>PERSYST_API_KEY</code> or auto-generated at <code>~/.scopekeep/gateway-token</code>).</p>
+          <p>All endpoints except <code>GET /health</code> require <code>Authorization: Bearer &lt;token&gt;</code> (read from <code>SCOPEKEEP_API_KEY</code>, legacy alias <code>PERSYST_API_KEY</code>, or auto-generated at <code>~/.scopekeep/gateway-token</code>).</p>
           <div class="table-wrap"><table class="model-table">
             <thead><tr><th>Endpoint</th><th>Purpose &amp; Payload</th></tr></thead>
             <tbody>
-              <tr><td><code>GET /health</code></td><td>Unauthenticated liveness check (service ID, version, uptime, active memory count, SSE clients).</td></tr>
+              <tr><td><code>GET /health</code></td><td>Unauthenticated liveness check (<code>{"ok": true, "service": "scopekeep"}</code> only without auth; returns version, uptime, active memory count, and SSE clients when authenticated with Bearer token).</td></tr>
               <tr><td><code>GET /stats</code></td><td>Namespace character/token counts, global content stats, and agent reputation metrics.</td></tr>
               <tr><td><code>GET /system-prompt</code></td><td>Formatted context prompt. Query params: <code>query</code>, <code>max_tokens</code> (default 1500), <code>agent_id</code>, <code>format</code> (<code>text</code> | <code>markdown</code> | <code>json</code>).</td></tr>
               <tr><td><code>GET /compliance/export</code></td><td>Cryptographic audit trail &amp; chain integrity status. Query params: <code>start</code>, <code>end</code>, <code>format</code> (<code>json</code> | <code>markdown</code>).</td></tr>
               <tr><td><code>GET /events</code></td><td>Real-time Server-Sent Events (SSE) stream for <code>memory_added</code>, <code>memory_updated</code>, <code>memory_deleted</code>, <code>memory_retrieved</code>, and <code>memories_consolidated</code>.</td></tr>
               <tr><td><code>POST /remember</code></td><td>Quick save accepting either <code>text/plain</code> or JSON <code>{ content, importance?, namespace? }</code>.</td></tr>
-              <tr><td><code>POST /add</code></td><td>Structured memory store: <code>{ content, importance?, agent_id?, session_id?, shared? }</code>.</td></tr>
-              <tr><td><code>POST /search</code></td><td>Hybrid retrieval: <code>{ query, limit?, agent_id?, session_id? }</code>.</td></tr>
-              <tr><td><code>POST /context</code></td><td>Token-budgeted context assembly: <code>{ query, max_tokens?, agent_id?, session_id?, intent? }</code>.</td></tr>
+              <tr><td><code>POST /add</code></td><td>Structured memory store: <code>{ content, importance?, agent_id?, session_id?, shared?, scope? }</code>.</td></tr>
+              <tr><td><code>POST /search</code></td><td>Hybrid retrieval: <code>{ query, limit?, agent_id?, session_id?, scope? }</code>.</td></tr>
+              <tr><td><code>POST /context</code></td><td>Token-budgeted context assembly: <code>{ query, max_tokens?, agent_id?, session_id?, intent?, scope? }</code>.</td></tr>
               <tr><td><code>POST /verify</code></td><td>Verify attestation signature &amp; hash chain: <code>{ attestation_id }</code>.</td></tr>
               <tr><td><code>POST /batch/add</code></td><td>Bulk store up to 200 memories in one call: <code>{ memories: [...] }</code>.</td></tr>
               <tr><td><code>POST /batch/search</code></td><td>Run up to 50 search queries in parallel: <code>{ queries: [...], limit? }</code>.</td></tr>
-              <tr><td><code>POST /tool</code></td><td>Generic MCP tool runner (<code>{ name, arguments }</code>). Disabled unless <code>PERSYST_ENABLE_GENERIC_TOOL=1</code>.</td></tr>
+              <tr><td><code>POST /tool</code></td><td>Generic MCP tool runner (<code>{ name, arguments }</code>). Disabled unless <code>SCOPEKEEP_ENABLE_GENERIC_TOOL=1</code>.</td></tr>
             </tbody>
           </table></div>
 
@@ -717,44 +726,51 @@ curl -N -H "Authorization: Bearer $TOKEN" http://127.0.0.1:4321/events</code></p
           </div>
 
           <div class="callout warn">
-            <strong>Security Guardrail:</strong> Binding beyond loopback (e.g., <code>PERSYST_HOST=0.0.0.0</code>) is refused unless an explicit <code>PERSYST_API_KEY</code> is supplied. Cross-origin browser access is blocked unless explicitly allowlisted via <code>PERSYST_ALLOWED_ORIGINS</code>. The generic <code>POST /tool</code> endpoint is disabled unless <code>PERSYST_ENABLE_GENERIC_TOOL=1</code>.
+            <strong>Security Guardrail:</strong> Binding beyond loopback (e.g., <code>SCOPEKEEP_HOST=0.0.0.0</code>) is refused unless an explicit <code>SCOPEKEEP_API_KEY</code> is supplied. Cross-origin browser access is blocked unless explicitly allowlisted via <code>SCOPEKEEP_ALLOWED_ORIGINS</code>. The generic <code>POST /tool</code> endpoint is disabled unless <code>SCOPEKEEP_ENABLE_GENERIC_TOOL=1</code>.
           </div>
         </section>
 
         <!-- SECTION 10: ENVIRONMENT VARIABLES -->
-        <section class="doc-section" id="env-vars" data-keywords="env environment variables scopekeep_ persyst_ port api key db key search mode auto supersede capture">
+        <section class="doc-section" id="env-vars" data-keywords="env environment variables scopekeep_ persyst_ port api key db key search mode auto supersede capture sealed alias">
           <div class="doc-section-head">
             <div>
               <div class="mono">10 / CONFIGURATION</div>
-              <h2>Environment Variables Reference</h2>
+              <h2>Environment Variables &amp; Legacy Aliases</h2>
             </div>
             <span class="badge dark">Runtime Config</span>
           </div>
 
+          <p><code>ScopeKeep</code> is the canonical public name. Always prefer <code>SCOPEKEEP_*</code> variables in new configs; legacy <code>PERSYST_*</code> names remain working as deprecated aliases (canonical <code>SCOPEKEEP_*</code> wins if both are set).</p>
+
           <div class="table-wrap"><table class="model-table">
-            <thead><tr><th>Variable</th><th>Default</th><th>Effect</th></tr></thead>
+            <thead><tr><th>Canonical Variable</th><th>Deprecated Alias</th><th>Default</th><th>Effect</th></tr></thead>
             <tbody>
-              <tr><td><code>SCOPEKEEP_WORKSPACE_ROOT</code></td><td><code>process.cwd()</code></td><td>Canonical repo/workspace directory used to compute the isolated <code>workspace_id</code>.</td></tr>
-              <tr><td><code>SCOPEKEEP_WORKSPACE_ID</code></td><td>SHA-256 hash</td><td>Explicit override for the workspace identifier.</td></tr>
-              <tr><td><code>SCOPEKEEP_DIR</code> / <code>PERSYST_DIR</code></td><td><code>~/.scopekeep</code></td><td>Base directory for workspace databases, keys, and gateway tokens.</td></tr>
-              <tr><td><code>SCOPEKEEP_DB</code> / <code>PERSYST_DB</code></td><td>Per-workspace DB</td><td>Override path to a specific SQLite database file.</td></tr>
-              <tr><td><code>SCOPEKEEP_DB_KEY</code> / <code>SCOPEKEEP_DB_KEY_FILE</code></td><td><code>scopekeep.key</code></td><td>Supply your own AES-256 database encryption key (&ge;16 chars) or keyfile path.</td></tr>
-              <tr><td><code>SCOPEKEEP_DISABLE_DB_ENCRYPTION</code></td><td><code>0</code></td><td>Set to <code>1</code> only if you intentionally require an unencrypted plaintext SQLite file.</td></tr>
-              <tr><td><code>PERSYST_PROJECT</code></td><td><code>shared</code></td><td>Default project namespace merged with <code>shared</code> during retrieval.</td></tr>
-              <tr><td><code>PERSYST_SEARCH_MODE</code></td><td>hybrid</td><td>Set to <code>rrf</code> to enable Reciprocal Rank Fusion (<code>k=60</code>) across FTS5 + vector KNN.</td></tr>
-              <tr><td><code>PERSYST_AUTO_SUPERSEDE</code></td><td><code>0</code></td><td>Set to <code>1</code> to automatically close <code>valid_until</code> on contradicted memories instead of returning review proposals.</td></tr>
-              <tr><td><code>PERSYST_HTTP_ENABLED</code></td><td><code>0</code></td><td>Set to <code>1</code> to enable the optional authenticated loopback HTTP/SSE gateway.</td></tr>
-              <tr><td><code>PORT</code> / <code>PERSYST_HOST</code></td><td><code>4321</code> / <code>127.0.0.1</code></td><td>Port and bind address for the optional HTTP gateway.</td></tr>
-              <tr><td><code>PERSYST_API_KEY</code> / <code>SCOPEKEEP_API_KEY</code></td><td>Auto-generated file</td><td>Explicit bearer token for HTTP gateway authentication (required for non-loopback bind).</td></tr>
-              <tr><td><code>PERSYST_ALLOWED_ORIGINS</code></td><td><em>(empty)</em></td><td>Comma-separated CORS origins permitted to call the HTTP gateway.</td></tr>
-              <tr><td><code>PERSYST_ENABLE_GENERIC_TOOL</code></td><td><code>0</code></td><td>Set to <code>1</code> to enable the compatibility <code>POST /tool</code> endpoint on the HTTP gateway.</td></tr>
-              <tr><td><code>PERSYST_MAX_BODY_BYTES</code></td><td><code>1048576</code> (1 MB)</td><td>Maximum JSON/text request payload size accepted by the HTTP gateway.</td></tr>
-              <tr><td><code>PERSYST_TOKEN_FILE</code></td><td><code>~/.scopekeep/gateway-token</code></td><td>Custom file path for reading/writing the auto-generated HTTP gateway bearer token.</td></tr>
-              <tr><td><code>PERSYST_CAPTURE_ENABLED</code></td><td><code>0</code></td><td>Opt-in passive transcript watcher (off by default; not launch-grade on Windows).</td></tr>
-              <tr><td><code>PERSYST_AUTO_CONSOLIDATE</code></td><td><code>0</code></td><td>Set to <code>1</code> (with HTTP gateway active) to run scheduled daily consolidation proposal sweeps.</td></tr>
-              <tr><td><code>PERSYST_ATTEST_QUERY_TEXT</code></td><td><code>0</code></td><td>Set to <code>1</code> to store raw query text inside attestations instead of SHA-256 hashes.</td></tr>
-              <tr><td><code>PERSYST_REINDEX_ON_START</code></td><td><code>0</code></td><td>Set to <code>1</code> (with HTTP enabled) to rebuild missing vector embeddings on startup.</td></tr>
-              <tr><td><code>PERSYST_UPDATE_RULES</code></td><td>enabled</td><td>Set to <code>0</code> / <code>false</code> to skip automatic workspace rule file refreshes.</td></tr>
+              <tr><td><code>SCOPEKEEP_WORKSPACE_ROOT</code></td><td><code>PERSYST_WORKSPACE_ROOT</code>, <code>PERSYST_PROJECT_ROOT</code></td><td><code>process.cwd()</code></td><td>Canonical repo/workspace directory used to compute the isolated <code>workspace_id</code>.</td></tr>
+              <tr><td><code>SCOPEKEEP_WORKSPACE_ID</code></td><td><code>PERSYST_WORKSPACE_ID</code></td><td>SHA-256 hash</td><td>Explicit override for the workspace identifier.</td></tr>
+              <tr><td><code>SCOPEKEEP_DIR</code></td><td><code>PERSYST_DIR</code></td><td><code>~/.scopekeep</code></td><td>Base directory for workspace databases, global DB, keys, and gateway tokens.</td></tr>
+              <tr><td><code>SCOPEKEEP_SEALED</code></td><td><code>PERSYST_SEALED</code></td><td><code>0</code> (shared)</td><td>Set to <code>1</code> to force sealed mode (project-only, never opens global DB) or <code>0</code> to force shared mode.</td></tr>
+              <tr><td><code>SCOPEKEEP_DB</code></td><td><code>PERSYST_DB</code></td><td>Per-workspace DB</td><td>Override path to a specific project SQLite database file (disables global layer unless <code>SCOPEKEEP_GLOBAL_DB</code> is set).</td></tr>
+              <tr><td><code>SCOPEKEEP_GLOBAL_DB</code></td><td>&mdash;</td><td><code>&lt;DIR&gt;/global/scopekeep-global.db</code></td><td>Override path to the global user preference SQLite database.</td></tr>
+              <tr><td><code>SCOPEKEEP_DB_KEY</code> / <code>SCOPEKEEP_DB_KEY_FILE</code></td><td>&mdash;</td><td><code>scopekeep.key</code></td><td>Supply your own AES-256 database encryption key (&ge;16 chars) or keyfile path.</td></tr>
+              <tr><td><code>SCOPEKEEP_DISABLE_DB_ENCRYPTION</code></td><td>&mdash;</td><td><code>0</code></td><td>Set to <code>1</code> only if you intentionally require an unencrypted plaintext SQLite file.</td></tr>
+              <tr><td><code>SCOPEKEEP_PROJECT</code></td><td><code>PERSYST_PROJECT</code></td><td><code>shared</code></td><td>Default project namespace merged with <code>shared</code> during retrieval.</td></tr>
+              <tr><td><code>SCOPEKEEP_TOOLSET</code></td><td><code>PERSYST_TOOLSET</code></td><td><code>full</code></td><td><code>full</code> (all 23 tools) or <code>compact</code> (5 core tools + <code>scopekeep_advanced</code> router).</td></tr>
+              <tr><td><code>SCOPEKEEP_SEARCH_MODE</code></td><td><code>PERSYST_SEARCH_MODE</code></td><td><code>hybrid</code></td><td>Set to <code>rrf</code> to enable Reciprocal Rank Fusion (<code>k=60</code>) across FTS5 + vector KNN.</td></tr>
+              <tr><td><code>SCOPEKEEP_AUTO_SUPERSEDE</code></td><td><code>PERSYST_AUTO_SUPERSEDE</code></td><td><code>0</code></td><td>Set to <code>1</code> to automatically close <code>valid_until</code> on same-layer contradicted memories instead of returning review proposals.</td></tr>
+              <tr><td><code>SCOPEKEEP_HTTP_ENABLED</code></td><td><code>PERSYST_HTTP_ENABLED</code></td><td><code>0</code></td><td>Set to <code>1</code> to enable the optional authenticated loopback HTTP/SSE gateway.</td></tr>
+              <tr><td><code>PORT</code> / <code>SCOPEKEEP_HOST</code></td><td><code>PERSYST_HOST</code></td><td><code>4321</code> / <code>127.0.0.1</code></td><td>Port and bind address for the optional HTTP gateway.</td></tr>
+              <tr><td><code>SCOPEKEEP_API_KEY</code></td><td><code>PERSYST_API_KEY</code></td><td>Auto-generated file</td><td>Explicit bearer token for HTTP gateway authentication (required for non-loopback bind).</td></tr>
+              <tr><td><code>SCOPEKEEP_TOKEN_FILE</code></td><td><code>PERSYST_TOKEN_FILE</code></td><td><code>~/.scopekeep/gateway-token</code></td><td>Custom file path for reading/writing the auto-generated HTTP gateway bearer token.</td></tr>
+              <tr><td><code>SCOPEKEEP_ALLOWED_ORIGINS</code></td><td><code>PERSYST_ALLOWED_ORIGINS</code></td><td><em>(empty)</em></td><td>Comma-separated CORS origins permitted to call the HTTP gateway.</td></tr>
+              <tr><td><code>SCOPEKEEP_ENABLE_GENERIC_TOOL</code></td><td><code>PERSYST_ENABLE_GENERIC_TOOL</code></td><td><code>0</code></td><td>Set to <code>1</code> to enable the compatibility <code>POST /tool</code> endpoint on the HTTP gateway.</td></tr>
+              <tr><td><code>SCOPEKEEP_MAX_BODY_BYTES</code></td><td><code>PERSYST_MAX_BODY_BYTES</code></td><td><code>1048576</code> (1 MB)</td><td>Maximum JSON/text request payload size accepted by the HTTP gateway.</td></tr>
+              <tr><td><code>SCOPEKEEP_CAPTURE_ENABLED</code></td><td><code>PERSYST_CAPTURE_ENABLED</code></td><td><code>0</code></td><td>Opt-in passive transcript watcher (off by default; not launch-grade on Windows).</td></tr>
+              <tr><td><code>SCOPEKEEP_AUTO_CONSOLIDATE</code></td><td><code>PERSYST_AUTO_CONSOLIDATE</code></td><td><code>0</code></td><td>Set to <code>1</code> (with HTTP gateway active) to run scheduled daily consolidation proposal sweeps.</td></tr>
+              <tr><td><code>SCOPEKEEP_ATTEST_QUERY_TEXT</code></td><td><code>PERSYST_ATTEST_QUERY_TEXT</code></td><td><code>0</code></td><td>Set to <code>1</code> to store raw query text inside attestations instead of SHA-256 hashes.</td></tr>
+              <tr><td><code>SCOPEKEEP_REINDEX_ON_START</code></td><td><code>PERSYST_REINDEX_ON_START</code></td><td><code>0</code></td><td>Set to <code>1</code> (with HTTP enabled) to rebuild missing vector embeddings on startup.</td></tr>
+              <tr><td><code>SCOPEKEEP_UPDATE_RULES</code></td><td><code>PERSYST_UPDATE_RULES</code></td><td><code>0</code></td><td>Set to <code>1</code> to refresh workspace rule files after watcher ingestion.</td></tr>
+              <tr><td><code>SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS</code></td><td><code>PERSYST_LIGHTWEIGHT_EMBEDDINGS</code></td><td>auto</td><td>Set to <code>1</code> to force deterministic lightweight embeddings even when optional MiniLM is installed.</td></tr>
+              <tr><td><code>SCOPEKEEP_DEBUG</code></td><td><code>PERSYST_DEBUG</code></td><td><em>(empty)</em></td><td>Enables verbose diagnostic logging to stderr.</td></tr>
             </tbody>
           </table></div>
         </section>
@@ -799,11 +815,11 @@ npm test</code></pre>
     <div class="footer-grid">
       <div class="footer-brand">
         <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/><path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/><circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/></svg></span>SCOPEKEEP</a>
-        <p>Governed, project-scoped memory for AI coding agents. Local-first by architecture, encrypted at rest, provable by signature.</p>
+        <p>Governed local-first memory shared across your coding tools (global preferences + project memory), with opt-in sealed mode per repo.</p>
         <div class="socials"><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a><a href="index.html">Home</a></div>
       </div>
       <div class="footer-col"><h4>Start</h4><a href="#connection-lifecycle">How It Connects</a><a href="#installation">Install &amp; Setup</a><a href="#clients">Client Configs</a><a href="#cross-platform">Windows &amp; macOS</a></div>
-      <div class="footer-col"><h4>Daily Use</h4><a href="#memory-ops">View &amp; Export</a><a href="#cli-reference">CLI Commands</a><a href="#mcp-tools">21 MCP Tools</a></div>
+      <div class="footer-col"><h4>Daily Use</h4><a href="#memory-ops">View &amp; Export</a><a href="#cli-reference">CLI Commands</a><a href="#mcp-tools">23 MCP Tools</a></div>
       <div class="footer-col"><h4>Advanced</h4><a href="#architecture">Security &amp; Storage</a><a href="#http-gateway">HTTP Gateway</a><a href="#env-vars">Env Variables</a><a href="#troubleshooting">Troubleshooting</a></div>
       <div class="footer-col"><h4>Project</h4><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">Repository</a><a href="https://github.com/ZayniBaloch/persyst/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/ZayniBaloch/persyst/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
     </div>

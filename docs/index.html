@@ -4,19 +4,19 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ScopeKeep — Governed Memory for AI Coding Agents</title>
-  <meta name="description" content="ScopeKeep is a local-first, project-scoped memory layer for Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, OpenCode, and every MCP client. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
+  <meta name="description" content="ScopeKeep is governed, local-first memory shared by default across your AI coding tools (global preferences + project memory), with opt-in sealed mode per repository. Encrypted at rest with signed retrieval evidence.">
   <meta name="theme-color" content="#f8f4ed">
   <meta property="og:type" content="website">
   <meta property="og:url" content="https://zaynibaloch.github.io/persyst/">
   <meta property="og:site_name" content="ScopeKeep">
   <meta property="og:title" content="ScopeKeep — Governed Memory for AI Coding Agents">
-  <meta property="og:description" content="Local-first project memory for AI coding agents. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
+  <meta property="og:description" content="Shared by default across your coding tools (global preferences + project memory), with opt-in sealed mode per repo. Encrypted at rest with signed evidence.">
   <meta property="og:image" content="https://zaynibaloch.github.io/persyst/hero-keeper.png">
   <meta property="og:image:width" content="2048">
   <meta property="og:image:height" content="1152">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="ScopeKeep — Governed Memory for AI Coding Agents">
-  <meta name="twitter:description" content="Local-first project memory for AI coding agents. Encrypted at rest, workspace-isolated, with signed retrieval evidence.">
+  <meta name="twitter:description" content="Shared by default across your coding tools (global preferences + project memory), with opt-in sealed mode per repo. Encrypted at rest with signed evidence.">
   <meta name="twitter:image" content="https://zaynibaloch.github.io/persyst/hero-keeper.png">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -24,7 +24,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
   <script type="application/ld+json">
-  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ScopeKeep","url":"https://github.com/ZayniBaloch/persyst","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Governed, project-scoped memory and context for AI coding agents.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
+  {"@context":"https://schema.org","@type":"SoftwareApplication","name":"ScopeKeep","url":"https://github.com/ZayniBaloch/persyst","applicationCategory":"DeveloperApplication","operatingSystem":"Linux, macOS, Windows","description":"Governed local-first memory shared across AI coding tools (global preferences + project memory), with opt-in sealed mode per repo.","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}
   </script>
 </head>
 <body>
@@ -81,19 +81,22 @@
       <i class="point two" style="top:160px;right:26%" aria-hidden="true"></i>
       <i class="point three" style="top:280px;right:48%" aria-hidden="true"></i>
       <div class="container"><div class="hero-copy">
-        <div class="mono eyebrow">LOCAL-FIRST MEMORY OVER MCP</div>
+        <div class="eyebrow-row">
+          <div class="mono eyebrow">LOCAL-FIRST MEMORY OVER MCP</div>
+          <span class="alpha-badge">Public alpha &middot; v3.0.0-alpha.2</span>
+        </div>
         <h1>Memory that survives<span>the session.</span>And the audit.</h1>
-        <p class="hero-slogan">Project-scoped memory for AI coding agents &mdash; stored locally, retrieved by meaning, proven by signature.</p>
-        <p class="hero-desc">ScopeKeep gives Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, OpenCode, and any MCP client a shared, AES-256 encrypted memory per workspace. Runs on-demand over stdio with zero 24/7 background daemons.</p>
+        <p class="hero-slogan">Shared by default across your coding tools (global preferences + project memory), with opt-in sealed mode per repo.</p>
+        <p class="hero-desc">ScopeKeep gives Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, Codex, OpenCode, and any MCP client AES-256 encrypted local memory &mdash; sharing personal preferences across repos while keeping project memory isolated and opt-in sealable per client repo.</p>
         <div class="hero-buttons">
-          <a class="button blue" href="#quickstart">Start in 60 seconds <span class="arrow">&rarr;</span></a>
+          <a class="button blue" href="#quickstart">Quick start <span class="arrow">&rarr;</span></a>
           <a class="button light" href="docs.html">Full Documentation &rarr;</a>
         </div>
         <div class="hero-trust">
+          <span><b>Shared</b> by default, <b>--sealed</b> opt-in</span>
           <span><b>Zero</b> open ports by default</span>
           <span><b>AES-256</b> encrypted at rest</span>
           <span><b>Ed25519</b> signed evidence</span>
-          <span><b>Linux · macOS · Windows</b></span>
         </div>
       </div></div>
     </section>
@@ -136,8 +139,8 @@
           </article>
           <article class="flow-step">
             <div class="flow-num">03</div>
-            <h3>Shared encrypted DB</h3>
-            <p>Multiple clients open at once safely share the same AES-256 SQLite database in WAL mode under <code>~/.scopekeep/workspaces/</code>.</p>
+            <h3>Shared encrypted DBs</h3>
+            <p>Multiple clients safely share your per-repo SQLite WAL database under <code>~/.scopekeep/workspaces/</code> plus your global preferences DB (disabled in <code>--sealed</code> repos).</p>
           </article>
           <article class="flow-step">
             <div class="flow-num">04</div>
@@ -147,7 +150,7 @@
         </div>
         <div class="flow-pill-row">
           <span class="pill"><b>Default:</b> MCP stdio (on-demand)</span>
-          <span class="pill"><b>Optional:</b> <code>PERSYST_HTTP_ENABLED=1</code> for live monitor &amp; swarms</span>
+          <span class="pill"><b>Optional:</b> <code>SCOPEKEEP_HTTP_ENABLED=1</code> for live monitor &amp; swarms</span>
           <a class="pill" href="docs.html#connection-lifecycle" style="color:var(--blue);border-color:#bfd9fc;background:var(--blue-soft)">Read connection &amp; shutdown guide &rarr;</a>
         </div>
       </div>
@@ -195,10 +198,10 @@
         <h2 class="section-title" id="spec-title">Built for durable, provable context.</h2>
         <p class="section-copy">Everything ships inside one local package &mdash; no cloud sync, no external vector DB, no accounts. Run the bundled verification suite on your own machine anytime.</p>
         <div class="spec-grid">
-          <article class="spec"><div class="spec-number">100%</div><div class="spec-label">Local-first</div><div class="spec-detail">SQLite + 384-dim on-device MiniLM embeddings. One-time ~50 MB model cache; deterministic offline fallback.</div></article>
-          <article class="spec"><div class="spec-number">21 Tools</div><div class="spec-label">Full MCP tool surface</div><div class="spec-detail">Auto-recall, auto-save, hybrid RRF search, bi-temporal time travel, git ingest, knowledge graph, and audit verification.</div></article>
-          <article class="spec"><div class="spec-number">Ed25519</div><div class="spec-label">Signed retrieval evidence</div><div class="spec-detail">SHA-256 hash-chained attestations prove what was returned, when, and to which agent.</div></article>
-          <article class="spec"><div class="spec-number">$0</div><div class="spec-label">MIT-licensed core</div><span class="free-badge">Open core &middot; Zero telemetry</span><div class="spec-detail">Free local engine today with complete JSONL &amp; privacy exports and verified workspace purge.</div></article>
+          <article class="spec"><div class="spec-number">100%</div><div class="spec-label">Local-first &amp; slim default</div><div class="spec-detail">SQLite + 384-dim deterministic lightweight embeddings by default (zero ONNX download). Optional MiniLM semantic search via <code>npm install @huggingface/transformers</code> (~700 MB with ONNX runtimes).</div></article>
+          <article class="spec"><div class="spec-number">23 Tools</div><div class="spec-label">Full MCP tool surface</div><div class="spec-detail">Auto-recall, auto-save, hybrid RRF search, bi-temporal time travel, git ingest, knowledge graph, token ROI, and audit verification.</div></article>
+          <article class="spec"><div class="spec-number">Ed25519</div><div class="spec-label">Signed retrieval evidence</div><div class="spec-detail">SHA-256 hash-chained attestations record scope and mode (<code>shared</code> or <code>sealed</code>), proving what was returned, when, and to which agent.</div></article>
+          <article class="spec"><div class="spec-number">$0</div><div class="spec-label">MIT-licensed core</div><span class="free-badge">Public alpha &middot; Zero telemetry</span><div class="spec-detail">Free local engine with JSONL &amp; privacy exports and verified <code>purge-workspace</code> / <code>purge-global</code> commands.</div></article>
         </div>
       </div>
     </section>
@@ -207,18 +210,18 @@
       <div class="container">
         <div class="mono section-kicker">AT-A-GLANCE REFERENCE</div>
         <h2 class="section-title" id="ref-title">The stack behind the memory.</h2>
-        <p class="section-copy">Need CLI flags, environment variables, HTTP endpoints, or all 21 MCP tools? Jump straight into the <a href="docs.html" style="color:var(--blue);font-weight:800">complete searchable documentation &rarr;</a></p>
+        <p class="section-copy">Need CLI flags, environment variables, HTTP endpoints, or all 23 MCP tools? Jump straight into the <a href="docs.html" style="color:var(--blue);font-weight:800">complete searchable documentation &rarr;</a></p>
         <div class="table-wrap"><table class="model-table">
           <caption>ScopeKeep technical reference</caption>
           <thead><tr><th scope="col">Component</th><th scope="col">Details</th></tr></thead>
           <tbody>
-            <tr><td>Storage &amp; Isolation</td><td>One AES-256 encrypted SQLite database per workspace under <code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code> using <code>better-sqlite3-multiple-ciphers</code> (SQLCipher) in WAL mode.</td></tr>
+            <tr><td>Two-Layer Storage &amp; Sealed Mode</td><td>Shared by default: encrypted project DB under <code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code> plus encrypted global user preferences DB under <code>~/.scopekeep/global/scopekeep-global.db</code>. Opt into strict project-only isolation per repo via <code>init --sealed</code>, <code>.scopekeep.json</code>, or <code>SCOPEKEEP_SEALED=1</code> (sealed processes never open the global DB).</td></tr>
             <tr><td>Bi-Temporal Model</td><td>Tracks <code>valid_from</code>, <code>valid_until</code>, and <code>assertion_time</code>. Reconstruct historical knowledge with <code>get_memories_as_of</code>; superseded facts remain intact in version chains.</td></tr>
-            <tr><td>Hybrid Retrieval</td><td>FTS5 (BM25) + <code>sqlite-vec</code> KNN over 384-dim MiniLM embeddings with 4 modes (<code>hybrid</code>, <code>rrf</code> k=60, <code>bm25</code>, <code>vector</code>), keyword boost, importance decay, and MMR diversification.</td></tr>
-            <tr><td>Contradiction Handling</td><td>Two-stage semantic + deterministic polarity/antonym/key-term detector. Proposal mode (&gt;0.70 cosine) returns review proposals; auto-supersede mode (&gt;0.50 cosine with <code>PERSYST_AUTO_SUPERSEDE=1</code>) closes <code>valid_until</code> non-destructively.</td></tr>
-            <tr><td>Evidence &amp; Safety</td><td>Ed25519 signatures chained with SHA-256 (<code>verify_attestation</code>), automatic secret/credential redaction before persistence, full JSON privacy export, and confirmation-gated <code>VACUUM</code> purge.</td></tr>
-            <tr><td>Transport</td><td>MCP over stdio (default, on-demand per client, zero open ports). Optional loopback HTTP/SSE gateway on port <code>4321</code> gated behind <code>PERSYST_HTTP_ENABLED=1</code> + bearer token auth.</td></tr>
-            <tr><td>Supported Clients</td><td>Claude Desktop, VS Code, Cursor, Claude Code, Antigravity / Gemini, OpenCode, Aider, Continue.dev, and any standard MCP client across Linux, macOS, and Windows.</td></tr>
+            <tr><td>Hybrid Retrieval</td><td>FTS5 (BM25) + <code>sqlite-vec</code> KNN over 384-dim embeddings (lightweight deterministic by default; optional MiniLM when <code>@huggingface/transformers</code> is installed) with 4 modes (<code>hybrid</code>, <code>rrf</code> k=60, <code>bm25</code>, <code>vector</code>), project-over-global precedence, importance decay, and MMR diversification.</td></tr>
+            <tr><td>Contradiction Handling</td><td>Two-stage semantic + deterministic polarity/antonym/key-term detector. Proposal mode (&gt;0.70 cosine) returns review proposals; auto-supersede mode (<code>SCOPEKEEP_AUTO_SUPERSEDE=1</code>, alias <code>PERSYST_AUTO_SUPERSEDE</code>) closes <code>valid_until</code> on same-layer conflicts; cross-layer conflicts always return review proposals.</td></tr>
+            <tr><td>Evidence &amp; Safety</td><td>Ed25519 signatures chained with SHA-256 (<code>verify_attestation</code>) covering scope and workspace mode, automatic secret/credential redaction before persistence across both layers, full JSON privacy export, and confirmation-gated <code>VACUUM</code> purge.</td></tr>
+            <tr><td>Transport</td><td>MCP over stdio (default, on-demand per client, zero open ports). Optional loopback HTTP/SSE gateway on port <code>4321</code> gated behind <code>SCOPEKEEP_HTTP_ENABLED=1</code> (alias <code>PERSYST_HTTP_ENABLED</code>) + bearer token auth.</td></tr>
+            <tr><td>Supported Clients</td><td>Claude Desktop, VS Code, Cursor, Claude Code, Codex, Antigravity / Gemini, OpenCode, Aider, Continue.dev, and any standard MCP client across Linux, macOS, and Windows.</td></tr>
           </tbody>
         </table></div>
       </div>
@@ -256,8 +259,8 @@
           <p>Looking for step-by-step commands? Open the <a href="docs.html" style="color:var(--blue);font-weight:800">full searchable docs &rarr;</a>.</p>
         </div>
         <div class="faq-list">
-          <details open><summary>Does ScopeKeep run 24/7 in the background or use an HTTP server?</summary><p><strong>No.</strong> By default it runs on-demand over <strong>MCP stdio</strong>. Your AI app (Claude Desktop, Antigravity, VS Code, Cursor, OpenCode) launches <code>node index.js</code> when you open the app and closes it when you quit. When no client is open, nothing is running and no ports are open. The HTTP gateway on port <code>4321</code> is strictly opt-in (<code>PERSYST_HTTP_ENABLED=1</code>).</p></details>
-          <details><summary>Can multiple AI apps share the same memory at the same time?</summary><p>Yes. Each open client spawns its own lightweight stdio process pointing at the same canonical workspace directory. SQLite WAL mode safely coordinates concurrent reads and writes to <code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code>.</p></details>
+          <details open><summary>Does ScopeKeep run 24/7 in the background or use an HTTP server?</summary><p><strong>No.</strong> By default it runs on-demand over <strong>MCP stdio</strong>. Your AI app (Claude Desktop, Antigravity, VS Code, Cursor, OpenCode) launches pinned <code>scopekeep@3.0.0-alpha.2</code> when you open the app and closes it when you quit. When no client is open, nothing is running and no ports are open. The HTTP gateway on port <code>4321</code> is strictly opt-in (<code>SCOPEKEEP_HTTP_ENABLED=1</code>, legacy alias <code>PERSYST_HTTP_ENABLED</code>).</p></details>
+          <details><summary>Can multiple AI apps share memory — and how does sealed mode work?</summary><p>Yes. By default ScopeKeep is <strong>shared across your coding tools</strong> in two layers: your global preferences DB (<code>~/.scopekeep/global/scopekeep-global.db</code>) follows you across non-sealed repos, while repo-specific decisions stay isolated inside each repo's encrypted SQLite WAL database (<code>~/.scopekeep/workspaces/ws_&lt;hash&gt;/scopekeep.db</code>). Project rules always override conflicting global preferences. For confidential or client repos, run <code>scopekeep init --sealed</code> (or commit <code>.scopekeep.json</code> with <code>{"sealed": true}</code>) so that workspace never reads or writes the global DB.</p></details>
           <details><summary>How do I inspect or export what is currently stored in memory?</summary><p>Because the database is AES-256 encrypted at rest, plain <code>sqlite3</code> cannot read it directly. Use <code>node index.js status</code> for counts, <code>node index.js export memories.jsonl</code> (add <code>--all</code> for archived history), <code>node index.js privacy-export backup.json</code> for a complete workspace dump, or ask your AI client to run <code>get_recent_memories</code>. See <a href="docs.html#memory-ops">Memory Inspection &amp; Export</a>.</p></details>
           <details><summary>How do I run ScopeKeep on Windows or macOS?</summary><p>Clone the repo on the target machine and run a fresh <code>npm install</code> using Node.js 20 LTS or 22 LTS (never copy Linux <code>node_modules</code> across operating systems). Then run <code>node index.js init --mcp=&lt;client&gt;</code>. To move memories across machines, export JSONL and run <code>node index.js import</code>. See <a href="docs.html#cross-platform">Cross-Platform Guide</a>.</p></details>
           <details><summary>How do I stop or completely uninstall it?</summary><p>Quit your AI client (or press <code>Ctrl+C</code> if started manually in a terminal). To remove editor/rule wiring without touching memories, run <code>node index.js uninstall</code>. To permanently erase all workspace data, run <code>node index.js purge-workspace --confirm=&lt;workspace-id&gt;</code>.</p></details>
@@ -269,7 +272,7 @@
     <div class="container cta">
       <div>
         <h2>Ready for the full operations manual?</h2>
-        <p>Every CLI command, all 21 MCP tools, client configs, HTTP gateway API, and Linux/macOS/Windows instructions in one searchable page.</p>
+        <p>Every CLI command, all 23 MCP tools, client configs, HTTP gateway API, and Linux/macOS/Windows instructions in one searchable page.</p>
       </div>
       <div class="cta-actions">
         <a class="button blue" href="docs.html">Open Full Docs <span class="arrow">&rarr;</span></a>
@@ -282,11 +285,11 @@
     <div class="footer-grid">
       <div class="footer-brand">
         <a class="brand" href="index.html"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 64 64" width="22" height="22"><rect x="5" y="5" width="54" height="54" rx="15" fill="none" stroke="currentColor" stroke-width="5"/><path d="M20 35 v8 a5 5 0 0 0 5 5 h14 a5 5 0 0 0 5 -5 v-8" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round"/><circle class="orb" cx="32" cy="27" r="8.5" fill="#1477f8"/><circle cx="41.5" cy="15.5" r="2.6" fill="#e59a54"/></svg></span>SCOPEKEEP</a>
-        <p>Governed, project-scoped memory for AI coding agents. Local-first by architecture, encrypted at rest, provable by signature.</p>
+        <p>Governed local-first memory shared across your coding tools (global preferences + project memory), with opt-in sealed mode per repo.</p>
         <div class="socials"><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a><a href="docs.html">Docs</a></div>
       </div>
       <div class="footer-col"><h4>Documentation</h4><a href="docs.html#connection-lifecycle">How It Connects</a><a href="docs.html#clients">Client Setup</a><a href="docs.html#cross-platform">Linux / macOS / Windows</a><a href="docs.html#memory-ops">Inspect &amp; Export</a></div>
-      <div class="footer-col"><h4>Reference</h4><a href="docs.html#cli-reference">CLI Commands</a><a href="docs.html#mcp-tools">21 MCP Tools</a><a href="docs.html#http-gateway">HTTP Gateway &amp; Monitor</a><a href="docs.html#env-vars">Environment Variables</a></div>
+      <div class="footer-col"><h4>Reference</h4><a href="docs.html#cli-reference">CLI Commands</a><a href="docs.html#mcp-tools">23 MCP Tools</a><a href="docs.html#http-gateway">HTTP Gateway &amp; Monitor</a><a href="docs.html#env-vars">Environment Variables</a></div>
       <div class="footer-col"><h4>Architecture</h4><a href="docs.html#architecture">Encryption &amp; Bi-Temporal</a><a href="#governance">Governance &amp; Audits</a><a href="docs.html#troubleshooting">Troubleshooting</a></div>
       <div class="footer-col"><h4>Project</h4><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">Repository</a><a href="https://github.com/ZayniBaloch/persyst/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/ZayniBaloch/persyst/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
     </div>

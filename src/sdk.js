@@ -21,7 +21,7 @@ export class Persyst {
     this.mode = config.mode || null;
     this.host = config.host || '127.0.0.1';
     this.port = config.port || 4321;
-    this.apiKey = config.apiKey || process.env.PERSYST_API_KEY || readDefaultGatewayToken();
+    this.apiKey = config.apiKey || process.env.SCOPEKEEP_API_KEY || process.env.PERSYST_API_KEY || readDefaultGatewayToken();
     this._detectedMode = null;
   }
 

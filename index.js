@@ -16,7 +16,7 @@
  */
 
 // If running inside Bun (like Qwen's internal runtime), spawn Node.js instead
-if (process.versions.bun && !process.env.PERSYST_RUN_BY_NODE) {
+if (process.versions.bun && !process.env.SCOPEKEEP_RUN_BY_NODE && !process.env.PERSYST_RUN_BY_NODE) {
   const { spawn } = await import('child_process');
   // Prefer NODE env var (set by nvm/fnm/volta), then fall back to 'node' on PATH
   const nodeExec = process.env.NODE || 'node';
@@ -27,6 +27,7 @@ if (process.versions.bun && !process.env.PERSYST_RUN_BY_NODE) {
     stdio: 'inherit',
     env: {
       ...process.env,
+      SCOPEKEEP_RUN_BY_NODE: 'true',
       PERSYST_RUN_BY_NODE: 'true'
     }
   });

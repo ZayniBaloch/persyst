@@ -8,13 +8,13 @@
  * /stats every 10 seconds to show a running context snapshot.
  *
  * Usage:
- *   npx scopekeep monitor
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 monitor
  *   node bin/monitor.js
  *   node bin/monitor.js --port 4321
  *   node bin/monitor.js --context          (snapshot only, no event stream)
  *
  * Requirements:
- *   - ScopeKeep server must be running (npx scopekeep OR node index.js)
+ *   - ScopeKeep server must be running (npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 OR node index.js)
  *   - Server gateway port 4321 must be accessible (http://127.0.0.1:4321)
  */
 
@@ -418,7 +418,7 @@ async function runContextSnapshot() {
     printStatsPanel(health, stats);
   } catch (err) {
     console.log(`  ${red('[ERROR]')} Cannot reach ScopeKeep server at ${BASE_URL}`);
-    console.log(`  ${dim('Make sure scopekeep is running: npx scopekeep')}`);
+    console.log(`  ${dim('Make sure scopekeep is running: npx -y @zainbaluch/scopekeep@3.0.0-alpha.3')}`);
     console.log(`  ${dim('Error: ' + err.message)}`);
     process.exit(1);
   }
@@ -532,7 +532,7 @@ async function main() {
     console.log(`  ${red('[ERROR]')} Cannot reach ScopeKeep server at ${cyan(BASE_URL)}`);
     console.log('');
     console.log(`  ${bold('Start the server first:')}`);
-    console.log(`    npx scopekeep`);
+    console.log(`    npx -y @zainbaluch/scopekeep@3.0.0-alpha.3`);
     console.log(`    node index.js`);
     console.log('');
     console.log(`  ${dim('Error: ' + err.message)}`);

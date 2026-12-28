@@ -7,12 +7,12 @@
  * Starts the MCP server on stdio transport.
  * 
  * Usage:
- *   node index.js          (direct - starts MCP server)
- *   npx scopekeep          (via npm - starts MCP server)
- *   npx scopekeep setup    (install Claude Code hooks)
- *   npx scopekeep init     (initialize workspace rules and git hooks)
- *   npx scopekeep ingest   (manually ingest git commits)
- *   scopekeep              (if installed globally)
+ *   node index.js                                        (direct - starts MCP server)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3           (via npm - starts MCP server)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup     (install Claude Code hooks)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init      (initialize workspace rules and git hooks)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 ingest    (manually ingest git commits)
+ *   scopekeep                                            (if installed globally)
  */
 
 // If running inside Bun (like Qwen's internal runtime), spawn Node.js instead

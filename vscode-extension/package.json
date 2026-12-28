@@ -52,8 +52,8 @@
       "properties": {
         "scopekeep.package": {
           "type": "string",
-          "default": "scopekeep@3.0.0-alpha.2",
-          "description": "Pinned npm package spec used to start the local ScopeKeep service."
+          "default": "@zainbaluch/scopekeep@alpha",
+          "description": "npm package spec used to start the local ScopeKeep service."
         },
         "scopekeep.port": {
           "type": "number",

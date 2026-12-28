@@ -3,7 +3,7 @@ const crypto = require("crypto");
 const http = require("http");
 const { spawn } = require("child_process");
 
-const DEFAULT_PACKAGE_SPEC = "scopekeep@3.0.0-alpha.2";
+const DEFAULT_PACKAGE_SPEC = "@zainbaluch/scopekeep@alpha";
 
 let serviceProcess = null;
 let serviceState = null;

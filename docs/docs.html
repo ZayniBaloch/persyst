@@ -102,7 +102,7 @@
       <div class="docs-main">
         <div class="docs-hero">
           <div class="eyebrow-row" style="margin-bottom:8px">
-            <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.2</div>
+            <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.3</div>
             <span class="alpha-badge">Public alpha</span>
           </div>
           <h1>ScopeKeep Documentation</h1>
@@ -201,12 +201,12 @@ Get-CimInstance Win32_Process -Filter "Name='node.exe'" |
           <div class="code-panel">
             <div class="code-head"><span>TERMINAL</span><button class="copy-button">Copy</button></div>
             <pre><code># Inside any project folder (pin exact alpha version):
-npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode
-npx -y scopekeep@3.0.0-alpha.2 doctor
-npx -y scopekeep@3.0.0-alpha.2 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
 # For confidential/client repos that must never touch global preferences:
-npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode --sealed</code></pre>
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed</code></pre>
           </div>
 
           <h3>Option B: Source checkout (development &amp; evaluation)</h3>
@@ -259,7 +259,7 @@ npm run test:smoke</code></pre>
 
             <!-- Claude Desktop -->
             <div class="tab-panel active" data-tab-panel="c-claude">
-              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=claude-desktop</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop</code></p>
               <p><strong>Config file locations:</strong><br>
                 Linux: <code>~/.config/Claude/claude_desktop_config.json</code><br>
                 macOS: <code>~/Library/Application Support/Claude/claude_desktop_config.json</code><br>
@@ -271,7 +271,7 @@ npm run test:smoke</code></pre>
   "mcpServers": {
     "scopekeep": {
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project",
@@ -292,7 +292,7 @@ npm run test:smoke</code></pre>
 
             <!-- VS Code -->
             <div class="tab-panel" data-tab-panel="c-vscode">
-              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode</code></p>
               <p><strong>Config file:</strong> <code>.vscode/mcp.json</code> inside your workspace root (portable via <code>${workspaceFolder}</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>.vscode/mcp.json</span><button class="copy-button">Copy</button></div>
@@ -301,7 +301,7 @@ npm run test:smoke</code></pre>
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
@@ -315,7 +315,7 @@ npm run test:smoke</code></pre>
 
             <!-- Cursor -->
             <div class="tab-panel" data-tab-panel="c-cursor">
-              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=cursor</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cursor</code></p>
               <p><strong>Config file:</strong> <code>~/.cursor/mcp.json</code> (plus project rule <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.cursor/mcp.json</span><button class="copy-button">Copy</button></div>
@@ -324,7 +324,7 @@ npm run test:smoke</code></pre>
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
@@ -337,7 +337,7 @@ npm run test:smoke</code></pre>
 
             <!-- Antigravity / Gemini -->
             <div class="tab-panel" data-tab-panel="c-antigravity">
-              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=gemini</code></p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini</code></p>
               <p><strong>Config file:</strong> <code>~/.gemini/config/mcp_config.json</code> (and workspace instructions in <code>.agents/AGENTS.md</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.gemini/config/mcp_config.json</span><button class="copy-button">Copy</button></div>
@@ -346,7 +346,7 @@ npm run test:smoke</code></pre>
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
@@ -367,17 +367,17 @@ npm run test:smoke</code></pre>
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["npx", "-y", "scopekeep@3.0.0-alpha.2"]
+      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]
     }
   }
 }</code></pre>
               </div>
-              <p>OpenCode launches the pinned local stdio process when started and closes it cleanly when you exit.</p>
+              <p>OpenCode launches the pinned local stdio process (<code>["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]</code>) when started and closes it cleanly when you exit.</p>
             </div>
 
             <!-- Claude Code -->
             <div class="tab-panel" data-tab-panel="c-claudecode">
-              <p><strong>Auto-configure:</strong> <code>npx -y scopekeep@3.0.0-alpha.2 init --mcp=claude-code</code> and hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>npx -y scopekeep@3.0.0-alpha.2 setup</code>.</p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code</code> and hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup</code>.</p>
               <p><strong>Config file:</strong> <code>~/.claude.json</code></p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.claude.json</span><button class="copy-button">Copy</button></div>
@@ -386,7 +386,7 @@ npm run test:smoke</code></pre>
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
@@ -548,7 +548,7 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
             <span class="badge dark">node index.js &lt;cmd&gt;</span>
           </div>
 
-          <p>All commands can be run as <code>node index.js &lt;subcommand&gt;</code> (source checkout) or <code>npx scopekeep &lt;subcommand&gt;</code>.</p>
+          <p>All commands can be run as <code>node index.js &lt;subcommand&gt;</code> (source checkout) or <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 &lt;subcommand&gt;</code>.</p>
 
           <div class="table-wrap"><table class="model-table">
             <thead><tr><th>Command</th><th>Description &amp; Flags</th></tr></thead>
@@ -574,7 +574,7 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           </table></div>
 
           <h3>Global Bin Aliases &amp; <code>npm</code> Scripts</h3>
-          <p>When installed globally (<code>npm install -g scopekeep</code>), the package registers: <code>scopekeep</code>, <code>scopekeepd</code>, <code>scopekeep-init</code>, <code>scopekeep-setup</code>, <code>scopekeep-export</code>, and <code>scopekeep-import</code>. Inside a source checkout you can also run <code>npm start</code>, <code>npm run monitor</code>, <code>npm run monitor:context</code>, <code>npm run export</code>, <code>npm run import</code>, <code>npm run privacy:export</code>, <code>npm run test:smoke</code>, <code>npm run test:stress</code>, and <code>npm test</code>.</p>
+          <p>When installed globally (<code>npm install -g @zainbaluch/scopekeep@alpha</code>), the package registers: <code>scopekeep</code>, <code>scopekeepd</code>, <code>scopekeep-init</code>, <code>scopekeep-setup</code>, <code>scopekeep-export</code>, and <code>scopekeep-import</code>. Inside a source checkout you can also run <code>npm start</code>, <code>npm run monitor</code>, <code>npm run monitor:context</code>, <code>npm run export</code>, <code>npm run import</code>, <code>npm run privacy:export</code>, <code>npm run test:smoke</code>, <code>npm run test:stress</code>, and <code>npm test</code>.</p>
         </section>
 
         <!-- SECTION 7: ALL 23 MCP TOOLS -->

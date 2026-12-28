@@ -93,7 +93,7 @@
       ],
       status: [
         ['', '$ node index.js status', 'c-blue'],
-        ['320', 'ScopeKeep 3.0.0-alpha.2', ''],
+        ['320', 'ScopeKeep 3.0.0-alpha.3', ''],
         ['120', 'Workspace ID: ws_e2c760b2deaedbf0eb51', ''],
         ['120', 'Database:     ~/.scopekeep/workspaces/ws_e2c760b2deaedbf0eb51/scopekeep.db', ''],
         ['120', 'Encryption:   enabled (keyfile, AES-256 SQLCipher)', 'c-green'],
@@ -179,21 +179,21 @@ node index.js doctor; node index.js status`,
       vscode: {
         label: 'VS CODE (.vscode/mcp.json)',
         unix: `# Inside your project folder:
-npx scopekeep@latest init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 
 # Or from a local source checkout:
 node index.js init --mcp=vscode
 
 # Check health & start via Command Palette -> "MCP: List Servers"
-node index.js doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
         win: `# Inside your project folder (PowerShell):
-npx scopekeep@latest init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 
 # Or from a local source checkout:
 node index.js init --mcp=vscode
 
 # Check health & start via Command Palette -> "MCP: List Servers"
-node index.js doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
         noteUnix: 'Creates a portable <code>.vscode/mcp.json</code> bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
         noteWin: 'Creates a portable <code>.vscode\\mcp.json</code> bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
       },
@@ -236,7 +236,7 @@ cat <<'EOF' > opencode.json
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["npx", "-y", "scopekeep"]
+      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]
     }
   }
 }
@@ -248,13 +248,13 @@ EOF`,
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["npx", "-y", "scopekeep"]
+      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]
     }
   }
 }
 '@ | Set-Content opencode.json`,
         noteUnix: 'OpenCode launches ScopeKeep as a local stdio process on startup and closes it automatically when you exit OpenCode.',
-        noteWin: 'For a local source checkout, replace <code>["npx", "-y", "scopekeep"]</code> with <code>["node", "C:/path/to/persyst/index.js"]</code>.'
+        noteWin: 'For a local source checkout, replace <code>["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]</code> with <code>["node", "C:/path/to/persyst/index.js"]</code>.'
       },
       'claude-code': {
         label: 'CLAUDE CODE (~/.claude.json)',

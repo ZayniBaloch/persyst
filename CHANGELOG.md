@@ -3,6 +3,17 @@
 All notable changes to ScopeKeep are documented here. The project is in
 public alpha; versions before 3.0.0 may break without notice.
 
+## 3.0.0-alpha.3
+
+- Moved npm publishing to the scoped package `@zainbaluch/scopekeep`
+  (original unscoped `scopekeep` npm account is unavailable pending recovery).
+- Updated generated MCP configs, `doctor` validation (accepting pinned
+  `@zainbaluch/scopekeep@<version>` and flagging legacy unscoped or unpinned
+  specs), README/docs install commands, VS Code extension default
+  (`@zainbaluch/scopekeep@alpha`), and MCP Registry metadata (`server.json`)
+  to the scoped package.
+- No memory storage format change in this release.
+
 ## 3.0.0-alpha.2
 
 - Generated MCP configs (VS Code, Cursor, Claude Code/Desktop, Continue,

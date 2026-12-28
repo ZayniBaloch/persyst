@@ -4,9 +4,9 @@
  * ScopeKeep workspace rules generator and editor configuration builder.
  * 
  * Usage:
- *   npx scopekeep init
- *   npx scopekeep init --mcp vscode,cursor
- *   npx scopekeep init --mcp=vscode,cursor
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp vscode,cursor
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode,cursor
  * 
  * What it does:
  *   1. Safely creates or appends system instructions to `.cursorrules` and `.windsurfrules`
@@ -30,12 +30,14 @@ const __dirname = dirname(__filename);
 
 const CONFIG_DIR = join(homedir(), '.scopekeep');
 
-// Generated configs pin the exact version that generated them, so an MCP
-// client never silently auto-upgrades to a different (e.g. alpha) release.
-export const PACKAGE_VERSION = JSON.parse(
+// Generated configs pin the exact package name and version that generated them,
+// so an MCP client never silently auto-upgrades to a different release.
+const PACKAGE_META = JSON.parse(
   readFileSync(join(__dirname, '..', 'package.json'), 'utf8')
-).version;
-export const PINNED_PACKAGE = `scopekeep@${PACKAGE_VERSION}`;
+);
+export const PACKAGE_NAME = PACKAGE_META.name;
+export const PACKAGE_VERSION = PACKAGE_META.version;
+export const PINNED_PACKAGE = `${PACKAGE_NAME}@${PACKAGE_VERSION}`;
 
 const VALID_EDITORS = ['vscode', 'vs-code', 'cursor', 'aider', 'claude-code', 'claude-desktop', 'claude', 'continue', 'gemini'];
 
@@ -108,7 +110,7 @@ Add the following configuration to your IDE's MCP Server settings:
 - **Command:** \`npx\`
 - **Arguments:** \`["-y", "${PINNED_PACKAGE}"]\` (pinned to the version that generated this guide)
 
-Alternatively, if you have installed the package globally (\`npm install -g scopekeep\`), you can configure:
+Alternatively, if you have installed the package globally (\`npm install -g ${PACKAGE_NAME}\`), you can configure:
 - **Command:** \`scopekeep\`
 - **Arguments:** \`[]\`
 

@@ -9,6 +9,43 @@ import test from 'node:test';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const INDEX_JS = join(REPO, 'index.js');
 const HOOK_JS = join(REPO, 'hooks', 'persyst-hook.js');
+const TEMP_RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
+
+function removeTempDir(dir) {
+  rmSync(dir, TEMP_RM_OPTS);
+}
+
+// proc.kill() returns before the child exits. On Windows the SQLite file
+// stays locked until that exit, so rmSync must wait (and retry).
+function stopChild(proc) {
+  return new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let forceTimer;
+    let giveUp;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      clearTimeout(giveUp);
+      resolve();
+    };
+    proc.once('exit', finish);
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      finish();
+      return;
+    }
+    forceTimer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (_) {}
+    }, 1500);
+    giveUp = setTimeout(finish, 4000);
+    try { proc.stdin.end(); } catch (_) {}
+    try { proc.kill('SIGTERM'); } catch (_) { finish(); }
+  });
+}
 
 function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
   const proc = spawn(process.execPath, [INDEX_JS], {
@@ -48,6 +85,10 @@ function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
       } catch (_) {}
     }
   });
+  proc.on('error', () => {});
+  proc.stdin.on('error', () => {});
+  proc.stdout.on('error', () => {});
+  proc.stderr.on('error', () => {});
   proc.stderr.on('data', chunk => { stderr += chunk; });
 
   const send = (method, params) => new Promise((resolve, reject) => {
@@ -79,7 +120,7 @@ function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
   }
 
   function close() {
-    proc.kill();
+    return stopChild(proc);
   }
 
   return { init, callTool, close };
@@ -323,8 +364,8 @@ test('#28 shared global layer: cross-repo global sharing, zero project leakage, 
     assert.equal(hookOut.hookSpecificOutput?.hookEventName, 'SessionStart');
     assert.match(hookOut.hookSpecificOutput?.additionalContext || '', /\[global\]|\[project\]/);
 
-    sessionA.close();
-    sessionB.close();
+    await sessionA.close();
+    await sessionB.close();
 
     // 9. Privacy export --include-global, purge-workspace keeps global intact, purge-global clears global
     const exportPath = join(base, 'export-all.json');
@@ -418,9 +459,9 @@ test('#28 shared global layer: cross-repo global sharing, zero project leakage, 
     assert.equal(purgeGlobalOk.status, 0, purgeGlobalOk.stderr);
     assert.match(purgeGlobalOk.stdout, /Global memory layer purge verified/);
   } finally {
-    sessionA.close();
-    sessionB.close();
-    rmSync(base, { recursive: true, force: true });
+    await sessionA.close();
+    await sessionB.close();
+    removeTempDir(base);
   }
 });
 
@@ -448,8 +489,8 @@ test('#28 compact mode router forwards scope and ref parameters cleanly', async 
     assert.equal(fetched.ref, added.ref);
     assert.equal(fetched.scope, 'global');
   } finally {
-    sess.close();
-    rmSync(base, { recursive: true, force: true });
+    await sess.close();
+    removeTempDir(base);
   }
 });
 
@@ -581,9 +622,9 @@ test('#37 project-over-global precedence in get_recent_memories, get_memories_as
     const sealedGlobalOnlyEntity = await sessSealed.callTool('search_by_entity', { entity_name: 'tabs-only', scope: 'auto' });
     assert.match(sealedGlobalOnlyEntity.error, /not found/i);
   } finally {
-    sessA.close();
-    sessB.close();
-    sessSealed.close();
-    rmSync(base, { recursive: true, force: true });
+    await sessA.close();
+    await sessB.close();
+    await sessSealed.close();
+    removeTempDir(base);
   }
 });

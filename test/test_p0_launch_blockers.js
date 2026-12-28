@@ -33,14 +33,15 @@ test('#4 --help, help, --version exit 0; unknown command exits 2', () => {
   assert.match(bad.stderr, /Unknown command/);
 });
 
-test('#3 generated VS Code config launches the pinned package', async () => {
+test('#3 generated VS Code config launches the scoped pinned package', async () => {
   const { writeVSCodeConfig, PINNED_PACKAGE } = await import('../bin/init.js');
   const ws = mkdtempSync(join(tmpdir(), 'scopekeep-p0-vscode-'));
   assert.equal(writeVSCodeConfig('fixture', ws), true);
   const config = JSON.parse(readFileSync(join(ws, '.vscode', 'mcp.json'), 'utf8'));
   assert.equal(config.servers.scopekeep.command, 'npx');
   assert.deepEqual(config.servers.scopekeep.args, ['-y', PINNED_PACKAGE]);
-  assert.equal(PINNED_PACKAGE, `scopekeep@${pkg.version}`);
+  assert.equal(PINNED_PACKAGE, `${pkg.name}@${pkg.version}`);
+  assert.equal(PINNED_PACKAGE, '@zainbaluch/scopekeep@3.0.0-alpha.3');
 });
 
 test('#3/#7 invalid existing JSON config is refused and left unchanged', async () => {
@@ -67,7 +68,7 @@ test('#7 existing config is backed up before modification', async () => {
   assert.ok(config.servers.scopekeep, 'scopekeep added');
 });
 
-test('#3 doctor inspection fails broken and unpinned configs, passes pinned', async () => {
+test('#3/#32 doctor inspection fails broken, unpinned, and legacy unscoped configs, passes scoped pinned', async () => {
   const { inspectVSCodeConfig } = await import('../bin/diagnostics.js');
   const ws = mkdtempSync(join(tmpdir(), 'scopekeep-p0-doctor-'));
   mkdirSync(join(ws, '.vscode'), { recursive: true });
@@ -80,14 +81,39 @@ test('#3 doctor inspection fails broken and unpinned configs, passes pinned', as
   assert.equal(result.valid, false);
   assert.match(result.reason, /does not exist/);
 
-  write({ type: 'stdio', command: 'npx', args: ['-y', 'scopekeep'] });
-  result = inspectVSCodeConfig(ws);
-  assert.equal(result.valid, false);
-  assert.match(result.reason, /unpinned/);
+  // Legacy unscoped configs must be flagged with a migration hint
+  for (const legacySpec of ['scopekeep', 'scopekeep@latest', 'scopekeep@3.0.0-alpha.2']) {
+    write({ type: 'stdio', command: 'npx', args: ['-y', legacySpec] });
+    result = inspectVSCodeConfig(ws);
+    assert.equal(result.valid, false, `${legacySpec} must fail doctor`);
+    assert.match(result.reason, /legacy unscoped/i);
+    assert.match(result.reason, /@zainbaluch\/scopekeep@/);
+  }
 
-  write({ type: 'stdio', command: 'npx', args: ['-y', `scopekeep@${pkg.version}`] });
+  // Unpinned scoped specs must be rejected
+  for (const unpinnedSpec of ['@zainbaluch/scopekeep', '@zainbaluch/scopekeep@latest', '@zainbaluch/scopekeep@alpha']) {
+    write({ type: 'stdio', command: 'npx', args: ['-y', unpinnedSpec] });
+    result = inspectVSCodeConfig(ws);
+    assert.equal(result.valid, false, `${unpinnedSpec} must fail doctor`);
+    assert.match(result.reason, /unpinned/i);
+    assert.match(result.reason, /@zainbaluch\/scopekeep@/);
+  }
+
+  // Scoped semver-pinned package must pass
+  write({ type: 'stdio', command: 'npx', args: ['-y', `${pkg.name}@${pkg.version}`] });
   result = inspectVSCodeConfig(ws);
   assert.equal(result.valid, true);
+});
+
+test('#32 server.json and package.json scoped identity stay in sync', () => {
+  const serverJson = JSON.parse(readFileSync(join(REPO, 'server.json'), 'utf8'));
+  assert.equal(pkg.name, '@zainbaluch/scopekeep');
+  assert.equal(pkg.publishConfig?.access, 'public');
+  assert.equal(pkg.mcpName, 'io.github.ZayniBaloch/scopekeep');
+  assert.equal(serverJson.name, 'io.github.ZayniBaloch/scopekeep');
+  assert.equal(serverJson.version, pkg.version);
+  assert.equal(serverJson.packages[0].identifier, pkg.name);
+  assert.equal(serverJson.packages[0].version, pkg.version);
 });
 
 test('#7 post-commit hook: existing hook preserved + backed up, husky dir respected', async () => {
@@ -101,7 +127,7 @@ test('#7 post-commit hook: existing hook preserved + backed up, husky dir respec
   const hook = readFileSync(join(hooksDir, 'post-commit'), 'utf8');
   assert.match(hook, /my-own-hook/, 'existing hook content preserved');
   assert.match(hook, /ScopeKeep Git Commit Ingestion Hook/);
-  assert.match(hook, new RegExp(`scopekeep@${pkg.version.replaceAll('.', '\\.')}`));
+  assert.match(hook, new RegExp(`${pkg.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@${pkg.version.replaceAll('.', '\\.')}`));
   assert.ok(readdirSync(hooksDir).some(f => f.includes('.scopekeep-backup-')), 'hook backup exists');
 
   // Second run is a no-op (marker present).

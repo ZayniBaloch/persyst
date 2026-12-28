@@ -15,6 +15,19 @@ import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
 import { createRequire } from 'module';
 
+const ROOT_PACKAGE = JSON.parse(
+  readFileSync(resolve(import.meta.dirname, '..', 'package.json'), 'utf8')
+);
+const SCOPED_PACKAGE_NAME = ROOT_PACKAGE.name;
+const PINNED_PACKAGE_SPEC = `${SCOPED_PACKAGE_NAME}@${ROOT_PACKAGE.version}`;
+
+function isPinnedSemverSpec(spec, packageName) {
+  const prefix = `${packageName}@`;
+  if (!spec.startsWith(prefix)) return false;
+  const versionPart = spec.slice(prefix.length);
+  return /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(versionPart);
+}
+
 function nodeVersionSupported() {
   const [major, minor] = process.versions.node.split('.').map(Number);
   return major > 20 || (major === 20 && minor >= 19);
@@ -55,12 +68,32 @@ export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
       return { ...base, valid: true };
     }
     if (/(^|[\\/])npx(\.cmd|\.exe)?$/i.test(command)) {
-      const pkg = args.find(a => a === 'scopekeep' || a.startsWith('scopekeep@'));
-      if (!pkg) return { ...base, valid: false, reason: 'npx config does not launch scopekeep; re-run `scopekeep init --mcp=vscode`' };
-      if (pkg === 'scopekeep' || pkg === 'scopekeep@latest') {
-        return { ...base, valid: false, reason: `unpinned package "${pkg}" auto-upgrades on every start; pin scopekeep@<version>` };
+      const scopedPkg = args.find(a => a === SCOPED_PACKAGE_NAME || a.startsWith(`${SCOPED_PACKAGE_NAME}@`));
+      if (scopedPkg) {
+        if (!isPinnedSemverSpec(scopedPkg, SCOPED_PACKAGE_NAME)) {
+          return {
+            ...base,
+            valid: false,
+            reason: `unpinned package "${scopedPkg}" auto-upgrades on every start; pin ${PINNED_PACKAGE_SPEC} by re-running \`npx -y ${PINNED_PACKAGE_SPEC} init --mcp=vscode\``
+          };
+        }
+        return { ...base, valid: true };
       }
-      return { ...base, valid: true };
+
+      const legacyPkg = args.find(a => a === 'scopekeep' || a.startsWith('scopekeep@'));
+      if (legacyPkg) {
+        return {
+          ...base,
+          valid: false,
+          reason: `legacy unscoped package "${legacyPkg}"; migrate to ${PINNED_PACKAGE_SPEC} by re-running \`npx -y ${PINNED_PACKAGE_SPEC} init --mcp=vscode\``
+        };
+      }
+
+      return {
+        ...base,
+        valid: false,
+        reason: `npx config does not launch ${SCOPED_PACKAGE_NAME}; re-run \`npx -y ${PINNED_PACKAGE_SPEC} init --mcp=vscode\``
+      };
     }
     if (/(^|[\\/])scopekeep(\.cmd|\.exe)?$/i.test(command)) {
       return { ...base, valid: true };

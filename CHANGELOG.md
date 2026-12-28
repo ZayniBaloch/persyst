@@ -14,6 +14,17 @@ public alpha; versions before 3.0.0 may break without notice.
   - Added `scopekeep init --shared`, `privacy-export --include-global`, `purge-global --confirm=global`, and mode/global reporting in `status`, `doctor`, and signed attestations.
 - **Compaction survival hook fix (#27)**: switched Claude Code compaction re-injection to `SessionStart` (`source: "compact"`), kept `PostCompact` as a harmless side-effect-only no-op, updated `scopekeep setup`, and added compaction hook diagnostics in `doctor`.
 
+## 3.0.0-alpha.3
+
+- Moved npm publishing to the scoped package `@zainbaluch/scopekeep`
+  (original unscoped `scopekeep` npm account is unavailable pending recovery).
+- Updated generated MCP configs, `doctor` validation (accepting pinned
+  `@zainbaluch/scopekeep@<version>` and flagging legacy unscoped or unpinned
+  specs), README/docs install commands, VS Code extension default
+  (`@zainbaluch/scopekeep@alpha`), and MCP Registry metadata (`server.json`)
+  to the scoped package.
+- No memory storage format change in this release.
+
 ## 3.0.0-alpha.2
 
 - Generated MCP configs (VS Code, Cursor, Claude Code/Desktop, Continue,

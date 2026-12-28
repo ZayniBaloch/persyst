@@ -101,7 +101,7 @@
       <!-- MAIN DOCS CONTENT -->
       <div class="docs-main">
         <div class="docs-hero">
-          <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.2</div>
+          <div class="mono" style="color:var(--blue)">COMPLETE OPERATIONS MANUAL &middot; v3.0.0-alpha.3</div>
           <h1>ScopeKeep Documentation</h1>
           <p>Everything you need to understand how ScopeKeep connects to AI clients, run or stop it cleanly, inspect and export encrypted memories, configure every MCP tool, and deploy across Linux, macOS, and Windows.</p>
           <div class="quick-jump">
@@ -213,9 +213,9 @@ npm run test:smoke</code></pre>
           <div class="code-panel">
             <div class="code-head"><span>TERMINAL</span><button class="copy-button">Copy</button></div>
             <pre><code># Inside any project folder:
-npx scopekeep@latest init --mcp=vscode
-npx scopekeep@latest doctor
-npx scopekeep@latest status</code></pre>
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status</code></pre>
           </div>
 
           <div class="callout ok">
@@ -286,7 +286,7 @@ npx scopekeep@latest status</code></pre>
 
             <!-- VS Code -->
             <div class="tab-panel" data-tab-panel="c-vscode">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=vscode</code> (or <code>npx scopekeep@latest init --mcp=vscode</code>)</p>
+              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=vscode</code> (or <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode</code>)</p>
               <p><strong>Config file:</strong> <code>.vscode/mcp.json</code> inside your workspace root (portable via <code>${workspaceFolder}</code>).</p>
               <div class="code-panel">
                 <div class="code-head"><span>.vscode/mcp.json</span><button class="copy-button">Copy</button></div>
@@ -366,7 +366,7 @@ npx scopekeep@latest status</code></pre>
   }
 }</code></pre>
               </div>
-              <p>To use the published npm package instead of a local checkout, set <code>"command": ["npx", "-y", "scopekeep"]</code>. OpenCode launches the local stdio process when started and closes it when you exit.</p>
+              <p>To use the published npm package instead of a local checkout, set <code>"command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]</code>. OpenCode launches the local stdio process when started and closes it when you exit.</p>
             </div>
 
             <!-- Claude Code -->
@@ -542,7 +542,7 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
             <span class="badge dark">node index.js &lt;cmd&gt;</span>
           </div>
 
-          <p>All commands can be run as <code>node index.js &lt;subcommand&gt;</code> (source checkout) or <code>npx scopekeep &lt;subcommand&gt;</code>.</p>
+          <p>All commands can be run as <code>node index.js &lt;subcommand&gt;</code> (source checkout) or <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 &lt;subcommand&gt;</code>.</p>
 
           <div class="table-wrap"><table class="model-table">
             <thead><tr><th>Command</th><th>Description &amp; Flags</th></tr></thead>
@@ -567,7 +567,7 @@ node index.js purge-workspace --confirm=ws_your_workspace_id</code></pre>
           </table></div>
 
           <h3>Global Bin Aliases &amp; <code>npm</code> Scripts</h3>
-          <p>When installed globally (<code>npm install -g scopekeep</code>), the package registers: <code>scopekeep</code>, <code>scopekeepd</code>, <code>scopekeep-init</code>, <code>scopekeep-setup</code>, <code>scopekeep-export</code>, and <code>scopekeep-import</code>. Inside a source checkout you can also run <code>npm start</code>, <code>npm run monitor</code>, <code>npm run monitor:context</code>, <code>npm run export</code>, <code>npm run import</code>, <code>npm run privacy:export</code>, <code>npm run test:smoke</code>, <code>npm run test:stress</code>, and <code>npm test</code>.</p>
+          <p>When installed globally (<code>npm install -g @zainbaluch/scopekeep@alpha</code>), the package registers: <code>scopekeep</code>, <code>scopekeepd</code>, <code>scopekeep-init</code>, <code>scopekeep-setup</code>, <code>scopekeep-export</code>, and <code>scopekeep-import</code>. Inside a source checkout you can also run <code>npm start</code>, <code>npm run monitor</code>, <code>npm run monitor:context</code>, <code>npm run export</code>, <code>npm run import</code>, <code>npm run privacy:export</code>, <code>npm run test:smoke</code>, <code>npm run test:stress</code>, and <code>npm test</code>.</p>
         </section>
 
         <!-- SECTION 7: ALL 21 MCP TOOLS -->

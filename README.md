@@ -4,7 +4,7 @@ ScopeKeep is governed, local-first memory shared by default across your AI codin
 
 > **Release status:** ScopeKeep 3 is a public alpha, published under the npm `alpha` dist-tag — not `latest`. Pin the exact version in configs so an alpha never auto-upgrades under you.
 >
-> **Migrating from `persyst-mcp`:** `persyst-mcp` is the older, pre-hardening package and is not equivalent to this release. Install `scopekeep` instead, re-run `init` for your editor (existing configs are backed up first), then remove the old `persyst` MCP server entry from your editor config once the `scopekeep` entry works. Your local memories are not migrated automatically; export from the old install and `import` if you need them.
+> **Migrating from `persyst-mcp` or unscoped `scopekeep`:** `persyst-mcp` is the older pre-hardening package, and unscoped `scopekeep` is no longer updated. Move to `@zainbaluch/scopekeep` instead, re-run `init` for your editor (existing configs are backed up first), then remove the old `persyst` or legacy unscoped `scopekeep` MCP server entry from your editor config once the new `@zainbaluch/scopekeep` entry works. Your local memories are not migrated automatically; export from the old install and `import` if you need them.
 
 ## What the current release does
 
@@ -29,9 +29,9 @@ ScopeKeep is governed, local-first memory shared by default across your AI codin
 ## Quick start
 
 ```bash
-npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode
-npx -y scopekeep@3.0.0-alpha.2 doctor
-npx -y scopekeep@3.0.0-alpha.2 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 ```
 
 No global install is required; every command goes through the same pinned `npx` invocation. `init --dry-run` prints every file it would create or modify without writing anything, and `init --minimal` writes only the editor MCP config. Existing editor configs and git hooks are backed up before modification, never overwritten.
@@ -39,11 +39,11 @@ No global install is required; every command goes through the same pinned `npx` 
 For confidential or client repos that must never read or write your global preference layer, opt into **sealed mode**:
 
 ```bash
-npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode --sealed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed
 # Optional: also write .scopekeep.json ({"sealed": true}) to commit for the whole team:
-npx -y scopekeep@3.0.0-alpha.2 init --mcp=vscode --sealed --commit-config
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed --commit-config
 # Switch back to shared mode locally:
-npx -y scopekeep@3.0.0-alpha.2 init --shared
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --shared
 ```
 
 Mode precedence (highest first): `SCOPEKEEP_SEALED=1|0` env var > `<repo>/.scopekeep.json` > `~/.scopekeep/workspaces/<id>/settings.json` > default (`shared`). When an explicit `SCOPEKEEP_DB` / `PERSYST_DB` override or `SCOPEKEEP_USE_LEGACY_DB=1` is set, the global layer is disabled unless `SCOPEKEEP_GLOBAL_DB` is also set.
@@ -67,7 +67,7 @@ The generated workspace configuration follows VS Code's native MCP format:
     "scopekeep": {
       "type": "stdio",
       "command": "npx",
-      "args": ["-y", "scopekeep@3.0.0-alpha.2"],
+      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
       }
@@ -120,7 +120,7 @@ node index.js import memories.jsonl
 Remove ScopeKeep's workspace integration without deleting memories:
 
 ```bash
-npx -y scopekeep@3.0.0-alpha.2 uninstall
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
 ```
 
 ## Optional HTTP gateway

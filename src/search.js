@@ -12,6 +12,8 @@ import db, {
   searchKeyword,
   searchVector,
   getMemoryById,
+  getImportantMemories,
+  getRecentMemories,
   boostMemory,
   getProvenance,
   getMemoriesByEntity,
@@ -220,6 +222,7 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
  * Applies temporal validity filter after candidate fusion so current-state and as-of-T queries work uniformly.
  */
 export async function searchRRF(queryText, limit = 5, options = {}) {
+  queryText = queryText == null ? '' : String(queryText);
   const {
     mode = 'rrf',
     k = 60,
@@ -356,6 +359,7 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
 }
 
 export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false, scope = 'auto') {
+  queryText = queryText == null ? '' : String(queryText);
   if (typeof limit !== 'number' || isNaN(limit) || limit <= 0) {
     throw new Error('Limit must be a positive integer.');
   }
@@ -624,6 +628,7 @@ function applyMMR(candidates, limit, lambda = 0.7) {
  * @param {string|null} sessionId - Current session ID
  */
 export async function getOptimizedContext(queryText, maxTokens, agentId = null, sessionId = null, namespace = null, intentParam = null, scope = 'auto') {
+  queryText = queryText == null ? '' : String(queryText);
   const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'read global context');
 
   // Classify intent and urgency early to adjust token budget dynamically
@@ -788,6 +793,59 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
           provenance: hit.provenance,
           source: 'search'
         });
+      }
+    }
+  }
+
+  // Session-brief fallback: when a generic SessionStart / compaction query
+  // has no lexical/vector match (e.g. a single project Decision with domain-specific
+  // terms), fall back to top important + recent memories so stored rules aren't dropped.
+  if (intent === 'session_context') {
+    if ((effectiveScope === 'project' || effectiveScope === 'auto') && projectCandidates.size === 0) {
+      const fallbackProject = [
+        ...getImportantMemories(10, namespace),
+        ...getRecentMemories(5, namespace)
+      ];
+      for (const mem of fallbackProject) {
+        if (projectCandidates.has(mem.id)) continue;
+        projectCandidates.set(mem.id, {
+          id: mem.id,
+          scope: 'project',
+          ref: formatMemoryRef('project', mem.id),
+          content: mem.content,
+          summary: mem.summary || compressFact(mem.content),
+          importance_score: mem.importance_score,
+          created_at: mem.created_at,
+          last_accessed: mem.last_accessed,
+          code_anchors: mem.code_anchors ?? null,
+          score: Number(mem.importance_score || 0.5),
+          provenance: getProvenance(mem.id),
+          source: 'fallback_important'
+        });
+      }
+    }
+
+    if ((effectiveScope === 'global' || effectiveScope === 'auto') && globalCandidates.size === 0) {
+      const globalStore = getGlobalStore({ createIfMissing: false });
+      if (globalStore) {
+        const fallbackGlobal = globalStore.getImportantMemories(5, namespace);
+        for (const mem of fallbackGlobal) {
+          if (globalCandidates.has(mem.id)) continue;
+          globalCandidates.set(mem.id, {
+            id: mem.id,
+            scope: 'global',
+            ref: formatMemoryRef('global', mem.id),
+            content: mem.content,
+            summary: mem.summary || compressFact(mem.content),
+            importance_score: mem.importance_score,
+            created_at: mem.created_at,
+            last_accessed: mem.last_accessed,
+            code_anchors: mem.code_anchors ?? null,
+            score: Number(mem.importance_score || 0.5) * 0.9,
+            provenance: mem.provenance,
+            source: 'fallback_important'
+          });
+        }
       }
     }
   }
@@ -1061,6 +1119,10 @@ export async function consolidateMemories(namespace = null, scope = 'auto') {
  * Classify context retrieval intent and urgency level using heuristic analysis.
  */
 function classifyIntentAndUrgency(queryText, intentParam = null) {
+  if (intentParam === 'session_context') {
+    return { intent: 'session_context', urgency: 'low' };
+  }
+
   const queryLower = (queryText || '').toLowerCase();
   
   // 1. Determine Intent

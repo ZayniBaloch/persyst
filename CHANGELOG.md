@@ -5,6 +5,15 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **CLI/SQLite startup hardening**:
+  - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.
+  - Native addon ABI mismatches (for example Node.js 26 with a Node 22 prebuild) produce a clean diagnostic that recommends Node.js 20/22/24 LTS or `npm rebuild better-sqlite3-multiple-ciphers`, instead of an uncaught stack trace and `rm -rf ~/.npm/_npx`.
+  - `doctor` reports native SQLite status and continues remaining checks when an encrypted database cannot be opened.
+  - Production workspace paths containing the substring `test` no longer force an in-memory database.
+- **Search and hook edge cases**:
+  - FTS5 queries now quote tokens, ignore empty/whitespace input, tolerate punctuation/boolean operators, and cap very long queries.
+  - History LIKE fallbacks escape `%`/`_` wildcards.
+  - Claude Code hook handles empty/malformed stdin and missing events without throwing.
 - **Code-anchored staleness detection for technical memories (#40)**:
   - Added idempotent nullable `code_anchors` JSON column migration to both project (`src/database.js`) and global (`src/scopes.js`) SQLite schemas, storing repo-relative POSIX paths, CRLF-normalized SHA-256 hashes, optional `git_sha`, and `anchored_at`.
   - Added `src/anchors.js` with strict path-traversal, escaping-symlink, secret-file (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git/`), and 1 MB size guardrails, plus optional `anchors` / `file_paths` parameters on `add_memory`, `save_conversation_insights`, and `update_memory` (carrying existing anchors forward unchanged on update unless new anchors are explicitly passed) and capped auto-detection for project-scoped technical memories.

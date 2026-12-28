@@ -24,7 +24,6 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  statSync,
   unlinkSync,
   writeFileSync
 } from 'fs';
@@ -33,7 +32,6 @@ import {
   DB_DIR,
   WORKSPACE_ID,
   WORKSPACE_ROOT,
-  VECTOR_BACKEND,
   accessPair,
   computeWorkspaceId,
   l2DistanceFromBuffers,
@@ -41,7 +39,9 @@ import {
   redactSecrets,
   registerCloseHook
 } from './database.js';
-import { openSqliteConnection } from './sqlite-compat.js';
+import { openSqliteConnection, isPlaintextSqlite, isEncryptedSqliteFile } from './sqlite-compat.js';
+import { getEnv } from './env.js';
+import { isTestRuntime } from './workspace.js';
 import { compressFact } from './summarizer.js';
 import { EMBED_DIM } from './embeddings.js';
 import { evaluateContradictionPair } from './contradiction-detector.js';
@@ -51,9 +51,7 @@ const require = createRequire(import.meta.url);
 
 export const GLOBAL_WORKSPACE_ID = 'global';
 
-const isTestEnv = process.env.NODE_ENV === 'test' ||
-  process.argv.some(a => a.includes('test')) ||
-  (process.mainModule && process.mainModule.filename && process.mainModule.filename.includes('test'));
+const isTestEnv = isTestRuntime();
 
 // ============================================================
 // MODE RESOLUTION (SHARED BY DEFAULT, OPT-IN SEALED)
@@ -105,27 +103,21 @@ export function resolveWorkspaceMode({
   );
 
   // 1. Environment variable override (highest precedence)
-  const primaryEnv = parseBooleanFlag(env.SCOPEKEEP_SEALED);
+  const primaryEnv = parseBooleanFlag(getEnv('SCOPEKEEP_SEALED', undefined, env));
   if (primaryEnv !== null) {
+    const envVar = env.SCOPEKEEP_SEALED !== undefined && String(env.SCOPEKEEP_SEALED).trim() !== ''
+      ? 'SCOPEKEEP_SEALED'
+      : 'PERSYST_SEALED';
     return {
       mode: primaryEnv ? 'sealed' : 'shared',
       sealed: primaryEnv,
       source: 'env',
-      env_var: 'SCOPEKEEP_SEALED',
-      detail: `env SCOPEKEEP_SEALED=${primaryEnv ? '1' : '0'}`
+      env_var: envVar,
+      detail: envVar === 'SCOPEKEEP_SEALED'
+        ? `env SCOPEKEEP_SEALED=${primaryEnv ? '1' : '0'}`
+        : `env PERSYST_SEALED=${primaryEnv ? '1' : '0'} (deprecated alias for SCOPEKEEP_SEALED)`
     };
   }
-  const legacyEnv = parseBooleanFlag(env.PERSYST_SEALED);
-  if (legacyEnv !== null) {
-    return {
-      mode: legacyEnv ? 'sealed' : 'shared',
-      sealed: legacyEnv,
-      source: 'env',
-      env_var: 'PERSYST_SEALED',
-      detail: `env PERSYST_SEALED=${legacyEnv ? '1' : '0'} (deprecated alias for SCOPEKEEP_SEALED)`
-    };
-  }
-
   // 2. Repo-committed config file `<WORKSPACE_ROOT>/.scopekeep.json`
   const repoConfigPath = getRepoConfigPath(workspaceRoot);
   const repoConfig = readJsonSafe(repoConfigPath);
@@ -287,8 +279,7 @@ export function detectInsightScope(content, explicitScope = null, sealed = false
 
 export function hasExplicitProjectDbOverride(env = process.env) {
   return Boolean(
-    env.SCOPEKEEP_DB ||
-    env.PERSYST_DB ||
+    getEnv('SCOPEKEEP_DB', undefined, env) ||
     env.SCOPEKEEP_USE_LEGACY_DB === '1'
   );
 }
@@ -303,21 +294,6 @@ export function getGlobalDatabasePath({ dbDir = DB_DIR, env = process.env } = {}
 export function isGlobalLayerAvailable(opts = {}) {
   if (isSealed(opts)) return false;
   return getGlobalDatabasePath(opts) !== null;
-}
-
-function isPlaintextSqlite(path) {
-  if (!existsSync(path) || statSync(path).size < 16) return false;
-  const header = readFileSync(path).subarray(0, 16).toString('binary');
-  return header === 'SQLite format 3\u0000';
-}
-
-function isEncryptedSqliteFile(path) {
-  if (path === ':memory:' || !existsSync(path)) return false;
-  try {
-    return statSync(path).size >= 16 && !isPlaintextSqlite(path);
-  } catch {
-    return false;
-  }
 }
 
 function getGlobalDatabaseKey(dbPath, encryptionEnabled) {
@@ -799,15 +775,13 @@ function createGlobalStoreInstance(dbPath) {
 
   function searchKeyword(query, limit = 10, namespace = null) {
     const ftsQuery = prepareFtsQuery(query);
+    if (!ftsQuery) return [];
+    const parsedLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 10)));
     const [first, second] = accessPair(namespace);
     try {
-      return gStmts.searchFts.all(ftsQuery, G, first, second, limit);
+      return gStmts.searchFts.all(ftsQuery, G, first, second, parsedLimit);
     } catch {
-      try {
-        return gStmts.searchFts.all(query, G, first, second, limit);
-      } catch {
-        return [];
-      }
+      return [];
     }
   }
 
@@ -907,9 +881,12 @@ function createGlobalStoreInstance(dbPath) {
   }
 
   function searchAllMemoriesFts(queryText, limit = 10) {
+    const ftsQuery = prepareFtsQuery(queryText);
+    if (!ftsQuery) return [];
+    const parsedLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 10)));
     try {
       const [first, second] = accessPair(null);
-      return gStmts.searchFts.all(queryText, G, first, second, limit);
+      return gStmts.searchFts.all(ftsQuery, G, first, second, parsedLimit);
     } catch {
       return [];
     }
@@ -1161,6 +1138,7 @@ function createGlobalStoreInstance(dbPath) {
   }
 
   function close() {
+    try { gdb.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
     try { gdb.close(); } catch (_) {}
   }
 

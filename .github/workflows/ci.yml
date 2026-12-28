@@ -13,6 +13,11 @@ on:
         required: false
         default: false
         type: boolean
+      tag:
+        description: 'Optional tag/ref to check out and verify when publishing (e.g. v3.0.0-alpha.3)'
+        required: false
+        default: ''
+        type: string
 
 jobs:
   # ============================================================
@@ -23,8 +28,10 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
+      # macOS coverage runs in the non-blocking test-macos job below so a
+      # GitHub-hosted macOS runner queue cancellation cannot skip publish.
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: ['20.x', '22.x']
         exclude:
           # better-sqlite3-multiple-ciphers has no Node 20 Windows prebuild and
@@ -35,11 +42,51 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
 
       - name: Set up Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
+          cache: 'npm'
+
+      - name: Guard against personal paths in tracked files
+        shell: bash
+        run: |
+          # Generated rule files carry injected personal context and must stay
+          # untracked. Fail if a home-directory path appears in tracked source.
+          if git grep -nE '(/home/[a-z]|/Users/[a-z]|C:\\Users\\)' -- . ':!.github/workflows/ci.yml'; then
+            echo '::error::Personal home-directory path found in tracked files (see above). Untrack generated rule files and scrub paths.'
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run complete test suite
+        run: npm test
+        env:
+          NODE_ENV: test
+
+  # ============================================================
+  # NON-BLOCKING MACOS TEST JOB - runner queue cancellations must
+  # never gate Publish to npm (Ubuntu 20/22 + Windows 22 gate it).
+  # ============================================================
+  test-macos:
+    name: Test (Node 22.x, macos-latest, non-blocking)
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - name: Set up Node.js 22.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22.x'
           cache: 'npm'
 
       - name: Guard against personal paths in tracked files
@@ -76,6 +123,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag || '' }}
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -90,6 +139,8 @@ jobs:
       - name: Resolve and verify package metadata
         id: pkg
         shell: bash
+        env:
+          PUBLISH_TAG: ${{ inputs.tag }}
         run: |
           PKG_NAME=$(node -p "require('./package.json').name")
           PKG_VERSION=$(node -p "require('./package.json').version")
@@ -100,8 +151,23 @@ jobs:
             echo "::error::Unexpected package name: $PKG_NAME (expected @zainbaluch/scopekeep)"
             exit 1
           fi
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
-            TAG_VERSION=${GITHUB_REF#refs/tags/v}
+          TAG_REF=""
+          if [[ -n "${PUBLISH_TAG:-}" ]]; then
+            if [[ "$PUBLISH_TAG" == refs/tags/* ]]; then
+              TAG_REF="$PUBLISH_TAG"
+            else
+              TAG_REF="refs/tags/$PUBLISH_TAG"
+            fi
+          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            TAG_REF="$GITHUB_REF"
+          fi
+          if [[ -n "$TAG_REF" ]]; then
+            TAG_NAME="${TAG_REF#refs/tags/}"
+            if [[ "$TAG_NAME" != v* ]]; then
+              echo "::error::Release tag must start with 'v': $TAG_NAME"
+              exit 1
+            fi
+            TAG_VERSION="${TAG_NAME#v}"
             echo "Tag version: $TAG_VERSION"
             if [ "$PKG_VERSION" != "$TAG_VERSION" ]; then
               echo "::error::Version mismatch: package.json=$PKG_VERSION, tag=$TAG_VERSION"

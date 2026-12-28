@@ -218,6 +218,7 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
  * Applies temporal validity filter after candidate fusion so current-state and as-of-T queries work uniformly.
  */
 export async function searchRRF(queryText, limit = 5, options = {}) {
+  queryText = queryText == null ? '' : String(queryText);
   const {
     mode = 'rrf',
     k = 60,
@@ -353,6 +354,7 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
 }
 
 export async function searchHybrid(queryText, limit = 5, agentId = null, sessionId = null, namespace = null, skipAttestation = false, scope = 'auto') {
+  queryText = queryText == null ? '' : String(queryText);
   if (typeof limit !== 'number' || isNaN(limit) || limit <= 0) {
     throw new Error('Limit must be a positive integer.');
   }
@@ -611,6 +613,7 @@ function applyMMR(candidates, limit, lambda = 0.7) {
  * @param {string|null} sessionId - Current session ID
  */
 export async function getOptimizedContext(queryText, maxTokens, agentId = null, sessionId = null, namespace = null, intentParam = null, scope = 'auto') {
+  queryText = queryText == null ? '' : String(queryText);
   const { modeInfo, effectiveScope } = resolveEffectiveScope(scope, 'read global context');
 
   // Classify intent and urgency early to adjust token budget dynamically

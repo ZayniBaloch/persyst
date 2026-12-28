@@ -50,6 +50,7 @@ import db, {
   getNamespaceStats,
   getContentStats,
   recordTokenMetric,
+  escapeLikePattern,
   WORKSPACE_ID,
   WORKSPACE_ROOT
 } from './database.js';
@@ -1422,8 +1423,8 @@ export function registerTools(server, options = {}) {
           if (hits.length === 0) hits = searchAllMemoriesFts(trimmed, 5);
           if (hits.length === 0) {
             try {
-              hits = db.prepare('SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5')
-                .all(WORKSPACE_ID, `%${trimmed}%`);
+              hits = db.prepare("SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? ESCAPE '\\' LIMIT 5")
+                .all(WORKSPACE_ID, `%${escapeLikePattern(trimmed)}%`);
             } catch (_) {}
           }
 
@@ -1450,8 +1451,8 @@ export function registerTools(server, options = {}) {
             if (gHits.length === 0) gHits = gs.searchAllMemoriesFts(trimmed, 5);
             if (gHits.length === 0) {
               try {
-                gHits = gs.db.prepare('SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5')
-                  .all('global', `%${trimmed}%`);
+                gHits = gs.db.prepare("SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? ESCAPE '\\' LIMIT 5")
+                  .all('global', `%${escapeLikePattern(trimmed)}%`);
               } catch (_) {}
             }
             const seenGlobalChains = new Set();

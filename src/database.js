@@ -12,11 +12,11 @@
  */
 
 import { createRequire } from 'module';
-import { openSqliteConnection } from './sqlite-compat.js';
+import { openSqliteConnection, isPlaintextSqlite, isEncryptedSqliteFile } from './sqlite-compat.js';
 import { compressFact } from './summarizer.js';
-import { dirname, join, resolve } from 'path';
+import { dirname, join } from 'path';
 import { homedir } from 'os';
-import { chmodSync, mkdirSync, readFileSync, realpathSync, existsSync, statSync, writeFileSync } from 'fs';
+import { chmodSync, mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from 'fs';
 import { createHash, randomBytes } from 'crypto';
 
 const require = createRequire(import.meta.url);
@@ -24,6 +24,16 @@ const require = createRequire(import.meta.url);
 import { logInfo } from './text-utils.js';
 import { EMBED_DIM } from './embeddings.js';
 import { getScopeKeepDir } from './paths.js';
+import { getEnv } from './env.js';
+import {
+  canonicalizeWorkspaceRoot,
+  computeWorkspaceId,
+  isTestRuntime,
+  resolveWorkspaceId,
+  resolveWorkspaceRoot
+} from './workspace.js';
+
+export { canonicalizeWorkspaceRoot, computeWorkspaceId };
 
 // ============================================================
 // DATABASE LOCATION
@@ -32,26 +42,10 @@ import { getScopeKeepDir } from './paths.js';
 
 export const DB_DIR = getScopeKeepDir();
 
-export function canonicalizeWorkspaceRoot(inputPath) {
-  const resolved = resolve(inputPath || process.cwd());
-  let canonical = resolved;
-  try { canonical = realpathSync.native(resolved); } catch (_) { /* The configured path may not exist yet. */ }
-  canonical = canonical.replace(/\\/g, '/').replace(/\/$/, '');
-  return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
-}
+export const WORKSPACE_ROOT = resolveWorkspaceRoot();
+export const WORKSPACE_ID = resolveWorkspaceId(WORKSPACE_ROOT);
 
-export function computeWorkspaceId(workspaceRoot) {
-  const canonical = canonicalizeWorkspaceRoot(workspaceRoot);
-  return `ws_${createHash('sha256').update(canonical).digest('hex').slice(0, 20)}`;
-}
-
-export const WORKSPACE_ROOT = canonicalizeWorkspaceRoot(
-  process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.env.PERSYST_PROJECT_ROOT || process.cwd()
-);
-export const WORKSPACE_ID = process.env.SCOPEKEEP_WORKSPACE_ID || process.env.PERSYST_WORKSPACE_ID ||
-  computeWorkspaceId(WORKSPACE_ROOT);
-
-export function getWorkspaceDatabasePath(workspaceId = WORKSPACE_ID, { ensureDir = true } = {}) {
+export function getWorkspaceDatabasePath(workspaceId = WORKSPACE_ID, { ensureDir = false } = {}) {
   const wsDir = join(DB_DIR, 'workspaces', workspaceId);
   if (ensureDir) mkdirSync(wsDir, { recursive: true });
   return join(wsDir, 'scopekeep.db');
@@ -62,7 +56,7 @@ export function accessNamespaces(namespace = null) {
     throw new Error('The "all" namespace is disabled. Use an explicit workspace administration flow.');
   }
   const values = new Set(['shared']);
-  const configuredProject = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT;
+  const configuredProject = getEnv('SCOPEKEEP_PROJECT');
   if (configuredProject) values.add(configuredProject.toLowerCase());
   if (namespace) {
     for (const value of String(namespace).split(',')) {
@@ -77,24 +71,18 @@ export function accessPair(namespace = null) {
   const values = accessNamespaces(namespace).filter(value => value !== 'shared');
   return [values[0] || 'shared', values[1] || values[0] || 'shared'];
 }
-const isTestEnv = process.env.NODE_ENV === 'test' || 
-                  process.argv.some(a => a.includes('test')) || 
-                  (process.mainModule && process.mainModule.filename && process.mainModule.filename.includes('test'));
+const isTestEnv = isTestRuntime();
 const forceEncryptedTestDatabase = process.env.SCOPEKEEP_FORCE_DB_ENCRYPTION === '1';
-
-if (!isTestEnv || forceEncryptedTestDatabase) {
-  mkdirSync(DB_DIR, { recursive: true });
-}
 
 function getActiveDatabasePath() {
   if (isTestEnv && !forceEncryptedTestDatabase) return ':memory:';
-  if (process.env.SCOPEKEEP_DB) return process.env.SCOPEKEEP_DB;
-  if (process.env.PERSYST_DB) return process.env.PERSYST_DB;
+  const configuredDb = getEnv('SCOPEKEEP_DB');
+  if (configuredDb) return configuredDb;
 
   // ScopeKeep 3 uses a physically separate database per canonical workspace.
   // Legacy shared databases remain available only through explicit migration opt-in.
   if (process.env.SCOPEKEEP_USE_LEGACY_DB !== '1') {
-    return getWorkspaceDatabasePath(WORKSPACE_ID);
+    return getWorkspaceDatabasePath(WORKSPACE_ID, { ensureDir: false });
   }
 
   const scopekeepPath = join(DB_DIR, 'scopekeep.db');
@@ -139,7 +127,7 @@ function getDatabaseKey() {
     return createHash('sha256').update(configured).digest('hex');
   }
 
-  const keyPath = process.env.SCOPEKEEP_DB_KEY_FILE || join(dirname(DB_PATH), 'scopekeep.key');
+  const keyPath = process.env.SCOPEKEEP_DB_KEY_FILE || join(dirname(DB_PATH === ':memory:' ? join(DB_DIR, 'scopekeep.db') : DB_PATH), 'scopekeep.key');
   if (!existsSync(keyPath)) {
     mkdirSync(dirname(keyPath), { recursive: true });
     writeFileSync(keyPath, `${randomBytes(32).toString('hex')}\n`, {
@@ -154,21 +142,6 @@ function getDatabaseKey() {
     throw new Error(`ScopeKeep database key file is invalid: ${keyPath}`);
   }
   return createHash('sha256').update(material).digest('hex');
-}
-
-function isPlaintextSqlite(path) {
-  if (!existsSync(path) || statSync(path).size < 16) return false;
-  const header = readFileSync(path).subarray(0, 16).toString('binary');
-  return header === 'SQLite format 3\u0000';
-}
-
-function isEncryptedSqliteFile(path) {
-  if (path === ':memory:' || !existsSync(path)) return false;
-  try {
-    return statSync(path).size >= 16 && !isPlaintextSqlite(path);
-  } catch (_) {
-    return false;
-  }
 }
 
 function openDatabase(path) {
@@ -216,14 +189,92 @@ function openDatabase(path) {
 }
 
 // ============================================================
-// INITIALIZE CONNECTION
+// INITIALIZE CONNECTION (lazy — importing this module must not open SQLite)
 // ============================================================
 
-const openedDb = openDatabase(DB_PATH);
-const db = openedDb.connection;
-export const ACTIVE_SQLITE_DRIVER = openedDb.driver;
+let dbInstance = null;
+let stmtsInstance = null;
+let databaseInitialized = false;
+let databaseClosed = false;
 
-export const DATABASE_ENCRYPTION_STATUS = Object.freeze({
+export let ACTIVE_SQLITE_DRIVER = null;
+export let DATABASE_ENCRYPTION_STATUS = Object.freeze({
+  enabled: false,
+  driver: null,
+  key_source: 'none'
+});
+export let VECTOR_BACKEND = 'js-blob';
+
+export function l2DistanceFromBuffers(bufA, bufB) {
+  if (!bufA || !bufB) return Number.POSITIVE_INFINITY;
+  const a = new Float32Array(bufA.buffer, bufA.byteOffset, Math.floor(bufA.byteLength / 4));
+  const b = new Float32Array(bufB.buffer, bufB.byteOffset, Math.floor(bufB.byteLength / 4));
+  const len = Math.min(a.length, b.length);
+  if (len === 0) return Number.POSITIVE_INFINITY;
+  let sum = 0;
+  for (let i = 0; i < len; i++) {
+    const d = a[i] - b[i];
+    sum += d * d;
+  }
+  return Math.sqrt(sum);
+}
+
+function ensureDatabaseOpen() {
+  if (databaseInitialized) return dbInstance;
+  databaseClosed = false;
+  initializeDatabase();
+  return dbInstance;
+}
+
+const db = new Proxy({}, {
+  get(_target, prop) {
+    const connection = ensureDatabaseOpen();
+    const value = connection[prop];
+    return typeof value === 'function' ? value.bind(connection) : value;
+  }
+});
+
+export const stmts = new Proxy({}, {
+  get(_target, prop) {
+    ensureDatabaseOpen();
+    return stmtsInstance[prop];
+  }
+});
+
+let databaseInitializing = false;
+
+function initializeDatabase() {
+  if (databaseInitialized) return;
+  if (databaseInitializing) {
+    throw new Error('ScopeKeep database initialization is already in progress.');
+  }
+  databaseInitializing = true;
+  try {
+    initializeDatabaseUnsafe();
+  } catch (err) {
+    try { dbInstance?.close(); } catch (_) {}
+    dbInstance = null;
+    stmtsInstance = null;
+    databaseInitialized = false;
+    throw err;
+  } finally {
+    databaseInitializing = false;
+  }
+}
+
+function initializeDatabaseUnsafe() {
+  if (DB_PATH !== ':memory:') {
+    mkdirSync(dirname(DB_PATH), { recursive: true });
+  } else if (!isTestEnv || forceEncryptedTestDatabase) {
+    mkdirSync(DB_DIR, { recursive: true });
+  }
+
+const openedDb = openDatabase(DB_PATH);
+dbInstance = openedDb.connection;
+const db = dbInstance;
+ACTIVE_SQLITE_DRIVER = openedDb.driver;
+
+DATABASE_ENCRYPTION_STATUS = Object.freeze({
   enabled: openedDb.encryptionEnabled,
   driver: openedDb.driver,
   key_source: openedDb.encryptionEnabled
@@ -256,21 +307,7 @@ if (requestedVecBackend !== 'js' && requestedVecBackend !== 'js-blob') {
     );
   }
 }
-export const VECTOR_BACKEND = sqliteVecLoaded ? 'sqlite-vec' : 'js-blob';
-
-export function l2DistanceFromBuffers(bufA, bufB) {
-  if (!bufA || !bufB) return Number.POSITIVE_INFINITY;
-  const a = new Float32Array(bufA.buffer, bufA.byteOffset, Math.floor(bufA.byteLength / 4));
-  const b = new Float32Array(bufB.buffer, bufB.byteOffset, Math.floor(bufB.byteLength / 4));
-  const len = Math.min(a.length, b.length);
-  if (len === 0) return Number.POSITIVE_INFINITY;
-  let sum = 0;
-  for (let i = 0; i < len; i++) {
-    const d = a[i] - b[i];
-    sum += d * d;
-  }
-  return Math.sqrt(sum);
-}
+VECTOR_BACKEND = sqliteVecLoaded ? 'sqlite-vec' : 'js-blob';
 
 logInfo(`[scopekeep] Database: ${DB_PATH} (driver: ${ACTIVE_SQLITE_DRIVER}, vectors: ${VECTOR_BACKEND})`);
 logInfo(`[scopekeep] Workspace boundary: ${WORKSPACE_ID}`);
@@ -636,7 +673,7 @@ logInfo('[scopekeep] Schema initialized ✓');
 // Pre-compile SQL for performance. better-sqlite3 is synchronous.
 // ============================================================
 
-const stmts = {
+stmtsInstance = {
   // -- Insert --
   insertMemory: db.prepare(
     'INSERT INTO memories (content, summary, importance_score, namespace, parent_id, hierarchy_level, workspace_id) VALUES (?, ?, ?, ?, ?, ?, ?)'
@@ -992,7 +1029,12 @@ const stmts = {
   `)
 };
 
-export { stmts };
+  databaseInitialized = true;
+
+  try {
+    archiveExpiredMemories();
+  } catch (_) {}
+}
 
 // ============================================================
 // SECRET DETECTION & REDACTION HELPERS
@@ -1364,21 +1406,27 @@ const STOPWORDS = new Set([
  *
  * BM25 ranking ensures documents matching more terms rank highest.
  */
+const MAX_FTS_QUERY_CHARS = 1000;
+const MAX_FTS_TERMS = 32;
+
+function quoteFtsTerm(term) {
+  return `"${String(term).replace(/"/g, '""')}"`;
+}
+
 export function prepareFtsQuery(query) {
-  const cleaned = query.toLowerCase().replace(/\s+/g, ' ').trim();
+  if (query == null) return '';
+  const cleaned = String(query).slice(0, MAX_FTS_QUERY_CHARS).toLowerCase().replace(/\s+/g, ' ').trim();
+  if (!cleaned) return '';
   const terms = cleaned.split(/[^a-z0-9']+/).filter(t => t.length > 0).map(t => t.replace(/'/g, ''));
   const filtered = terms.filter(t => t.length > 1 && !STOPWORDS.has(t));
+  const usable = (filtered.length > 0 ? filtered : terms.filter(t => t.length > 1)).slice(0, MAX_FTS_TERMS);
 
-  if (filtered.length === 0) {
-    // Fallback: if all terms were stopwords, use the original query
-    return cleaned;
-  }
-  if (filtered.length === 1) {
-    return filtered[0];
-  }
+  if (usable.length === 0) return '';
+  if (usable.length === 1) return quoteFtsTerm(usable[0]);
 
-  // OR matching: any term can match, BM25 ranks by coverage
-  return filtered.join(' OR ');
+  // OR matching: any term can match, BM25 ranks by coverage.
+  // Quoting keeps FTS5 operators / punctuation from being interpreted as syntax.
+  return usable.map(quoteFtsTerm).join(' OR ');
 }
 
 // ============================================================
@@ -1393,16 +1441,13 @@ export function prepareFtsQuery(query) {
  */
 export function searchKeyword(query, limit = 10, namespace = null) {
   const ftsQuery = prepareFtsQuery(query);
+  if (!ftsQuery) return [];
+  const parsedLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 10)));
   const [first, second] = accessPair(namespace);
   try {
-    return stmts.searchFts.all(ftsQuery, WORKSPACE_ID, first, second, limit);
-  } catch (e) {
-    // FTS5 can throw on special characters in query; fallback to raw
-    try {
-      return stmts.searchFts.all(query, WORKSPACE_ID, first, second, limit);
-    } catch (e2) {
-      return [];
-    }
+    return stmts.searchFts.all(ftsQuery, WORKSPACE_ID, first, second, parsedLimit);
+  } catch (_) {
+    return [];
   }
 }
 
@@ -1813,12 +1858,19 @@ export function getMemoryHistoryChain(memoryId) {
  * Search all memories FTS (including archived memories).
  */
 export function searchAllMemoriesFts(queryText, limit = 10) {
+  const ftsQuery = prepareFtsQuery(queryText);
+  if (!ftsQuery) return [];
+  const parsedLimit = Math.max(1, Math.min(500, Math.floor(Number(limit) || 10)));
   try {
     const [first, second] = accessPair(null);
-    return stmts.searchFts.all(queryText, WORKSPACE_ID, first, second, limit);
+    return stmts.searchFts.all(ftsQuery, WORKSPACE_ID, first, second, parsedLimit);
   } catch (e) {
     return [];
   }
+}
+
+export function escapeLikePattern(value) {
+  return String(value ?? '').replace(/[\\%_]/g, '\\$&');
 }
 
 /**
@@ -2130,13 +2182,20 @@ export function closeDatabase() {
   for (const fn of closeHooks) {
     try { fn(); } catch (_) {}
   }
-  db.close();
+  if (!databaseInitialized || !dbInstance) {
+    return;
+  }
+  try { dbInstance.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
+  try { dbInstance.close(); } catch (_) {}
+  dbInstance = null;
+  stmtsInstance = null;
+  databaseInitialized = false;
+  databaseClosed = true;
   console.error('[scopekeep] Database closed');
 }
 
-// Run auto-expiry cleanup on database startup to prune transient bloat immediately
-try {
-  archiveExpiredMemories();
-} catch (_) {}
+export function isDatabaseOpen() {
+  return Boolean(databaseInitialized && dbInstance);
+}
 
 export default db;

@@ -28,9 +28,11 @@ test('formatNativeAddonError preserves cause and includes recovery steps', () =>
   const root = Object.assign(new Error('NODE_MODULE_VERSION 137 vs 147'), { code: 'ERR_DLOPEN_FAILED' });
   const formatted = formatNativeAddonError(root, 'Encryption required.');
   assert.equal(formatted.cause, root);
-  assert.equal(formatted.code, 'ERR_DLOPEN_FAILED');
+  assert.equal(formatted.code, 'ERR_SQLITE_ABI_MISMATCH');
   assert.match(formatted.message, /NODE_MODULE_VERSION/);
   assert.match(formatted.message, /npm rebuild better-sqlite3-multiple-ciphers/);
+  assert.match(formatted.message, /Node\.js 20, 22, or 24 LTS/);
+  assert.doesNotMatch(formatted.message, /rm -rf ~\/\.npm\/_npx/);
 });
 
 const [maj,min]=process.versions.node.split('.').map(Number); const hasNodeSqlite=maj>22||(maj===22&&min>=5);

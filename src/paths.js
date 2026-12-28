@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from 'fs';
 import { homedir } from 'os';
 import { join } from 'path';
+import { getEnv } from './env.js';
 
 /**
  * Return the primary ScopeKeep user data directory (~/.scopekeep by default).
  */
 export function getScopeKeepDir() {
-  return process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(homedir(), '.scopekeep');
+  return getEnv('SCOPEKEEP_DIR') || join(homedir(), '.scopekeep');
 }
 
 /**
@@ -35,7 +36,7 @@ export function getKeysDir() {
  * Resolve the gateway token file path for writing or reading.
  */
 export function getGatewayTokenPath() {
-  const configured = process.env.SCOPEKEEP_TOKEN_FILE || process.env.PERSYST_TOKEN_FILE;
+  const configured = getEnv('SCOPEKEEP_TOKEN_FILE');
   if (configured) return configured;
   const modern = join(getScopeKeepDir(), 'gateway-token');
   const legacy = join(getLegacyPersystDir(), 'gateway-token');
@@ -49,11 +50,10 @@ export function getGatewayTokenPath() {
  * Read the configured HTTP gateway bearer token from env or disk.
  */
 export function readGatewayToken() {
-  const envToken = process.env.SCOPEKEEP_API_KEY || process.env.PERSYST_API_KEY;
+  const envToken = getEnv('SCOPEKEEP_API_KEY');
   if (envToken) return envToken;
   const candidates = [
-    process.env.SCOPEKEEP_TOKEN_FILE,
-    process.env.PERSYST_TOKEN_FILE,
+    getEnv('SCOPEKEEP_TOKEN_FILE'),
     join(getScopeKeepDir(), 'gateway-token'),
     join(getLegacyPersystDir(), 'gateway-token')
   ].filter(Boolean);

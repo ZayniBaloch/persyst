@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 
 /**
- * persyst-setup — One-command installer for ScopeKeep Claude Code hooks
+ * scopekeep-setup — One-command installer for ScopeKeep Claude Code hooks
  * 
  * Usage:
  *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
  * 
  * What it does:
- *   1. Copies persyst-hook.js to ~/.persyst/hooks/
+ *   1. Copies persyst-hook.js to ~/.scopekeep/hooks/
  *   2. Creates or merges ~/.claude/settings.json with hook registrations
+ *      (SessionStart with empty matcher covers startup, resume, clear, and compact)
  *   3. Prints success message with instructions
  * 
  * Design:
@@ -17,7 +18,7 @@
  *   - Idempotent: safe to run multiple times
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'fs';
 import { join, resolve, dirname } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
@@ -29,13 +30,14 @@ const __dirname = dirname(__filename);
 // PATHS
 // ============================================================
 
-const HOME = homedir();
-const SCOPEKEEP_DIR = process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(HOME, '.scopekeep');
-const SCOPEKEEP_HOOKS_DIR = join(SCOPEKEEP_DIR, 'hooks');
-const HOOK_DEST = join(SCOPEKEEP_HOOKS_DIR, 'persyst-hook.js');
-
-const CLAUDE_DIR = join(HOME, '.claude');
-const CLAUDE_SETTINGS = join(CLAUDE_DIR, 'settings.json');
+function resolvePaths(homeDir = homedir()) {
+  const scopekeepDir = process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(homeDir, '.scopekeep');
+  const scopekeepHooksDir = join(scopekeepDir, 'hooks');
+  const hookDest = join(scopekeepHooksDir, 'persyst-hook.js');
+  const claudeDir = join(homeDir, '.claude');
+  const claudeSettings = join(claudeDir, 'settings.json');
+  return { scopekeepDir, scopekeepHooksDir, hookDest, claudeDir, claudeSettings };
+}
 
 // Source hook file — shipped with the npm package
 const HOOK_SOURCE = resolve(__dirname, '..', 'hooks', 'persyst-hook.js');
@@ -44,37 +46,37 @@ const HOOK_SOURCE = resolve(__dirname, '..', 'hooks', 'persyst-hook.js');
 // HOOK CONFIGURATION
 // ============================================================
 
-const HOOK_ENTRY = {
-  type: 'command',
-  command: `node "${HOOK_DEST}"`
-};
+export function buildHookConfig(hookDest) {
+  const hookEntry = {
+    type: 'command',
+    command: `node "${hookDest}"`
+  };
 
-const HOOK_CONFIG = {
-  SessionStart: [
-    {
-      matcher: '',
-      hooks: [{ ...HOOK_ENTRY }]
-    }
-  ],
-  PostCompact: [
-    {
-      matcher: '',
-      hooks: [{ ...HOOK_ENTRY }]
-    }
-  ],
-  UserPromptSubmit: [
-    {
-      matcher: '',
-      hooks: [{ ...HOOK_ENTRY, timeout: 10 }]
-    }
-  ],
-  Stop: [
-    {
-      matcher: '',
-      hooks: [{ ...HOOK_ENTRY }]
-    }
-  ]
-};
+  return {
+    // Empty matcher matches all SessionStart sources including "startup", "resume",
+    // "clear", and "compact" (required for post-compaction context re-injection).
+    SessionStart: [
+      {
+        matcher: '',
+        hooks: [{ ...hookEntry }]
+      }
+    ],
+    UserPromptSubmit: [
+      {
+        matcher: '',
+        hooks: [{ ...hookEntry, timeout: 10 }]
+      }
+    ],
+    Stop: [
+      {
+        matcher: '',
+        hooks: [{ ...hookEntry }]
+      }
+    ]
+  };
+}
+
+export const HOOK_CONFIG = buildHookConfig(resolvePaths().hookDest);
 
 // ============================================================
 // HELPERS
@@ -95,30 +97,85 @@ function readJsonFile(filePath) {
   }
 }
 
+export function isScopeKeepHookCommand(command) {
+  return typeof command === 'string' && (
+    command.includes('persyst-hook') || command.includes('scopekeep-hook')
+  );
+}
+
+/**
+ * Returns true if a Claude Code SessionStart matcher string will fire for
+ * source === "compact". An omitted, empty, or "*" matcher matches all sources.
+ */
+export function matcherAllowsCompact(matcher) {
+  if (matcher === undefined || matcher === null) return true;
+  const trimmed = String(matcher).trim();
+  if (trimmed === '' || trimmed === '*') return true;
+  try {
+    return new RegExp(trimmed).test('compact');
+  } catch {
+    return trimmed === 'compact';
+  }
+}
+
 /**
  * Merge ScopeKeep hook entries into existing settings.
  * Does NOT overwrite existing hooks — appends ScopeKeep entries if not already present.
+ * Ensures SessionStart covers source === "compact" for compaction survival and cleans
+ * up obsolete ScopeKeep-only PostCompact entries without touching user hooks.
  */
-function mergeHookSettings(existing) {
-  const settings = { ...existing };
-  if (!settings.hooks) {
-    settings.hooks = {};
-  }
+export function mergeHookSettings(existing, hookDest = resolvePaths().hookDest) {
+  const settings = { ...existing, hooks: { ...(existing?.hooks || {}) } };
+  const hookConfig = buildHookConfig(hookDest);
 
-  for (const [eventName, hookGroups] of Object.entries(HOOK_CONFIG)) {
-    if (!settings.hooks[eventName]) {
-      settings.hooks[eventName] = [];
-    }
+  for (const [eventName, hookGroups] of Object.entries(hookConfig)) {
+    const currentGroups = Array.isArray(settings.hooks[eventName])
+      ? [...settings.hooks[eventName]]
+      : [];
 
-    // Check if a ScopeKeep hook is already registered
-    const alreadyRegistered = settings.hooks[eventName].some(group =>
-      group.hooks && group.hooks.some(h =>
-        h.command && h.command.includes('persyst-hook')
-      )
+    const hasScopeKeepHook = currentGroups.some(group =>
+      Array.isArray(group?.hooks) && group.hooks.some(h => isScopeKeepHookCommand(h?.command))
     );
 
-    if (!alreadyRegistered) {
-      settings.hooks[eventName].push(...hookGroups);
+    if (!hasScopeKeepHook) {
+      currentGroups.push(...hookGroups);
+    } else if (eventName === 'SessionStart') {
+      // If a ScopeKeep SessionStart hook already exists but its matcher excludes
+      // "compact" (e.g. matcher: "startup"), add a dedicated "compact" matcher entry.
+      const coversCompact = currentGroups.some(group =>
+        matcherAllowsCompact(group?.matcher) &&
+        Array.isArray(group?.hooks) &&
+        group.hooks.some(h => isScopeKeepHookCommand(h?.command))
+      );
+      if (!coversCompact) {
+        currentGroups.push({
+          matcher: 'compact',
+          hooks: [{ type: 'command', command: `node "${hookDest}"` }]
+        });
+      }
+    }
+
+    settings.hooks[eventName] = currentGroups;
+  }
+
+  // Remove obsolete ScopeKeep-only PostCompact entries (PostCompact cannot inject
+  // additionalContext in Claude Code; SessionStart source="compact" replaces it).
+  if (Array.isArray(settings.hooks.PostCompact)) {
+    const remaining = [];
+    for (const group of settings.hooks.PostCompact) {
+      if (!Array.isArray(group?.hooks)) {
+        remaining.push(group);
+        continue;
+      }
+      const nonScopeKeepHooks = group.hooks.filter(h => !isScopeKeepHookCommand(h?.command));
+      if (nonScopeKeepHooks.length > 0) {
+        remaining.push({ ...group, hooks: nonScopeKeepHooks });
+      }
+    }
+    if (remaining.length > 0) {
+      settings.hooks.PostCompact = remaining;
+    } else {
+      delete settings.hooks.PostCompact;
     }
   }
 
@@ -129,11 +186,14 @@ function mergeHookSettings(existing) {
 // MAIN
 // ============================================================
 
-function run() {
-  console.log('');
-  console.log('  ScopeKeep — Claude Code Hook Setup');
-  console.log('  ════════════════════════════════════');
-  console.log('');
+export function runSetup({ homeDir = homedir(), quiet = false } = {}) {
+  const log = quiet ? () => {} : console.log;
+  const { scopekeepDir, scopekeepHooksDir, hookDest, claudeDir, claudeSettings } = resolvePaths(homeDir);
+
+  log('');
+  log('  ScopeKeep — Claude Code Hook Setup');
+  log('  ════════════════════════════════════');
+  log('');
 
   // Step 1: Verify hook source exists
   if (!existsSync(HOOK_SOURCE)) {
@@ -143,43 +203,65 @@ function run() {
   }
 
   // Step 2: Copy and template hook file to ~/.scopekeep/hooks/
-  console.log('  [1/2] Installing and templating hook script...');
-  ensureDir(SCOPEKEEP_HOOKS_DIR);
+  log('  [1/2] Installing and templating hook script...');
+  ensureDir(scopekeepHooksDir);
   const INDEX_PATH = resolve(__dirname, '..', 'index.js');
   const WORKER_PATH = resolve(__dirname, '..', 'bin', 'extract-worker.js');
+  let packageSpec = '@zainbaluch/scopekeep@alpha';
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, '..', 'package.json'), 'utf8'));
+    if (pkg?.name && pkg?.version) packageSpec = `${pkg.name}@${pkg.version}`;
+  } catch { /* fallback to @alpha */ }
+
   let hookContent = readFileSync(HOOK_SOURCE, 'utf8');
-  hookContent = hookContent.replace('{{PERSYST_INDEX_PATH}}', INDEX_PATH.replace(/\\/g, '/'));
-  hookContent = hookContent.replace('{{PERSYST_WORKER_PATH}}', WORKER_PATH.replace(/\\/g, '/'));
-  writeFileSync(HOOK_DEST, hookContent, 'utf8');
-  console.log(`        [OK] Copied & templated to ${HOOK_DEST}`);
+  hookContent = hookContent.replaceAll('{{PERSYST_INDEX_PATH}}', INDEX_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_WORKER_PATH}}', WORKER_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_PACKAGE_SPEC}}', packageSpec);
+  writeFileSync(hookDest, hookContent, 'utf8');
+  writeFileSync(join(scopekeepHooksDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n', 'utf8');
+  log(`        [OK] Copied & templated to ${hookDest}`);
 
   // Step 3: Merge into ~/.claude/settings.json
-  console.log('');
-  console.log('  [2/2] Configuring Claude Code...');
-  ensureDir(CLAUDE_DIR);
+  log('');
+  log('  [2/2] Configuring Claude Code...');
+  ensureDir(claudeDir);
 
-  const existingSettings = readJsonFile(CLAUDE_SETTINGS);
-  const mergedSettings = mergeHookSettings(existingSettings);
+  const existingSettings = readJsonFile(claudeSettings);
+  const mergedSettings = mergeHookSettings(existingSettings, hookDest);
 
-  writeFileSync(CLAUDE_SETTINGS, JSON.stringify(mergedSettings, null, 2) + '\n', 'utf8');
-  console.log(`        [OK] Updated ${CLAUDE_SETTINGS}`);
+  writeFileSync(claudeSettings, JSON.stringify(mergedSettings, null, 2) + '\n', 'utf8');
+  log(`        [OK] Updated ${claudeSettings}`);
 
   // Step 4: Print success
-  console.log('');
-  console.log('  ════════════════════════════════════');
-  console.log('  [OK] Setup complete!');
-  console.log('');
-  console.log('  ScopeKeep will now automatically:');
-  console.log('    • Load your stored memories when Claude Code starts');
-  console.log('    • Search for relevant context on every prompt');
-  console.log('    • Index your git commits into the memory database');
-  console.log('');
-  console.log('  [INFO] Restart Claude Code to activate the hooks.');
-  console.log('');
-  console.log(`  Memory database: ${join(SCOPEKEEP_DIR, 'workspaces', '<workspace-id>', 'scopekeep.db')}`);
-  console.log(`  Hook script:     ${HOOK_DEST}`);
-  console.log('  Claude settings:  ~/.claude/settings.json');
-  console.log('');
+  log('');
+  log('  ════════════════════════════════════');
+  log('  [OK] Setup complete!');
+  log('');
+  log('  ScopeKeep will now automatically:');
+  log('    • Load your stored memories when Claude Code starts');
+  log('    • Re-inject governed memories after /compact (SessionStart source="compact")');
+  log('    • Search for relevant context on every prompt');
+  log('    • Index your git commits into the memory database');
+  log('');
+  log('  [INFO] Restart Claude Code to activate the hooks.');
+  log('');
+  log(`  Memory database: ${join(scopekeepDir, 'workspaces', '<workspace-id>', 'scopekeep.db')}`);
+  log(`  Hook script:     ${hookDest}`);
+  log(`  Claude settings: ${claudeSettings}`);
+  log('');
+
+  return { hookDest, claudeSettings, mergedSettings };
 }
 
-run();
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(__filename);
+  } catch {
+    return resolve(process.argv[1]) === __filename;
+  }
+}
+
+if (isExecutedDirectly()) {
+  runSetup();
+}

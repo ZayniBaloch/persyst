@@ -367,3 +367,122 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     removeTempDir(base);
   }
 });
+
+test('#44/#37 sealed mode read tools (get_recent_memories, get_memories_as_of, get_important_memories, search_by_entity) stay strictly project-only and reject scope="global"', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-sealed-reads-'));
+  const homeDir = join(base, 'home');
+  const freshSealedRepo = join(base, 'fresh-sealed-repo');
+  const sharedRepo = join(base, 'shared-repo');
+  const configSealedRepo = join(base, 'config-sealed-repo');
+  for (const d of [homeDir, freshSealedRepo, sharedRepo, configSealedRepo]) {
+    mkdirSync(d, { recursive: true });
+  }
+
+  const globalDbPath = join(homeDir, '.scopekeep', 'global', 'scopekeep-global.db');
+  const globalKeyPath = join(homeDir, '.scopekeep', 'global', 'scopekeep.key');
+
+  const sessFresh = startMcpSession(freshSealedRepo, homeDir, {
+    SCOPEKEEP_SEALED: '1',
+    SCOPEKEEP_TOOL_PROFILE: 'full'
+  });
+  let sessShared = null;
+  let sessConfigSealed = null;
+
+  try {
+    // 1. Fresh sealed process (no global DB exists yet): all 4 tools work project-only, reject scope="global", and never create global DB/key
+    await sessFresh.init();
+    const freshProj = await sessFresh.callTool('add_memory', {
+      content: 'Decision: FreshSealedRule4401 enforce strict TLS 1.3 everywhere',
+      importance: 0.9
+    });
+    assert.equal(freshProj.success, true);
+    assert.equal(freshProj.mode, 'sealed');
+    assert.equal((await sessFresh.callTool('add_entity', { name: 'shared-style', type: 'concept' })).success, true);
+    assert.equal((await sessFresh.callTool('link_entity_memory', { entity_name: 'shared-style', memory_ref: freshProj.ref })).success, true);
+
+    const asOfFuture = new Date(Date.now() + 5000).toISOString();
+    const fourReadCalls = [
+      ['get_recent_memories', { limit: 10 }],
+      ['get_memories_as_of', { as_of: asOfFuture, limit: 50 }],
+      ['get_important_memories', { limit: 10 }],
+      ['search_by_entity', { entity_name: 'shared-style' }]
+    ];
+
+    for (const [toolName, baseArgs] of fourReadCalls) {
+      const autoRes = await sessFresh.callTool(toolName, { ...baseArgs, scope: 'auto', verbose: true });
+      assert.equal(autoRes.mode, 'sealed', `${toolName} must report sealed mode`);
+      assert.equal(autoRes.memories.length, 1, `${toolName} must return only project row: ${JSON.stringify(autoRes)}`);
+      assert.equal(autoRes.memories[0].ref, freshProj.ref);
+      assert.equal(autoRes.memories[0].scope, 'project');
+      assert.equal(autoRes.overridden_global, undefined);
+
+      const globalErr = await sessFresh.callTool(toolName, { ...baseArgs, scope: 'global' });
+      assert.match(globalErr.error || '', /sealed mode/i, `${toolName} with scope="global" must error in sealed mode: ${JSON.stringify(globalErr)}`);
+    }
+
+    assert.equal(existsSync(globalDbPath), false, 'fresh sealed process must never create global DB');
+    assert.equal(existsSync(globalKeyPath), false, 'fresh sealed process must never create global key');
+    await sessFresh.close();
+
+    // 2. Seed global memories + global entities from a shared workspace so global DB now exists on disk
+    sessShared = startMcpSession(sharedRepo, homeDir, { SCOPEKEEP_TOOL_PROFILE: 'full' });
+    await sessShared.init();
+    const globalSeed = await sessShared.callTool('add_memory', {
+      content: 'Preference: GlobalSealedLeakProbe991 use tabs for indentation',
+      scope: 'global',
+      importance: 0.99
+    });
+    assert.equal(globalSeed.success, true);
+    assert.equal(existsSync(globalDbPath), true, 'shared workspace should lazily create global DB');
+    assert.equal((await sessShared.callTool('add_entity', { name: 'shared-style', type: 'concept', scope: 'global' })).success, true);
+    assert.equal((await sessShared.callTool('link_entity_memory', { entity_name: 'shared-style', memory_ref: globalSeed.ref, scope: 'global' })).success, true);
+    assert.equal((await sessShared.callTool('add_entity', { name: 'global-only-style', type: 'concept', scope: 'global' })).success, true);
+    assert.equal((await sessShared.callTool('link_entity_memory', { entity_name: 'global-only-style', memory_ref: globalSeed.ref, scope: 'global' })).success, true);
+    await sessShared.close();
+
+    // 3. Sealed via .scopekeep.json must return only project rows across all 4 tools and reject scope="global"
+    writeFileSync(join(configSealedRepo, '.scopekeep.json'), JSON.stringify({ sealed: true }, null, 2) + '\n');
+    sessConfigSealed = startMcpSession(configSealedRepo, homeDir, { SCOPEKEEP_TOOL_PROFILE: 'full' });
+    await sessConfigSealed.init();
+
+    const sealedProj = await sessConfigSealed.callTool('add_memory', {
+      content: 'Rule: SealedRepo4402 always use spaces in confidential client code',
+      importance: 0.8
+    });
+    assert.equal(sealedProj.success, true);
+    assert.equal(sealedProj.mode, 'sealed');
+    assert.equal((await sessConfigSealed.callTool('add_entity', { name: 'shared-style', type: 'concept' })).success, true);
+    assert.equal((await sessConfigSealed.callTool('link_entity_memory', { entity_name: 'shared-style', memory_ref: sealedProj.ref })).success, true);
+
+    const asOfAfterSeed = new Date(Date.now() + 5000).toISOString();
+    const sealedCalls = [
+      ['get_recent_memories', { limit: 10 }],
+      ['get_memories_as_of', { as_of: asOfAfterSeed, limit: 50 }],
+      ['get_important_memories', { limit: 10 }],
+      ['search_by_entity', { entity_name: 'shared-style' }]
+    ];
+
+    for (const [toolName, baseArgs] of sealedCalls) {
+      const autoRes = await sessConfigSealed.callTool(toolName, { ...baseArgs, scope: 'auto', verbose: true });
+      assert.equal(autoRes.mode, 'sealed');
+      assert.equal(autoRes.memories.length, 1, `${toolName} must return only sealed project memory: ${JSON.stringify(autoRes)}`);
+      assert.equal(autoRes.memories[0].ref, sealedProj.ref);
+      assert.equal(autoRes.memories.some(m => m.scope === 'global' || m.content.includes('GlobalSealedLeakProbe991')), false);
+      assert.equal(autoRes.overridden_global, undefined);
+
+      const globalErr = await sessConfigSealed.callTool(toolName, { ...baseArgs, scope: 'global' });
+      assert.match(globalErr.error || '', /sealed mode/i, `${toolName} scope="global" must fail in .scopekeep.json sealed repo`);
+    }
+
+    const hiddenGlobalEntity = await sessConfigSealed.callTool('search_by_entity', {
+      entity_name: 'global-only-style',
+      scope: 'auto'
+    });
+    assert.match(hiddenGlobalEntity.error || '', /not found/i, 'global-only entity must not leak in sealed mode');
+  } finally {
+    await sessFresh.close();
+    if (sessShared) await sessShared.close();
+    if (sessConfigSealed) await sessConfigSealed.close();
+    removeTempDir(base);
+  }
+});

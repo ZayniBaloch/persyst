@@ -459,12 +459,11 @@ async function handleSessionStart(input) {
   const isPostCompaction = input.source === 'compact';
 
   const contextResult = await callTool(null, 'get_optimized_context', {
-    query: isPostCompaction
-      ? `Project ${repoName} critical architectural decisions, rules, constraints, conventions, user preferences`
-      : `Project ${repoName} conventions, architecture, user preferences, coding rules`,
+    query: `Project ${repoName} architectural decisions, rules, constraints, conventions, user preferences`,
     max_tokens: 2000,
     agent_id: 'claude-code',
-    session_id: input.session_id || undefined
+    session_id: input.session_id || undefined,
+    intent: 'session_context'
   });
 
   // 2. Ingest recent git commits on fresh session start (skip on post-compaction for speed)
@@ -479,37 +478,23 @@ async function handleSessionStart(input) {
     }
   }
 
-  // 3. Build the additional context string
-  let additionalContext = '';
-  if (contextResult && contextResult.context) {
-    additionalContext = contextResult.context;
+  // 3. Only inject context when memories were actually retrieved; banner count matches injected count
+  const injectedMemories = Array.isArray(contextResult?.memories) ? contextResult.memories : [];
+  const injectedCount = injectedMemories.length;
+  if (injectedCount === 0 || !contextResult?.context) {
+    return {};
   }
 
-  // 4. Get memory count for status line
-  let memoryCount = 0;
-  try {
-    const recentResult = await callTool(null, 'get_recent_memories', { limit: 1 });
-    if (recentResult && recentResult.count !== undefined) {
-      // The count from get_recent is just the returned count, not total
-      // Use a search to estimate total active memories
-      const importantResult = await callTool(null, 'get_important_memories', { limit: 100 });
-      memoryCount = importantResult?.count || 0;
-    }
-  } catch (_) {
-    // Non-critical
-  }
-
-  if (additionalContext) {
-    const banner = isPostCompaction
-      ? `[ScopeKeep Memory (re-injected after compaction): ${memoryCount} memories loaded for project "${repoName}"]`
-      : `[ScopeKeep Memory: ${memoryCount} memories loaded for project "${repoName}"]`;
-    additionalContext = `${banner}\n${additionalContext}`;
-  }
+  const memWord = injectedCount === 1 ? 'memory' : 'memories';
+  const banner = isPostCompaction
+    ? `[ScopeKeep Memory (re-injected after compaction): ${injectedCount} ${memWord} loaded for project "${repoName}"]`
+    : `[ScopeKeep Memory: ${injectedCount} ${memWord} loaded for project "${repoName}"]`;
+  const additionalContext = `${banner}\n${contextResult.context}`;
 
   return {
     hookSpecificOutput: {
       hookEventName: 'SessionStart',
-      additionalContext: additionalContext || undefined
+      additionalContext
     }
   };
 }

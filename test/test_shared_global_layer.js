@@ -452,3 +452,138 @@ test('#28 compact mode router forwards scope and ref parameters cleanly', async 
     rmSync(base, { recursive: true, force: true });
   }
 });
+
+test('#37 project-over-global precedence in get_recent_memories, get_memories_as_of, get_important_memories, and search_by_entity (shared + sealed)', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-read-precedence-'));
+  const homeDir = join(base, 'home');
+  const repoA = join(base, 'repo-a');
+  const repoB = join(base, 'repo-b');
+  const sealedRepo = join(base, 'repo-sealed');
+  for (const d of [homeDir, repoA, repoB, sealedRepo]) {
+    mkdirSync(d, { recursive: true });
+  }
+
+  const sessA = startMcpSession(repoA, homeDir);
+  const sessB = startMcpSession(repoB, homeDir);
+  const sessSealed = startMcpSession(sealedRepo, homeDir, { SCOPEKEEP_SEALED: '1' });
+
+  try {
+    await sessA.init();
+    await sessB.init();
+    await sessSealed.init();
+
+    // 1. Seed conflicting global preference (high importance) + non-conflicting global preference
+    const globalTabs = await sessA.callTool('add_memory', {
+      content: 'Preference: use tabs for indentation',
+      scope: 'global',
+      importance: 0.98
+    });
+    assert.equal(globalTabs.success, true);
+
+    const globalTheme = await sessA.callTool('add_memory', {
+      content: 'Preference: use dark theme in terminal editors',
+      scope: 'global',
+      importance: 0.9
+    });
+    assert.equal(globalTheme.success, true);
+
+    // Link global entity "indentation" -> globalTabs, and global-only entity "tabs-only" -> globalTabs
+    assert.equal((await sessA.callTool('add_entity', { name: 'indentation', type: 'concept', scope: 'global' })).success, true);
+    assert.equal((await sessA.callTool('link_entity_memory', { entity_name: 'indentation', memory_ref: globalTabs.ref, scope: 'global' })).success, true);
+    assert.equal((await sessA.callTool('add_entity', { name: 'tabs-only', type: 'concept', scope: 'global' })).success, true);
+    assert.equal((await sessA.callTool('link_entity_memory', { entity_name: 'tabs-only', memory_ref: globalTabs.ref, scope: 'global' })).success, true);
+
+    // 2. In repo B, add conflicting project rule (lower importance than global to prove precedence beats importance)
+    const projSpaces = await sessB.callTool('add_memory', {
+      content: 'Rule: use spaces for indentation',
+      scope: 'project',
+      importance: 0.75
+    });
+    assert.equal(projSpaces.success, true);
+
+    assert.equal((await sessB.callTool('add_entity', { name: 'indentation', type: 'concept', scope: 'project' })).success, true);
+    assert.equal((await sessB.callTool('link_entity_memory', { entity_name: 'indentation', memory_ref: projSpaces.ref, scope: 'project' })).success, true);
+
+    const asOfIso = new Date(Date.now() + 5000).toISOString();
+
+    const checkSharedTool = async (toolName, args, expectUnrelatedGlobal = true) => {
+      const compactRes = await sessB.callTool(toolName, { ...args, scope: 'auto' });
+      assert.equal(compactRes.mode, 'shared', `${toolName} should report shared mode`);
+      assert.equal(
+        compactRes.memories.some(m => m.ref === globalTabs.ref),
+        false,
+        `${toolName} must omit overridden global memory in scope="auto": ${JSON.stringify(compactRes)}`
+      );
+      if (args.entity_name !== 'tabs-only') {
+        assert.equal(
+          compactRes.memories.some(m => m.ref === projSpaces.ref),
+          true,
+          `${toolName} must include overriding project memory: ${JSON.stringify(compactRes)}`
+        );
+      }
+      if (expectUnrelatedGlobal) {
+        assert.equal(
+          compactRes.memories.some(m => m.ref === globalTheme.ref),
+          true,
+          `${toolName} should preserve non-conflicting global memory: ${JSON.stringify(compactRes)}`
+        );
+      }
+      assert.equal(compactRes.overridden_global, undefined, `${toolName} should omit overridden_global unless verbose=true`);
+
+      const verboseRes = await sessB.callTool(toolName, { ...args, scope: 'auto', verbose: true });
+      assert.equal(
+        verboseRes.memories.some(m => m.ref === globalTabs.ref),
+        false,
+        `${toolName} (verbose) must still omit overridden global memory from primary results`
+      );
+      assert.ok(
+        Array.isArray(verboseRes.overridden_global) &&
+        verboseRes.overridden_global.some(g => g.ref === globalTabs.ref && g.overridden_by === projSpaces.ref),
+        `${toolName} (verbose) must report overridden_global with overridden_by=${projSpaces.ref}: ${JSON.stringify(verboseRes)}`
+      );
+    };
+
+    await checkSharedTool('get_recent_memories', { limit: 10 }, true);
+    await checkSharedTool('get_memories_as_of', { as_of: asOfIso, limit: 50 }, true);
+    await checkSharedTool('get_important_memories', { limit: 10 }, true);
+    await checkSharedTool('search_by_entity', { entity_name: 'indentation' }, false);
+    // Even when only the global entity exists, repo B's conflicting project rule overrides the linked global memory
+    await checkSharedTool('search_by_entity', { entity_name: 'tabs-only' }, false);
+
+    // Explicit scope="global" still returns the global preference un-overridden
+    const explicitGlobal = await sessB.callTool('get_recent_memories', { limit: 10, scope: 'global' });
+    assert.equal(explicitGlobal.memories.some(m => m.ref === globalTabs.ref), true);
+
+    // 3. Sealed mode returns strictly project-only results across all four tools (never touches global DB)
+    const sealedProj = await sessSealed.callTool('add_memory', {
+      content: 'Decision: Sealed workspace uses isolated build artifacts only',
+      importance: 0.85
+    });
+    assert.equal(sealedProj.success, true);
+    assert.equal((await sessSealed.callTool('add_entity', { name: 'indentation', type: 'concept' })).success, true);
+    assert.equal((await sessSealed.callTool('link_entity_memory', { entity_name: 'indentation', memory_ref: sealedProj.ref })).success, true);
+
+    for (const [toolName, args] of [
+      ['get_recent_memories', { limit: 10, scope: 'auto', verbose: true }],
+      ['get_memories_as_of', { as_of: asOfIso, limit: 50, scope: 'auto', verbose: true }],
+      ['get_important_memories', { limit: 10, scope: 'auto', verbose: true }],
+      ['search_by_entity', { entity_name: 'indentation', scope: 'auto', verbose: true }]
+    ]) {
+      const sealedRes = await sessSealed.callTool(toolName, args);
+      assert.equal(sealedRes.mode, 'sealed', `${toolName} must report sealed mode`);
+      assert.equal(sealedRes.memories.length, 1, `${toolName} in sealed mode must return only project memories: ${JSON.stringify(sealedRes)}`);
+      assert.equal(sealedRes.memories[0].ref, sealedProj.ref);
+      assert.equal(sealedRes.memories.some(m => m.scope === 'global'), false);
+      assert.equal(sealedRes.overridden_global, undefined);
+    }
+
+    // Global-only entity must not be discoverable in sealed mode
+    const sealedGlobalOnlyEntity = await sessSealed.callTool('search_by_entity', { entity_name: 'tabs-only', scope: 'auto' });
+    assert.match(sealedGlobalOnlyEntity.error, /not found/i);
+  } finally {
+    sessA.close();
+    sessB.close();
+    sessSealed.close();
+    rmSync(base, { recursive: true, force: true });
+  }
+});

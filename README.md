@@ -123,6 +123,22 @@ Remove ScopeKeep's workspace integration without deleting memories:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
 ```
 
+## MCP tool profiles (lean `core` default)
+
+ScopeKeep starts in the lean **`core` profile by default** (8 tools: `add_memory`, `save_conversation_insights`, `search_memories`, `get_memory`, `update_memory`, `delete_memory`, `get_memory_history`, `get_optimized_context`), cutting per-turn `tools/list` schema overhead by **68.2%** (`~1,666` tokens vs `~5,245` tokens for all 23 tools).
+
+To expose all 23 MCP tools (entities, git ingestion, audit export, attestation verification, token ROI, consolidation), opt into `full`:
+
+```bash
+# Via CLI flag:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 --profile full
+
+# Or via environment variable:
+SCOPEKEEP_TOOL_PROFILE=full npx -y @zainbaluch/scopekeep@3.0.0-alpha.3
+```
+
+The legacy `compact` profile (`--profile compact` / `--compact` / `SCOPEKEEP_TOOLSET=compact`, 5 tools + `scopekeep_advanced` router) remains supported. Precedence: `--profile` > `SCOPEKEEP_TOOL_PROFILE` > legacy `SCOPEKEEP_TOOLSET` / `PERSYST_TOOLSET` / `--compact` > default `core`.
+
 ## Optional HTTP gateway
 
 The production HTTP gateway is disabled by default. Enable it only when required:
@@ -145,7 +161,8 @@ Binding beyond loopback requires an explicit API key. The generic `/tool` compat
 | `SCOPEKEEP_DB` | `PERSYST_DB` | Explicit project SQLite DB path override |
 | `SCOPEKEEP_SEALED` | `PERSYST_SEALED` | `1` forces sealed mode (project-only); `0` forces shared mode |
 | `SCOPEKEEP_PROJECT` | `PERSYST_PROJECT` | Project namespace merged with `shared` |
-| `SCOPEKEEP_TOOLSET` | `PERSYST_TOOLSET` | `full` (23 tools) or `compact` (5 core + router) |
+| `SCOPEKEEP_TOOL_PROFILE` | `PERSYST_TOOL_PROFILE` | MCP tool profile: `core` (default, 8 tools), `full` (all 23), or `compact` (5 + router) |
+| `SCOPEKEEP_TOOLSET` | `PERSYST_TOOLSET` | Legacy tool profile alias (`full` or `compact`; overridden by `SCOPEKEEP_TOOL_PROFILE`) |
 | `SCOPEKEEP_SEARCH_MODE` | `PERSYST_SEARCH_MODE` | Default retrieval mode (`hybrid` or `rrf`) |
 | `SCOPEKEEP_AUTO_SUPERSEDE` | `PERSYST_AUTO_SUPERSEDE` | `1` auto-supersedes contradicted same-layer memories |
 | `SCOPEKEEP_HTTP_ENABLED` | `PERSYST_HTTP_ENABLED` | `1` enables optional loopback HTTP/SSE gateway |

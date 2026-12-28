@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Default MCP tool profile changed to lean `core` (8 tools) with `--profile full` opt-in (#39)**:
+  - **Behavior change:** Default MCP server startup now registers the 8 everyday core tools (`add_memory`, `save_conversation_insights`, `search_memories`, `get_memory`, `update_memory`, `delete_memory`, `get_memory_history`, `get_optimized_context`) instead of all 23 tools, cutting `tools/list` schema size by **68.2%** (`6,665` chars / `~1,666` tokens vs `20,980` chars / `~5,245` tokens).
+  - **One-line opt-out for all 23 tools:** Pass `--profile full` (or `--profile=full`) or set `SCOPEKEEP_TOOL_PROFILE=full` to restore all 23 tools identically.
+  - Legacy `--compact` / `SCOPEKEEP_TOOLSET=compact` (5 core tools + `scopekeep_advanced`) remains unchanged; invalid profile values exit with code `2` and a stderr message (never stdout).
 - **Default mode changed to shared two-layer memory with opt-in sealed mode per repo (#28)**:
   - Workspaces now default to **shared mode**: a physically separate encrypted global user database (`~/.scopekeep/global/scopekeep-global.db`, key `~/.scopekeep/global/scopekeep.key`, `workspace_id = "global"`) stores cross-repo user preferences (`scope: "global"`), while repo-specific memories (`scope: "project"`) remain isolated in their existing per-workspace databases.
   - Existing installs upgrade safely without rewriting project databases (the global DB starts empty and is created lazily on first global write).

@@ -21,7 +21,7 @@ test.before(() => {
     return originalTool.call(server, ...args);
   };
   
-  registerTools(server);
+  registerTools(server, { mode: 'full' });
 });
 
 test.after(() => {

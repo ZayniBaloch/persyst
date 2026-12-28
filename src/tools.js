@@ -67,6 +67,21 @@ import { memoryEventBus } from './events.js';
 import { SAVE_REMINDER } from './server-instructions.js';
 import { isEnvEnabled } from './env.js';
 import {
+  VALID_TOOL_PROFILES,
+  CORE_PROFILE_TOOLS,
+  COMPACT_CORE_TOOLS,
+  parseProfileArg,
+  resolveToolsetMode,
+  applyCoreLeanMetadata
+} from './tool-profile.js';
+export {
+  VALID_TOOL_PROFILES,
+  CORE_PROFILE_TOOLS,
+  COMPACT_CORE_TOOLS,
+  parseProfileArg,
+  resolveToolsetMode
+};
+import {
   applyProjectOverGlobalPrecedence,
   assertGlobalAllowed,
   decorateMemory,
@@ -488,24 +503,6 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
 const toolHandlers = new Map();
 const toolMetadata = new Map();
 
-export const COMPACT_CORE_TOOLS = new Set([
-  'search_memories',
-  'add_memory',
-  'save_conversation_insights',
-  'get_file_history',
-  'delete_memory'
-]);
-
-export function resolveToolsetMode(overrideMode = null) {
-  const raw = String(
-    overrideMode ||
-    process.env.SCOPEKEEP_TOOLSET ||
-    process.env.PERSYST_TOOLSET ||
-    (process.argv.includes('--compact') ? 'compact' : 'full')
-  ).trim().toLowerCase();
-  return raw === 'compact' ? 'compact' : 'full';
-}
-
 const READ_ONLY_TOOLS = new Set([
   'search_memories',
   'get_memory',
@@ -561,18 +558,20 @@ export async function executeToolInternal(name, args = {}) {
 
 /**
  * Register MCP tools on the server.
- * In `full` mode (default), all 23 tools are exposed directly.
- * In `compact` mode (`SCOPEKEEP_TOOLSET=compact` or `--compact`), the 5 core
- * everyday tools are exposed directly and all remaining 18 tools are exposed
- * with full Zod validation through `scopekeep_advanced` (6 tools total, ~75-80%
- * lower schema prompt overhead with zero loss of capability).
+ * - `core` (default): exposes the 8 everyday tools directly (`CORE_PROFILE_TOOLS`,
+ *   no router) for ~65-75% lower per-turn schema token overhead.
+ * - `full` (`--profile full` / `SCOPEKEEP_TOOL_PROFILE=full`): exposes all 23 tools directly.
+ * - `compact` (`--profile compact` / `--compact` / `SCOPEKEEP_TOOLSET=compact`): exposes
+ *   the 5 legacy compact tools plus the `scopekeep_advanced` router (6 tools total).
+ *
+ * All 23 internal handlers remain populated for `executeToolInternal()` and the HTTP gateway.
  *
  * @param {McpServer} server - The MCP server instance
- * @param {{ mode?: 'full' | 'compact' }} [options]
+ * @param {{ mode?: 'core' | 'full' | 'compact', argv?: string[], env?: Record<string, string | undefined> }} [options]
  * @returns {number} The total count of MCP-exposed tools
  */
 export function registerTools(server, options = {}) {
-  const mode = resolveToolsetMode(options.mode);
+  const mode = resolveToolsetMode(options.mode, { argv: options.argv, env: options.env });
   let count = 0;
   const advancedOrder = [];
   const originalTool = server.tool.bind(server);
@@ -588,6 +587,21 @@ export function registerTools(server, options = {}) {
         schema: z.object(schemaShape),
         paramKeys: Object.keys(schemaShape)
       });
+    }
+    if (mode === 'core') {
+      if (!CORE_PROFILE_TOOLS.has(name)) {
+        return;
+      }
+      const lean = applyCoreLeanMetadata(name, description, schemaShape);
+      originalTool(
+        name,
+        lean.description,
+        lean.schemaShape,
+        getToolAnnotations(name),
+        handler
+      );
+      count++;
+      return;
     }
     if (mode === 'compact' && !COMPACT_CORE_TOOLS.has(name)) {
       advancedOrder.push(name);

@@ -1,6 +1,6 @@
 # ScopeKeep
 
-ScopeKeep is governed, project-scoped memory for AI coding tools. It runs locally, keeps retrieval inside an explicit workspace boundary, proposes conflicting-memory changes for review, and can produce signed retrieval evidence.
+ScopeKeep is governed, local-first memory shared by default across your AI coding tools (global preferences + project memory), with opt-in sealed mode per repository. It keeps project memories physically isolated per repo, proposes conflicting-memory changes for review, redacts secrets before persistence, and produces signed retrieval evidence.
 
 > **Release status:** ScopeKeep 3 is a public alpha, published under the npm `alpha` dist-tag — not `latest`. Pin the exact version in configs so an alpha never auto-upgrades under you.
 >
@@ -8,14 +8,17 @@ ScopeKeep is governed, project-scoped memory for AI coding tools. It runs locall
 
 ## What the current release does
 
-- Separates workspaces by a canonical repository-root hash and enforces that boundary in memory, search, graph, watcher, statistics, and evidence queries.
-- Supports MCP over stdio for VS Code, Cursor, Claude Code, and other MCP clients.
-- Keeps transcript capture off by default. Explicit capture directories and `PERSYST_CAPTURE_ENABLED=1` are required.
-- Redacts common credential patterns before memory persistence.
+- **Shared by default (two-layer memory)**: shares your personal global preferences (`scope: "global"`, stored in `~/.scopekeep/global/scopekeep-global.db`) across non-sealed workspaces while keeping repo-specific decisions, rules, and architecture (`scope: "project"`) physically isolated in per-repo encrypted databases. Project memories always override conflicting global preferences, and cross-layer conflicts become review proposals rather than silent overwrites.
+- **Opt-in sealed mode per repo**: run `scopekeep init --sealed` (plus optional `--commit-config` to commit `.scopekeep.json`) or set `SCOPEKEEP_SEALED=1` for client/confidential repos. A sealed process never opens or creates the global database.
+- Separates project workspaces by a canonical repository-root hash and enforces that boundary in memory, search, graph, watcher, statistics, and evidence queries.
+- Supports MCP over stdio for VS Code, Cursor, Claude Code, Codex, and other MCP clients.
+- Re-injects governed context after Claude Code compaction via `SessionStart` (`source: "compact"`).
+- Keeps transcript capture off by default. Explicit capture directories and `SCOPEKEEP_CAPTURE_ENABLED=1` (alias `PERSYST_CAPTURE_ENABLED=1`) are required.
+- Redacts common credential patterns before memory persistence across both project and global layers.
 - Uses local SQLite, FTS5, and sqlite-vec. Default install is slim: lightweight deterministic embeddings, no ONNX download.
 - Optional semantic embeddings: `npm install @huggingface/transformers` next to ScopeKeep (large, ~700MB with ONNX runtimes) for MiniLM vector search.
 - Turns consolidation and contradiction handling into review proposals instead of silently mutating stored knowledge.
-- Provides a complete workspace privacy export and a confirmation-gated, verified workspace purge.
+- Provides a complete workspace privacy export (`--include-global` in shared mode) and confirmation-gated, verified purges (`purge-workspace` and `purge-global --confirm=global`).
 - Keeps the HTTP gateway off in production unless explicitly enabled and authenticated.
 
 ## Requirements
@@ -32,6 +35,18 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 ```
 
 No global install is required; every command goes through the same pinned `npx` invocation. `init --dry-run` prints every file it would create or modify without writing anything, and `init --minimal` writes only the editor MCP config. Existing editor configs and git hooks are backed up before modification, never overwritten.
+
+For confidential or client repos that must never read or write your global preference layer, opt into **sealed mode**:
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed
+# Optional: also write .scopekeep.json ({"sealed": true}) to commit for the whole team:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed --commit-config
+# Switch back to shared mode locally:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --shared
+```
+
+Mode precedence (highest first): `SCOPEKEEP_SEALED=1|0` env var > `<repo>/.scopekeep.json` > `~/.scopekeep/workspaces/<id>/settings.json` > default (`shared`). When an explicit `SCOPEKEEP_DB` / `PERSYST_DB` override or `SCOPEKEEP_USE_LEGACY_DB=1` is set, the global layer is disabled unless `SCOPEKEEP_GLOBAL_DB` is also set.
 
 For VS Code, the setup command creates `.vscode/mcp.json` with a local stdio server and a portable `${workspaceFolder}` boundary. VS Code will ask the user to trust the MCP server before it starts.
 
@@ -73,16 +88,23 @@ Historical incident review is available through the read-only `get_memories_as_o
 
 ## Privacy controls
 
-Export all records owned by the active workspace:
+Export all records owned by the active workspace (add `--include-global` in shared mode to include your global user layer):
 
 ```bash
 node index.js privacy-export workspace-data.json
+node index.js privacy-export workspace-and-global.json --include-global
 ```
 
-Purge the active workspace:
+Purge the active workspace (leaves the global user layer intact):
 
 ```bash
 node index.js purge-workspace --confirm=<workspace-id>
+```
+
+Purge the global user preference layer separately:
+
+```bash
+node index.js purge-global --confirm=global
 ```
 
 The purge command requires the exact active workspace ID, is unavailable to MCP agents, deletes all workspace-owned records, verifies that no rows remain, checkpoints the SQLite WAL, and runs `VACUUM`.

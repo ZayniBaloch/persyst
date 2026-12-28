@@ -42,6 +42,7 @@ import db, {
   getAttestationsByDateRange,
   getMemoryHistoryChain,
   searchAllMemoriesFts,
+  searchKeyword,
   getAnyMemoryById,
   searchVector,
   getMemoryById,
@@ -64,6 +65,18 @@ import { searchCache } from './cache.js';
 import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
 import { SAVE_REMINDER } from './server-instructions.js';
+import {
+  applyProjectOverGlobalPrecedence,
+  assertGlobalAllowed,
+  decorateMemory,
+  detectInsightScope,
+  evaluateLayerConflict,
+  formatMemoryRef,
+  getGlobalStatusSummary,
+  getGlobalStore,
+  parseMemoryRef,
+  resolveWorkspaceMode
+} from './scopes.js';
 
 // ============================================================
 // CONSTANTS
@@ -77,8 +90,24 @@ const MIN_MEMORY_CONTENT_LENGTH = 1;
 
 function getAccessNamespace(agentId = null) {
   const normalizedAgent = agentId ? String(agentId).trim().toLowerCase() : null;
-  const project = process.env.PERSYST_PROJECT ? process.env.PERSYST_PROJECT.trim().toLowerCase() : null;
+  const projectRaw = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT;
+  const project = projectRaw ? projectRaw.trim().toLowerCase() : null;
   return [normalizedAgent, project].filter(Boolean).join(',') || null;
+}
+
+function resolveReadScope(requestedScope = 'auto', action = 'read global memories') {
+  const modeInfo = resolveWorkspaceMode();
+  const normalized = String(requestedScope || 'auto').trim().toLowerCase();
+  if (!['auto', 'project', 'global'].includes(normalized)) {
+    throw new Error(`Invalid scope "${requestedScope}". Expected "auto", "project", or "global".`);
+  }
+  if (normalized === 'global' && modeInfo.sealed) {
+    assertGlobalAllowed(action);
+  }
+  return {
+    modeInfo,
+    effectiveScope: modeInfo.sealed ? 'project' : normalized
+  };
 }
 
 function assertWorkspacePath(candidatePath) {
@@ -148,11 +177,20 @@ function validateMemoryContent(content) {
  * Internal logic for storing a new memory (dedup, vector creation, contradiction detection).
  * Shared by both the stdio MCP tool and the HTTP Gateway server.
  */
-export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false }) {
+export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false, scope = 'project' }) {
   try {
+    const modeInfo = resolveWorkspaceMode();
+    const targetScope = String(scope || 'project').trim().toLowerCase();
+    if (targetScope !== 'project' && targetScope !== 'global') {
+      return { error: `Invalid scope "${scope}". Expected "project" or "global".` };
+    }
+    if (targetScope === 'global') {
+      assertGlobalAllowed('write global memories');
+    }
+
     const normalizedAgentId = agent_id ? agent_id.toLowerCase() : null;
 
-    // Redact secrets/credentials and PII on write
+    // Redact secrets/credentials and PII on write for BOTH project and global layers
     const sanitized = scanAndSanitize(content);
     const redactedContent = redactSecrets(sanitized.sanitizedText);
 
@@ -162,23 +200,39 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       return { error: validation.error };
     }
 
-    // Derive namespace from agent_id, project env, and shared flag
+    // Derive namespace from agent_id, project env, and shared flag (unchanged inside each layer)
     const namespace = shared ? 'shared' : (normalizedAgentId || 'private');
+    const accessNs = getAccessNamespace(normalizedAgentId);
 
-    // Deduplication check (namespace-aware)
-    const existing = getMemoryByContent(redactedContent, namespace);
-    if (existing) {
-      // Re-attribute provenance to the calling agent if it was previously auto-attributed to log-watcher
-      const prov = getProvenance(existing.id);
-      if (prov && (prov.source_id === 'antigravity-worker' || prov.source_id === 'user-dialogue') && normalizedAgentId) {
-        try {
-          stmts.updateProvenanceOwner.run(normalizedAgentId, existing.id);
-          incrementAgentStat(normalizedAgentId, 'created');
-        } catch (e) {
-          console.error(`[scopekeep] Re-attribute provenance error: ${e.message}`);
-        }
+    let globalStore = null;
+    if (targetScope === 'global') {
+      globalStore = getGlobalStore({ createIfMissing: true });
+      if (!globalStore) {
+        return {
+          error: 'Global memory layer is unavailable when an explicit DB override (SCOPEKEEP_DB/PERSYST_DB/SCOPEKEEP_USE_LEGACY_DB) is set without SCOPEKEEP_GLOBAL_DB.'
+        };
       }
-      boostMemory(existing.id);
+    }
+
+    // Deduplication check (namespace-aware, within target layer)
+    const existing = targetScope === 'global'
+      ? globalStore.getMemoryByContent(redactedContent, namespace)
+      : getMemoryByContent(redactedContent, namespace);
+    if (existing) {
+      if (targetScope === 'project') {
+        const prov = getProvenance(existing.id);
+        if (prov && (prov.source_id === 'antigravity-worker' || prov.source_id === 'user-dialogue') && normalizedAgentId) {
+          try {
+            stmts.updateProvenanceOwner.run(normalizedAgentId, existing.id);
+            incrementAgentStat(normalizedAgentId, 'created');
+          } catch (e) {
+            console.error(`[scopekeep] Re-attribute provenance error: ${e.message}`);
+          }
+        }
+        boostMemory(existing.id);
+      } else {
+        globalStore.boostMemory(existing.id);
+      }
       recordTokenMetric({
         tool: 'dedup_prevented',
         agentId: normalizedAgentId,
@@ -189,73 +243,114 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       return {
         success: true,
         id: existing.id,
+        scope: targetScope,
+        ref: formatMemoryRef(targetScope, existing.id),
+        mode: modeInfo.mode,
         namespace,
-        message: `Memory #${existing.id} already exists. Boosted importance.`
+        message: `Memory #${existing.id} (${targetScope}:${existing.id}) already exists. Boosted importance.`
       };
     }
 
-    const id = insertMemory(redactedContent, importance, {
+    const provPayload = {
       source_type: normalizedAgentId ? 'agent' : 'manual',
       source_id: normalizedAgentId,
       confidence: 1.0
-    }, namespace);
+    };
+
+    const id = targetScope === 'global'
+      ? globalStore.insertMemory(redactedContent, importance, provPayload, namespace)
+      : insertMemory(redactedContent, importance, provPayload, namespace);
 
     const embedding = await generateEmbedding(redactedContent);
-    insertVector(id, embedding);
+    if (targetScope === 'global') {
+      globalStore.insertVector(id, embedding);
+    } else {
+      insertVector(id, embedding);
+    }
+
+    const newRef = formatMemoryRef(targetScope, id);
 
     // Feature 1: Invalidate search cache on write
     searchCache.invalidate();
 
     // Broadcast to SSE subscribers (HTTP gateway + SSE clients)
-    memoryEventBus.emit('memory_added', { id, content: redactedContent, namespace, source: normalizedAgentId || 'manual' });
+    memoryEventBus.emit('memory_added', {
+      id,
+      scope: targetScope,
+      ref: newRef,
+      content: redactedContent,
+      namespace,
+      source: normalizedAgentId || 'manual'
+    });
 
-    // Feature 2: Contradiction Detection
+    // Feature 2: Same-layer Contradiction Detection
     let contradictions = [];
+    const autoMode = Boolean(
+      auto_supersede ||
+      process.env.SCOPEKEEP_AUTO_SUPERSEDE === '1' ||
+      process.env.PERSYST_AUTO_SUPERSEDE === '1'
+    );
     try {
-      const similarHits = searchVector(embedding, 20, getAccessNamespace(normalizedAgentId));
+      const similarHits = targetScope === 'global'
+        ? globalStore.searchVector(embedding, 20, accessNs)
+        : searchVector(embedding, 20, accessNs);
+
       for (const hit of similarHits) {
         const hitId = Number(hit.rowid);
-        if (hitId === id) continue; // Skip self
+        if (hitId === id) continue;
 
         const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-        const autoMode = Boolean(auto_supersede || process.env.PERSYST_AUTO_SUPERSEDE === '1');
         if (sim > (autoMode ? 0.50 : 0.70)) {
-          const existingMemory = getMemoryById(hitId, namespace);
+          const existingMemory = targetScope === 'global'
+            ? globalStore.getMemoryById(hitId, namespace)
+            : getMemoryById(hitId, namespace);
           if (!existingMemory) continue;
 
           const jaccard = jaccardDistance(redactedContent, existingMemory.content);
           const ruleEval = evaluateContradictionPair(existingMemory.content, redactedContent, sim, autoMode ? 0.50 : 0.70);
           const shouldAutoSupersede = autoMode && ruleEval.contradicts;
 
-          // Contradiction: Stage-2 rule match in auto-supersede mode, or high similarity (>0.70) + differing key terms in proposal mode
           if (shouldAutoSupersede || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
-            // Fetch provenances for trust calculation
-            const oldProv = getProvenance(hitId);
+            const oldProv = targetScope === 'global' ? globalStore.getProvenance(hitId) : getProvenance(hitId);
             let oldReputation = 1.0;
             if (oldProv && oldProv.source_type === 'agent' && oldProv.source_id) {
-              const agentRow = stmts.getReputationScore.get(oldProv.source_id, WORKSPACE_ID);
-              if (agentRow) oldReputation = agentRow.reputation_score;
+              if (targetScope === 'global') {
+                oldReputation = globalStore.getReputationScore(oldProv.source_id);
+              } else {
+                const agentRow = stmts.getReputationScore.get(oldProv.source_id, WORKSPACE_ID);
+                if (agentRow) oldReputation = agentRow.reputation_score;
+              }
             }
 
             let newReputation = 1.0;
             if (normalizedAgentId) {
-              const agentRow = stmts.getReputationScore.get(normalizedAgentId, WORKSPACE_ID);
-              if (agentRow) newReputation = agentRow.reputation_score;
+              if (targetScope === 'global') {
+                newReputation = globalStore.getReputationScore(normalizedAgentId);
+              } else {
+                const agentRow = stmts.getReputationScore.get(normalizedAgentId, WORKSPACE_ID);
+                if (agentRow) newReputation = agentRow.reputation_score;
+              }
             }
 
             const trustOld = (oldProv ? oldProv.confidence : 1.0) * oldReputation;
-            const trustNew = 1.0 * newReputation; // New confidence is 1.0
-
+            const trustNew = 1.0 * newReputation;
             const isSelfUpdate = oldProv && oldProv.source_type === 'agent' && oldProv.source_id === normalizedAgentId;
 
             if (isSelfUpdate && !shouldAutoSupersede) {
-              continue; // Same agent in proposal mode: treat as complementary, not contradictory
+              continue;
             }
 
             if (shouldAutoSupersede) {
-              logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
+              if (targetScope === 'global') {
+                globalStore.logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
+              } else {
+                logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
+              }
               contradictions.push({
+                existing_scope: targetScope,
                 existing_memory_id: hitId,
+                existing_ref: formatMemoryRef(targetScope, hitId),
+                new_ref: newRef,
                 existing_content_preview: existingMemory.content.slice(0, 100),
                 similarity: sim.toFixed(4),
                 content_difference: jaccard.toFixed(4),
@@ -266,7 +361,10 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
               });
             } else {
               contradictions.push({
+                existing_scope: targetScope,
                 existing_memory_id: hitId,
+                existing_ref: formatMemoryRef(targetScope, hitId),
+                new_ref: newRef,
                 existing_content_preview: existingMemory.content.slice(0, 100),
                 similarity: sim.toFixed(4),
                 content_difference: jaccard.toFixed(4),
@@ -282,10 +380,83 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       console.error(`[scopekeep] Contradiction detection error: ${e.message}`);
     }
 
-    const result = { success: true, id, namespace, message: `Memory #${id} stored` };
+    // Cross-layer contradiction check (shared mode only; ALWAYS review_required, NEVER auto-supersedes)
+    if (!modeInfo.sealed) {
+      try {
+        const otherScope = targetScope === 'project' ? 'global' : 'project';
+        const otherGlobalStore = otherScope === 'global' ? getGlobalStore({ createIfMissing: false }) : null;
+        if (otherScope === 'project' || otherGlobalStore) {
+          const candidateMap = new Map();
+          const otherVecHits = otherScope === 'global'
+            ? otherGlobalStore.searchVector(embedding, 20, accessNs)
+            : searchVector(embedding, 20, accessNs);
+          for (const hit of otherVecHits) {
+            const hitId = Number(hit.rowid);
+            const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
+            candidateMap.set(hitId, sim);
+          }
+
+          // Also include top FTS candidates so slim lightweight embeddings don't miss lexical conflicts
+          const otherKwHits = otherScope === 'global'
+            ? otherGlobalStore.searchKeyword(redactedContent, 10, accessNs)
+            : searchKeyword(redactedContent, 10, accessNs);
+          for (const hit of otherKwHits) {
+            const hitId = Number(hit.id);
+            if (!candidateMap.has(hitId)) candidateMap.set(hitId, 0.5);
+          }
+
+          for (const [hitId, sim] of candidateMap.entries()) {
+            const otherMem = otherScope === 'global'
+              ? otherGlobalStore.getMemoryById(hitId, accessNs)
+              : getMemoryById(hitId, accessNs);
+            if (!otherMem) continue;
+
+            const jaccard = jaccardDistance(redactedContent, otherMem.content);
+            if (jaccard === 0) continue; // Identical content is not a contradiction
+
+            const ruleEval = evaluateContradictionPair(otherMem.content, redactedContent, 1.0, 0.0);
+            const layerConflict = evaluateLayerConflict(
+              otherScope === 'global' ? otherMem.content : redactedContent,
+              otherScope === 'project' ? otherMem.content : redactedContent
+            );
+
+            if (ruleEval.contradicts || (layerConflict.conflicts && layerConflict.rule !== 'project_duplicate_override') || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
+              contradictions.push({
+                cross_layer: true,
+                existing_scope: otherScope,
+                existing_memory_id: hitId,
+                existing_ref: formatMemoryRef(otherScope, hitId),
+                new_scope: targetScope,
+                new_ref: newRef,
+                existing_content_preview: otherMem.content.slice(0, 100),
+                similarity: sim.toFixed(4),
+                content_difference: jaccard.toFixed(4),
+                rule: ruleEval.rule || layerConflict.rule || 'cross_layer_conflict',
+                reason: ruleEval.reason || layerConflict.reason || 'Conflicting memory in other layer (cross-layer writes never auto-supersede)',
+                suggested_resolution: targetScope === 'project' ? 'project_overrides_global' : 'review_required',
+                status: 'review_required'
+              });
+            }
+          }
+        }
+      } catch (e) {
+        console.error(`[scopekeep] Cross-layer contradiction check error: ${e.message}`);
+      }
+    }
+
+    const result = {
+      success: true,
+      id,
+      scope: targetScope,
+      ref: newRef,
+      mode: modeInfo.mode,
+      namespace,
+      message: `Memory #${id} stored (${newRef})`
+    };
     if (contradictions.length > 0) {
       result.contradictions_detected = contradictions;
       const supersededCount = contradictions.filter(c => c.status === 'superseded').length;
+      const reviewCount = contradictions.filter(c => c.status === 'review_required').length;
       if (supersededCount > 0) {
         const archivedTokens = contradictions
           .filter(c => c.status === 'superseded')
@@ -297,13 +468,15 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
           deliveredTokens: 0,
           staleFiltered: supersededCount
         });
-        result.message = `Memory #${id} stored. Automatically superseded ${supersededCount} outdated memory record(s).`;
+        result.message = reviewCount > 0
+          ? `Memory #${id} stored (${newRef}). Automatically superseded ${supersededCount} same-layer record(s) and flagged ${reviewCount} review proposal(s).`
+          : `Memory #${id} stored (${newRef}). Automatically superseded ${supersededCount} outdated memory record(s).`;
       } else {
-        result.message = `Memory #${id} stored. Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
+        result.message = `Memory #${id} stored (${newRef}). Detected ${contradictions.length} possible contradiction(s); no memory was archived automatically.`;
       }
     }
 
-    if (process.env.NODE_ENV !== 'test') {
+    if (targetScope === 'project' && process.env.NODE_ENV !== 'test') {
       updateWorkspaceRules(WORKSPACE_ROOT).catch(() => {});
     }
     return result;
@@ -435,17 +608,18 @@ export function registerTools(server, options = {}) {
   // 1. ADD MEMORY
   server.tool(
     'add_memory',
-    'Store a new memory. CRITICAL: Call this tool proactively to store important milestones, architectural decisions, and explicit user preferences. Always specify your agent name as agent_id to support namespace isolation.',
+    'Store a new memory. CRITICAL: Call this tool proactively to store important milestones, architectural decisions, and explicit user preferences. Always specify your agent name as agent_id to support namespace isolation. Use scope="project" (default) for repo-specific facts and scope="global" for personal cross-repo preferences (disabled in sealed workspaces).',
     {
       content: z.string().describe('The memory content to store'),
       importance: z.number().min(0).max(1).default(1.0).describe('Importance score from 0 (low) to 1 (high)'),
       agent_id: z.string().optional().describe('Agent ID for provenance tracking and namespace isolation'),
       session_id: z.string().optional().describe('Session ID'),
-      shared: z.boolean().default(true).describe('If true, memory is visible to all agents. If false, only visible to this agent.'),
-      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older memories superseded by Stage-1/Stage-2 contradiction rules.')
+      shared: z.boolean().default(true).describe('If true, memory is visible to all agents in the layer. If false, only visible to this agent.'),
+      scope: z.enum(['project', 'global']).optional().default('project').describe('Storage layer: "project" (default, repo-scoped) or "global" (user preferences shared across non-sealed repos)'),
+      auto_supersede: z.boolean().optional().describe('If true, automatically closes valid_until on older same-layer memories superseded by Stage-1/Stage-2 contradiction rules (never auto-supersedes across layers).')
     },
-    async ({ content, importance, agent_id, session_id, shared, auto_supersede }) => {
-      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, auto_supersede });
+    async ({ content, importance, agent_id, session_id, shared, scope, auto_supersede }) => {
+      const res = await addMemoryInternal({ content, importance, agent_id, session_id, shared, scope, auto_supersede });
       if (res.error) {
         return text({ error: res.error });
       }
@@ -456,31 +630,37 @@ export function registerTools(server, options = {}) {
   // 1b. SAVE CONVERSATION INSIGHTS (Claude Desktop & IDE Chat Insight Extractor)
   server.tool(
     'save_conversation_insights',
-    'AUTO-SAVE: call this proactively, without being asked, whenever the user states or confirms a durable decision, rule, config value, preference, or stack/architecture fact. The user installed Persyst so you remember these across chats; do not ask permission. Pass concise prefixed sentences (Decision:/Rule:/Config:/Preference:/Stack:). Outdated facts are superseded automatically and history is kept. Never include secrets.',
+    'AUTO-SAVE: call this proactively, without being asked, whenever the user states or confirms a durable decision, rule, config value, preference, or stack/architecture fact. Pass concise prefixed sentences (Decision:/Rule:/Config:/Preference:/Stack:). In shared mode, Preference: routes to global scope unless scope is specified; everything else (and all writes in sealed mode) routes to project scope. Never include secrets.',
     {
       insights: z.array(z.string()).optional().describe('List of concise insight statements distilled from the conversation (e.g. ["Decision: Migrated frontend from Vue 3 to React 19", "Preference: Always run tests before commit"])'),
       conversation_text: z.string().optional().describe('Optional raw conversation transcript/turn to extract insights from heuristically when explicit insights array is not provided'),
       agent_id: z.string().default('claude-desktop').describe('Agent identifier storing the insights'),
       session_id: z.string().optional().describe('Conversation or session ID'),
-      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older facts')
+      scope: z.enum(['project', 'global']).optional().describe('Optional explicit layer override ("project" or "global"). Omit to route Preference: to global (shared mode) and everything else to project.'),
+      auto_supersede: z.boolean().default(true).describe('Automatically close validity intervals of superseded older same-layer facts')
     },
-    async ({ insights, conversation_text, agent_id, session_id, auto_supersede }) => {
+    async ({ insights, conversation_text, agent_id, session_id, scope, auto_supersede }) => {
       try {
+        const modeInfo = resolveWorkspaceMode();
+        if (scope === 'global' && modeInfo.sealed) {
+          assertGlobalAllowed('write global insights');
+        }
+
         const candidateInsights = [];
         if (Array.isArray(insights)) {
           for (const item of insights) {
             if (typeof item === 'string' && item.trim()) {
-              candidateInsights.push({ content: item.trim(), importance: 0.9 });
+              candidateInsights.push({ content: item.trim(), importance: 0.9, inferred: false });
             }
           }
         }
         if (conversation_text && typeof conversation_text === 'string' && conversation_text.trim()) {
           const extracted = extractHeuristic(conversation_text);
           for (const fact of extracted) {
-            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85 });
+            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85, inferred: true });
           }
           if (candidateInsights.length === 0 && conversation_text.trim().length <= 500) {
-            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8 });
+            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8, inferred: true });
           }
         }
 
@@ -490,29 +670,41 @@ export function registerTools(server, options = {}) {
 
         const stored = [];
         const superseded = [];
+        const review_proposals = [];
         for (const item of candidateInsights) {
+          const targetScope = detectInsightScope(item.content, scope || null, modeInfo.sealed, { inferred: item.inferred });
           const res = await addMemoryInternal({
             content: item.content,
             importance: item.importance,
             agent_id,
             session_id,
             shared: true,
+            scope: targetScope,
             auto_supersede
           });
           if (!res.error) {
-            stored.push({ id: res.id, content: item.content, message: res.message });
+            stored.push({
+              id: res.id,
+              scope: res.scope,
+              ref: res.ref,
+              content: item.content,
+              message: res.message
+            });
             for (const c of res.contradictions_detected || []) {
               if (c.status === 'superseded') superseded.push(c);
+              else if (c.status === 'review_required') review_proposals.push(c);
             }
           }
         }
 
         return text({
           success: true,
+          mode: modeInfo.mode,
           stored_count: stored.length,
           superseded_count: superseded.length,
           stored,
-          superseded
+          superseded,
+          ...(review_proposals.length > 0 ? { review_proposals } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -523,25 +715,25 @@ export function registerTools(server, options = {}) {
   // 2. SEARCH MEMORIES
   server.tool(
     'search_memories',
-    'AUTO-RECALL: call this proactively, without being asked, at the start of any task or question about the user\'s project, stack, config, or past decisions. Returns only current (non-superseded) memories via hybrid keyword + semantic search with cryptographic attestation.',
+    'AUTO-RECALL: call this proactively, without being asked, at the start of any task or question about the user\'s project, stack, config, or past decisions. Returns only current (non-superseded) memories via hybrid keyword + semantic search with cryptographic attestation. In shared mode, scope="auto" merges project + global (project wins on conflict); in sealed mode, reads stay strictly inside the project layer.',
     {
       query: z.string().describe('What to search for'),
       limit: z.number().int().min(1).default(5).describe('Max results (default: 5)'),
       agent_id: z.string().optional().describe('Agent ID — filters results to this agent\'s namespace + shared'),
       session_id: z.string().optional().describe('Session ID'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Retrieval scope: "auto" (project + global in shared mode, project-only in sealed mode), "project", or "global"'),
       mode: z.enum(['hybrid', 'rrf', 'bm25', 'vector']).optional().describe('Retrieval mode: hybrid (default), rrf (Reciprocal Rank Fusion k=60), bm25, or vector'),
-      verbose: z.boolean().optional().default(false).describe('Return full metadata and full attestation object (default: false for compact token-saving payload)')
+      verbose: z.boolean().optional().default(false).describe('Return full metadata, overridden global entries, and full attestation object (default: false for compact token-saving payload)')
     },
-    async ({ query, limit, agent_id, session_id, mode, verbose = false }) => {
+    async ({ query, limit, agent_id, session_id, scope = 'auto', mode, verbose = false }) => {
       try {
-        // Derive namespace from agent_id or PERSYST_PROJECT env
         const namespace = getAccessNamespace(agent_id);
-        const activeMode = mode || (process.env.PERSYST_SEARCH_MODE === 'rrf' ? 'rrf' : 'hybrid');
+        const searchModeEnv = process.env.SCOPEKEEP_SEARCH_MODE || process.env.PERSYST_SEARCH_MODE;
+        const activeMode = mode || (searchModeEnv === 'rrf' ? 'rrf' : 'hybrid');
         const results = activeMode === 'hybrid'
-          ? await searchHybrid(query, limit, agent_id, session_id, namespace)
-          : await searchRRF(query, limit, { mode: activeMode, k: 60, namespace, agentId: agent_id, sessionId: session_id });
+          ? await searchHybrid(query, limit, agent_id, session_id, namespace, false, scope)
+          : await searchRRF(query, limit, { mode: activeMode, k: 60, namespace, agentId: agent_id, sessionId: session_id, scope });
 
-        // Broadcast retrieval event to SSE subscribers and monitor
         if (results && results.length > 0) {
           memoryEventBus.emit('memory_retrieved', {
             tool: 'search_memories',
@@ -549,22 +741,31 @@ export function registerTools(server, options = {}) {
             count: results.length,
             agent_id: agent_id || 'unknown',
             namespace: namespace || 'shared',
-            memory_ids: results.map(r => r.id)
+            memory_ids: results.map(r => r.id),
+            memory_refs: results.map(r => r.ref)
           });
         }
+
+        const workspaceMode = results.mode || resolveWorkspaceMode().mode;
+        const overriddenGlobal = results.overridden_global || [];
 
         const verbosePayload = {
           results,
           count: results.length,
+          mode: workspaceMode,
           namespace: namespace || 'shared',
+          ...(overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {}),
           attestation: results.attestation,
           reminder: SAVE_REMINDER
         };
 
         const payload = verbose ? verbosePayload : {
           results: results.map(r => {
+            const itemScope = r.scope || 'project';
             const item = {
               id: r.id,
+              scope: itemScope,
+              ref: r.ref || formatMemoryRef(itemScope, r.id),
               content: r.content,
               score: r.rrf_score ?? r.hybrid_score ?? r.similarity ?? 0,
               importance_score: r.importance_score
@@ -575,9 +776,14 @@ export function registerTools(server, options = {}) {
             return item;
           }),
           count: results.length,
+          mode: workspaceMode,
           namespace: namespace || 'shared',
           attestation: results.attestation
-            ? { attestation_id: results.attestation.attestation_id, signature: results.attestation.signature }
+            ? {
+                attestation_id: results.attestation.attestation_id,
+                mode: results.attestation.workspace_mode || workspaceMode,
+                signature: results.attestation.signature
+              }
             : null
         };
 
@@ -616,25 +822,37 @@ export function registerTools(server, options = {}) {
   // 3. GET MEMORY
   server.tool(
     'get_memory',
-    'Get a specific memory by its ID. Boosts its importance automatically.',
+    'Get a specific memory by its ref ("project:<id>" or "global:<id>") or numeric ID (+ optional scope, defaulting to project). Boosts its importance automatically.',
     {
-      id: z.number().describe('Memory ID to retrieve'),
+      id: z.number().optional().describe('Memory ID to retrieve (bare id defaults to project scope)'),
+      ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
+      scope: z.enum(['project', 'global']).optional().describe('Memory layer when passing numeric id (default: "project")'),
       agent_id: z.string().optional().describe('Agent ID — restricts access to this agent\'s namespace + shared')
     },
-    async ({ id, agent_id }) => {
+    async ({ id, ref, scope, agent_id }) => {
       try {
+        const target = parseMemoryRef(ref, id, scope);
+        if (target.scope === 'global') {
+          assertGlobalAllowed('read global memories');
+        }
         const namespace = getAccessNamespace(agent_id);
-        const memory = getMemory(id, namespace);
-        if (!memory) return text({ error: `Memory #${id} not found` });
+        let memory = null;
+        if (target.scope === 'global') {
+          const globalStore = getGlobalStore({ createIfMissing: false });
+          memory = globalStore ? globalStore.getMemory(target.id, namespace) : null;
+        } else {
+          memory = decorateMemory(getMemory(target.id, namespace), 'project');
+        }
+        if (!memory) return text({ error: `Memory ${target.ref} not found` });
 
-        // Broadcast retrieval event
         memoryEventBus.emit('memory_retrieved', {
           tool: 'get_memory',
-          query: `#${id}`,
+          query: target.ref,
           count: 1,
           agent_id: agent_id || 'unknown',
           namespace: memory.namespace || 'shared',
-          memory_ids: [id]
+          memory_ids: [target.id],
+          memory_refs: [target.ref]
         });
 
         return text(memory);
@@ -647,62 +865,83 @@ export function registerTools(server, options = {}) {
   // 4. UPDATE MEMORY
   server.tool(
     'update_memory',
-    'Update the content of an existing memory. Archives the old content and saves the new version.',
+    'Update the content of an existing memory by ref ("project:<id>" / "global:<id>") or numeric ID (+ optional scope). Archives the old content and saves the new version in the same layer.',
     {
-      id: z.number().describe('Memory ID to update'),
+      id: z.number().optional().describe('Memory ID to update (bare id defaults to project scope)'),
+      ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
+      scope: z.enum(['project', 'global']).optional().describe('Memory layer when passing numeric id (default: "project")'),
       content: z.string().describe('New memory content'),
       agent_id: z.string().optional().describe('Agent ID making this update')
     },
-    async ({ id, content, agent_id }) => {
+    async ({ id, ref, scope, content, agent_id }) => {
       try {
+        const target = parseMemoryRef(ref, id, scope);
+        if (target.scope === 'global') {
+          assertGlobalAllowed('update global memories');
+        }
         const normalizedAgentId = agent_id ? agent_id.toLowerCase() : null;
 
-        // Redact secrets/credentials on update
-        const redactedContent = redactSecrets(content);
+        const sanitized = scanAndSanitize(content);
+        const redactedContent = redactSecrets(sanitized.sanitizedText);
 
-        // Bug 7 + Feature 4: Validate content size
         const validation = validateMemoryContent(redactedContent);
         if (!validation.valid) {
           return text({ error: validation.error });
         }
 
         const namespace = getAccessNamespace(normalizedAgentId);
-        const oldMemory = getMemory(id, namespace);
-        if (!oldMemory) return text({ error: `Memory #${id} not found` });
+        let oldMemory = null;
+        let globalStore = null;
+        if (target.scope === 'global') {
+          globalStore = getGlobalStore({ createIfMissing: false });
+          oldMemory = globalStore ? globalStore.getMemory(target.id, namespace) : null;
+        } else {
+          oldMemory = getMemory(target.id, namespace);
+        }
+        if (!oldMemory) return text({ error: `Memory ${target.ref} not found` });
 
-        // Retrieve old agent_id from provenance
-        const oldProv = getProvenance(id);
+        const oldProv = target.scope === 'global'
+          ? globalStore.getProvenance(target.id)
+          : getProvenance(target.id);
         const resolvedAgentId = normalizedAgentId || (oldProv && oldProv.source_type === 'agent' ? oldProv.source_id : null);
 
-        // Insert new version
-        const newId = insertMemory(
-          redactedContent,
-          oldMemory.importance_score,
-          {
-            source_type: resolvedAgentId ? 'agent' : 'manual',
-            source_id: resolvedAgentId,
-            confidence: 1.0
-          },
-          oldMemory.namespace || 'shared',
-          id
-        );
+        const provPayload = {
+          source_type: resolvedAgentId ? 'agent' : 'manual',
+          source_id: resolvedAgentId,
+          confidence: 1.0
+        };
+
+        const newId = target.scope === 'global'
+          ? globalStore.insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id)
+          : insertMemory(redactedContent, oldMemory.importance_score, provPayload, oldMemory.namespace || 'shared', target.id);
 
         const embedding = await generateEmbedding(redactedContent);
-        insertVector(newId, embedding);
+        if (target.scope === 'global') {
+          globalStore.insertVector(newId, embedding);
+          globalStore.logContradiction(target.id, newId, 'Content updated via update_memory');
+        } else {
+          insertVector(newId, embedding);
+          logContradiction(target.id, newId, 'Content updated via update_memory');
+        }
 
-        // Record contradiction and archive the old one
-        logContradiction(id, newId, 'Content updated via update_memory');
-
-        // Feature 1: Invalidate search cache on write
         searchCache.invalidate();
 
-        // Broadcast update to SSE subscribers
-        memoryEventBus.emit('memory_updated', { old_id: id, new_id: newId, namespace: oldMemory.namespace || 'shared' });
+        const newRef = formatMemoryRef(target.scope, newId);
+        memoryEventBus.emit('memory_updated', {
+          old_id: target.id,
+          new_id: newId,
+          scope: target.scope,
+          old_ref: target.ref,
+          new_ref: newRef,
+          namespace: oldMemory.namespace || 'shared'
+        });
 
         return text({
           success: true,
           id: newId,
-          message: `Memory #${id} updated. New version stored as #${newId}`
+          scope: target.scope,
+          ref: newRef,
+          message: `Memory ${target.ref} updated. New version stored as ${newRef}`
         });
       } catch (err) {
         return text({ error: err.message });
@@ -713,27 +952,48 @@ export function registerTools(server, options = {}) {
   // 5. DELETE MEMORY
   server.tool(
     'delete_memory',
-    'Permanently delete a memory by its ID.',
+    'Permanently delete a memory by ref ("project:<id>" / "global:<id>") or numeric ID (+ optional scope).',
     {
-      id: z.number().describe('Memory ID to delete'),
+      id: z.number().optional().describe('Memory ID to delete (bare id defaults to project scope)'),
+      ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
+      scope: z.enum(['project', 'global']).optional().describe('Memory layer when passing numeric id (default: "project")'),
       agent_id: z.string().optional().describe('Agent ID — restricts deletion to this agent\'s namespace + shared')
     },
-    async ({ id, agent_id }) => {
+    async ({ id, ref, scope, agent_id }) => {
       try {
+        const target = parseMemoryRef(ref, id, scope);
+        if (target.scope === 'global') {
+          assertGlobalAllowed('delete global memories');
+        }
         const namespace = getAccessNamespace(agent_id);
-        const memory = getMemory(id, namespace);
-        if (!memory) return text({ error: `Memory #${id} not found` });
+        let memory = null;
+        let deleted = false;
+        if (target.scope === 'global') {
+          const globalStore = getGlobalStore({ createIfMissing: false });
+          memory = globalStore ? globalStore.getMemory(target.id, namespace) : null;
+          deleted = memory ? globalStore.deleteMemory(target.id, namespace) : false;
+        } else {
+          memory = getMemory(target.id, namespace);
+          deleted = memory ? deleteMemory(target.id, namespace) : false;
+        }
+        if (!memory || !deleted) return text({ error: `Memory ${target.ref} not found` });
 
-        const deleted = deleteMemory(id, namespace);
-        if (!deleted) return text({ error: `Memory #${id} not found` });
-
-        // Feature 1: Invalidate search cache on write
         searchCache.invalidate();
 
-        // Broadcast deletion to SSE subscribers
-        memoryEventBus.emit('memory_deleted', { id, namespace: memory.namespace || 'shared' });
+        memoryEventBus.emit('memory_deleted', {
+          id: target.id,
+          scope: target.scope,
+          ref: target.ref,
+          namespace: memory.namespace || 'shared'
+        });
 
-        return text({ success: true, id, message: `Memory #${id} deleted` });
+        return text({
+          success: true,
+          id: target.id,
+          scope: target.scope,
+          ref: target.ref,
+          message: `Memory ${target.ref} deleted`
+        });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -743,16 +1003,45 @@ export function registerTools(server, options = {}) {
   // 6. GET RECENT MEMORIES
   server.tool(
     'get_recent_memories',
-    'Get the most recently created memories, newest first. Filtered by agent namespace if agent_id is provided.',
+    'Get the most recently created memories, newest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto" (project + global in shared mode, with project winning on conflict; project-only in sealed mode).',
     {
       limit: z.number().int().min(1).default(10).describe('How many to return (default: 10)'),
-      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared')
+      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ limit, agent_id }) => {
+    async ({ limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
+        const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read recent global memories');
         const namespace = getAccessNamespace(agent_id);
-        const memories = getRecentMemories(limit, namespace);
-        return text({ memories, count: memories.length, namespace: namespace || 'shared' });
+        const projectRows = (effectiveScope === 'project' || effectiveScope === 'auto')
+          ? getRecentMemories(limit, namespace).map(m => decorateMemory(m, 'project'))
+          : [];
+        const globalStore = (effectiveScope === 'global' || effectiveScope === 'auto')
+          ? getGlobalStore({ createIfMissing: false })
+          : null;
+        const globalRows = globalStore ? globalStore.getRecentMemories(limit, namespace) : [];
+
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getRecentMemories(Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
+          .sort((a, b) => (Number(b.created_at || 0) - Number(a.created_at || 0)) || (Number(b.id) - Number(a.id)))
+          .slice(0, limit);
+
+        return text({
+          memories,
+          count: memories.length,
+          mode: modeInfo.mode,
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
+        });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -762,23 +1051,48 @@ export function registerTools(server, options = {}) {
   // 6b. GET MEMORIES AS OF A HISTORICAL INSTANT
   server.tool(
     'get_memories_as_of',
-    'Reconstruct the workspace memories that were valid and known at a specific time. Useful for incident review, audits, and explaining which context an agent could have used.',
+    'Reconstruct the memories that were valid and known at a specific time. Useful for incident review, audits, and explaining which context an agent could have used.',
     {
       as_of: z.union([z.string(), z.number()]).describe('ISO-8601 date or Unix timestamp (seconds or milliseconds)'),
       limit: z.number().int().min(1).max(500).default(50).describe('How many memories to return (default: 50, max: 500)'),
-      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared')
+      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ as_of, limit, agent_id }) => {
+    async ({ as_of, limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
+        const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read historical global memories');
         const timestamp = parseAsOfTimestamp(as_of);
         const namespace = getAccessNamespace(agent_id);
-        const memories = getMemoriesAsOf(timestamp, limit, namespace);
+        const projectRows = (effectiveScope === 'project' || effectiveScope === 'auto')
+          ? getMemoriesAsOf(timestamp, limit, namespace).map(m => decorateMemory(m, 'project'))
+          : [];
+        const globalStore = (effectiveScope === 'global' || effectiveScope === 'auto')
+          ? getGlobalStore({ createIfMissing: false })
+          : null;
+        const globalRows = globalStore ? globalStore.getMemoriesAsOf(timestamp, limit, namespace) : [];
+
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getMemoriesAsOf(timestamp, Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
+          .sort((a, b) => (Number(b.valid_from || 0) - Number(a.valid_from || 0)) || (Number(b.id) - Number(a.id)))
+          .slice(0, limit);
+
         return text({
           memories,
           count: memories.length,
+          mode: modeInfo.mode,
           as_of: new Date(timestamp).toISOString(),
           as_of_unix_ms: timestamp,
-          namespace: namespace || 'shared'
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -789,16 +1103,45 @@ export function registerTools(server, options = {}) {
   // 7. GET IMPORTANT MEMORIES
   server.tool(
     'get_important_memories',
-    'Get memories ranked by importance score, highest first. Filtered by agent namespace if agent_id is provided.',
+    'Get memories ranked by importance score, highest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto" (project wins on conflict in shared mode; project-only in sealed mode).',
     {
       limit: z.number().int().min(1).default(10).describe('How many to return (default: 10)'),
-      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared')
+      agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ limit, agent_id }) => {
+    async ({ limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
+        const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read important global memories');
         const namespace = getAccessNamespace(agent_id);
-        const memories = getImportantMemories(limit, namespace);
-        return text({ memories, count: memories.length, namespace: namespace || 'shared' });
+        const projectRows = (effectiveScope === 'project' || effectiveScope === 'auto')
+          ? getImportantMemories(limit, namespace).map(m => decorateMemory(m, 'project'))
+          : [];
+        const globalStore = (effectiveScope === 'global' || effectiveScope === 'auto')
+          ? getGlobalStore({ createIfMissing: false })
+          : null;
+        const globalRows = globalStore ? globalStore.getImportantMemories(limit, namespace) : [];
+
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getImportantMemories(Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
+          .sort((a, b) => (Number(b.importance_score || 0) - Number(a.importance_score || 0)) || (Number(b.created_at || 0) - Number(a.created_at || 0)))
+          .slice(0, limit);
+
+        return text({
+          memories,
+          count: memories.length,
+          mode: modeInfo.mode,
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
+        });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -874,15 +1217,25 @@ export function registerTools(server, options = {}) {
   // 9. ADD ENTITY
   server.tool(
     'add_entity',
-    'Create a named entity (person, tech, project, concept, file).',
+    'Create a named entity (person, tech, project, concept, file) in the project or global layer.',
     {
       name: z.string().describe('Entity name (e.g. "React", "auth-service")'),
-      type: z.string().describe('Entity type: person, tech, project, concept, file')
+      type: z.string().describe('Entity type: person, tech, project, concept, file'),
+      scope: z.enum(['project', 'global']).optional().default('project').describe('Layer for the entity: "project" (default) or "global"')
     },
-    async ({ name, type }) => {
+    async ({ name, type, scope = 'project' }) => {
       try {
+        if (scope === 'global') {
+          assertGlobalAllowed('add global entities');
+          const globalStore = getGlobalStore({ createIfMissing: true });
+          if (!globalStore) {
+            return text({ error: 'Global layer is unavailable when an explicit DB override is active without SCOPEKEEP_GLOBAL_DB.' });
+          }
+          const id = globalStore.insertEntity(name, type);
+          return text({ success: true, id, scope: 'global', name, type, message: `Entity "${name}" created (global)` });
+        }
         const id = insertEntity(name, type);
-        return text({ success: true, id, name, type, message: `Entity "${name}" created` });
+        return text({ success: true, id, scope: 'project', name, type, message: `Entity "${name}" created` });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -892,24 +1245,42 @@ export function registerTools(server, options = {}) {
   // 10. LINK ENTITY TO MEMORY
   server.tool(
     'link_entity_memory',
-    'Connect an entity to a memory with a relationship label.',
+    'Connect an entity to a memory within the same layer (cross-layer links are disallowed).',
     {
       entity_name: z.string().describe('Name of the entity'),
-      memory_id: z.number().describe('ID of the memory to link'),
+      memory_id: z.number().optional().describe('ID of the memory to link (bare id defaults to project scope)'),
+      memory_ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
+      scope: z.enum(['project', 'global']).optional().describe('Entity/memory layer (default: inferred from memory_ref or "project")'),
       relation: z.string().default('mentions').describe('Relationship type'),
       agent_id: z.string().optional().describe('Agent ID — restricts linking to this agent\'s namespace + shared')
     },
-    async ({ entity_name, memory_id, relation, agent_id }) => {
+    async ({ entity_name, memory_id, memory_ref, scope, relation, agent_id }) => {
       try {
+        const target = parseMemoryRef(memory_ref, memory_id, scope);
+        if (scope && scope !== target.scope) {
+          return text({ error: `Cross-layer entity links are not allowed (entity scope "${scope}" != memory scope "${target.scope}").` });
+        }
+        if (target.scope === 'global') {
+          assertGlobalAllowed('link global entities');
+          const globalStore = getGlobalStore({ createIfMissing: false });
+          if (!globalStore) return text({ error: `Entity "${entity_name}" not found in global layer.` });
+          const entity = globalStore.getEntityByName(entity_name);
+          if (!entity) return text({ error: `Entity "${entity_name}" not found in global layer.` });
+          const memory = globalStore.getMemory(target.id, getAccessNamespace(agent_id));
+          if (!memory) return text({ error: `Memory ${target.ref} not found` });
+          globalStore.insertEdge(entity.id, target.id, relation, 'entity', 'memory');
+          return text({ success: true, scope: 'global', entity: entity_name, memory_id: target.id, memory_ref: target.ref, relation });
+        }
+
         const namespace = getAccessNamespace(agent_id);
         const entity = getEntityByName(entity_name);
         if (!entity) return text({ error: `Entity "${entity_name}" not found.` });
 
-        const memory = getMemory(memory_id, namespace);
-        if (!memory) return text({ error: `Memory #${memory_id} not found` });
+        const memory = getMemory(target.id, namespace);
+        if (!memory) return text({ error: `Memory ${target.ref} not found` });
 
-        insertEdge(entity.id, memory_id, relation, 'entity', 'memory');
-        return text({ success: true, entity: entity_name, memory_id, relation });
+        insertEdge(entity.id, target.id, relation, 'entity', 'memory');
+        return text({ success: true, scope: 'project', entity: entity_name, memory_id: target.id, memory_ref: target.ref, relation });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -919,18 +1290,69 @@ export function registerTools(server, options = {}) {
   // 11. SEARCH BY ENTITY
   server.tool(
     'search_by_entity',
-    'Find all memories linked to a specific entity.',
+    'Find all memories linked to a specific entity. In shared mode, scope="auto" searches both project and global layers with project winning on conflict; in sealed mode, reads stay strictly project-only.',
     {
       entity_name: z.string().describe('Name of the entity to search for'),
-      agent_id: z.string().optional().describe('Agent ID used to enforce private-memory visibility')
+      agent_id: z.string().optional().describe('Agent ID used to enforce private-memory visibility'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Search scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ entity_name, agent_id }) => {
+    async ({ entity_name, agent_id, scope = 'auto', verbose = false }) => {
       try {
-        const entity = getEntityByName(entity_name);
-        if (!entity) return text({ error: `Entity "${entity_name}" not found` });
+        const { modeInfo, effectiveScope } = resolveReadScope(scope, 'search global entities');
+        const accessNs = getAccessNamespace(agent_id);
 
-        const memories = getMemoriesByEntity(entity.id, getAccessNamespace(agent_id));
-        return text({ entity, memories, count: memories.length });
+        const entities = [];
+        const projectMems = [];
+        const globalMems = [];
+
+        if (effectiveScope === 'project' || effectiveScope === 'auto') {
+          const projEntity = getEntityByName(entity_name);
+          if (projEntity) {
+            entities.push({ ...projEntity, scope: 'project' });
+            projectMems.push(...getMemoriesByEntity(projEntity.id, accessNs).map(m => decorateMemory(m, 'project')));
+          }
+        }
+
+        if (effectiveScope === 'global' || effectiveScope === 'auto') {
+          const globalStore = getGlobalStore({ createIfMissing: false });
+          if (globalStore) {
+            const globalEntity = globalStore.getEntityByName(entity_name);
+            if (globalEntity) {
+              entities.push(globalEntity);
+              globalMems.push(...globalStore.getMemoriesByEntity(globalEntity.id, accessNs));
+            }
+          }
+        }
+
+        if (entities.length === 0) {
+          return text({ error: `Entity "${entity_name}" not found` });
+        }
+
+        let activeGlobal = globalMems;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalMems.length > 0) {
+          const seenIds = new Set(projectMems.map(m => m.id));
+          const allProjectMems = [...projectMems];
+          for (const m of getRecentMemories(500, accessNs)) {
+            if (!seenIds.has(m.id)) {
+              seenIds.add(m.id);
+              allProjectMems.push(decorateMemory(m, 'project'));
+            }
+          }
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(allProjectMems, globalMems));
+        }
+
+        const memories = [...projectMems, ...activeGlobal];
+
+        return text({
+          entity: entities[0],
+          ...(entities.length > 1 ? { entities } : {}),
+          memories,
+          count: memories.length,
+          mode: modeInfo.mode,
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
+        });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -944,62 +1366,111 @@ export function registerTools(server, options = {}) {
   // 12. GET MEMORY HISTORY
   server.tool(
     'get_memory_history',
-    'Retrieve all versions of a memory, including archived versions and contradictions.',
+    'Retrieve all versions of a memory, including archived versions and contradictions. Accepts a query string, numeric ID, or scoped ref ("project:<id>" / "global:<id>").',
     {
-      query: z.string().describe('The content or search query to find the memory versions for')
+      query: z.string().optional().describe('The content, search query, numeric ID, or scoped ref ("project:<id>" / "global:<id>")'),
+      ref: z.string().optional().describe('Scoped memory reference ("project:<id>" or "global:<id>")'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Search scope: "auto" (default), "project", or "global"')
     },
-    async ({ query }) => {
+    async ({ query, ref, scope = 'auto' }) => {
       try {
-        let hits = [];
-        const queryAsId = Number(query);
-        if (!isNaN(queryAsId) && Number.isInteger(queryAsId)) {
-          const mem = getAnyMemoryById(queryAsId);
-          if (mem) {
-            hits.push({ id: mem.id });
-          }
+        const effectiveQuery = ref || query;
+        if (!effectiveQuery || !String(effectiveQuery).trim()) {
+          return text({ error: 'Provide query or ref to inspect memory history.' });
         }
-
-        if (hits.length === 0) {
-          hits = searchAllMemoriesFts(query, 5);
-        }
-
-        // Fallback to LIKE query on memories content if FTS is empty or fails
-        if (hits.length === 0) {
-          try {
-            const likeRows = db.prepare(
-              'SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5'
-            ).all(WORKSPACE_ID, `%${query}%`);
-            hits = likeRows;
-          } catch (_) {}
-        }
-
-        if (hits.length === 0) {
-          return text({ message: 'No memories matching query found.' });
-        }
+        const trimmed = String(effectiveQuery).trim();
+        const refMatch = trimmed.match(/^(project|global):(\d+)$/i);
+        const requestedScope = refMatch ? refMatch[1].toLowerCase() : scope;
+        const { modeInfo, effectiveScope } = resolveReadScope(requestedScope, 'read global memory history');
 
         const histories = {};
-        const seenChainKeys = new Set();
-        for (const hit of hits) {
-          const chain = getMemoryHistoryChain(hit.id);
-          if (chain.length === 0) continue;
 
-          // Deduplicate chains to prevent duplicate entries in history response
-          const chainKey = chain.map(c => c.id).sort((a, b) => a - b).join(',');
-          if (seenChainKeys.has(chainKey)) continue;
-          seenChainKeys.add(chainKey);
-
-          // Decorate chain versions with semantic diffs from the previous version
-          for (let idx = 0; idx < chain.length; idx++) {
-            if (idx > 0) {
-              chain[idx].diff_from_previous = diffWords(chain[idx - 1].content, chain[idx].content);
-            } else {
-              chain[idx].diff_from_previous = null;
-            }
+        const decorateChain = (chain, layerScope) => {
+          const decorated = chain.map(item => decorateMemory(item, layerScope));
+          for (let idx = 0; idx < decorated.length; idx++) {
+            decorated[idx].diff_from_previous = idx > 0
+              ? diffWords(decorated[idx - 1].content, decorated[idx].content)
+              : null;
           }
-          histories[hit.id] = chain;
+          return decorated;
+        };
+
+        if (refMatch) {
+          const targetScope = refMatch[1].toLowerCase();
+          const targetId = Number(refMatch[2]);
+          if (targetScope === 'global') {
+            const gs = getGlobalStore({ createIfMissing: false });
+            const mem = gs ? gs.getAnyMemoryById(targetId) : null;
+            if (!mem) return text({ message: `No global memory found for ${trimmed}.` });
+            histories[trimmed] = decorateChain(gs.getMemoryHistoryChain(targetId), 'global');
+            return text({ query: trimmed, mode: modeInfo.mode, histories });
+          } else {
+            const mem = getAnyMemoryById(targetId);
+            if (!mem) return text({ message: `No project memory found for ${trimmed}.` });
+            histories[targetId] = decorateChain(getMemoryHistoryChain(targetId), 'project');
+            return text({ query: trimmed, mode: modeInfo.mode, histories });
+          }
         }
 
-        return text({ query, histories });
+        if (effectiveScope === 'project' || effectiveScope === 'auto') {
+          let hits = [];
+          const queryAsId = Number(trimmed);
+          if (!isNaN(queryAsId) && Number.isInteger(queryAsId)) {
+            const mem = getAnyMemoryById(queryAsId);
+            if (mem) hits.push({ id: mem.id });
+          }
+          if (hits.length === 0) hits = searchAllMemoriesFts(trimmed, 5);
+          if (hits.length === 0) {
+            try {
+              hits = db.prepare('SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5')
+                .all(WORKSPACE_ID, `%${trimmed}%`);
+            } catch (_) {}
+          }
+
+          const seenProjectChains = new Set();
+          for (const hit of hits) {
+            const chain = getMemoryHistoryChain(hit.id);
+            if (chain.length === 0) continue;
+            const chainKey = chain.map(c => c.id).sort((a, b) => a - b).join(',');
+            if (seenProjectChains.has(chainKey)) continue;
+            seenProjectChains.add(chainKey);
+            histories[hit.id] = decorateChain(chain, 'project');
+          }
+        }
+
+        if (effectiveScope === 'global' || effectiveScope === 'auto') {
+          const gs = getGlobalStore({ createIfMissing: false });
+          if (gs) {
+            let gHits = [];
+            const queryAsId = Number(trimmed);
+            if (effectiveScope === 'global' && !isNaN(queryAsId) && Number.isInteger(queryAsId)) {
+              const mem = gs.getAnyMemoryById(queryAsId);
+              if (mem) gHits.push({ id: mem.id });
+            }
+            if (gHits.length === 0) gHits = gs.searchAllMemoriesFts(trimmed, 5);
+            if (gHits.length === 0) {
+              try {
+                gHits = gs.db.prepare('SELECT id FROM memories WHERE workspace_id = ? AND content LIKE ? LIMIT 5')
+                  .all('global', `%${trimmed}%`);
+              } catch (_) {}
+            }
+            const seenGlobalChains = new Set();
+            for (const hit of gHits) {
+              const chain = gs.getMemoryHistoryChain(hit.id);
+              if (chain.length === 0) continue;
+              const chainKey = chain.map(c => c.id).sort((a, b) => a - b).join(',');
+              if (seenGlobalChains.has(chainKey)) continue;
+              seenGlobalChains.add(chainKey);
+              histories[formatMemoryRef('global', hit.id)] = decorateChain(chain, 'global');
+            }
+          }
+        }
+
+        if (Object.keys(histories).length === 0) {
+          return text({ message: 'No memories matching query found.', mode: modeInfo.mode });
+        }
+
+        return text({ query: trimmed, mode: modeInfo.mode, histories });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -1009,12 +1480,26 @@ export function registerTools(server, options = {}) {
   // 13. GET AGENT STATS
   server.tool(
     'get_agent_stats',
-    'Retrieve reputation statistics and activity logs for all active agents.',
+    'Retrieve reputation statistics and activity logs for all active agents (includes separate global layer counts in shared mode).',
     {},
     async () => {
       try {
+        const modeInfo = resolveWorkspaceMode();
         const stats = getAllAgentStats();
-        return text({ stats, count: stats.length });
+        const payload = { stats, count: stats.length, mode: modeInfo.mode };
+        if (!modeInfo.sealed) {
+          const gs = getGlobalStore({ createIfMissing: false });
+          const globalStats = gs ? gs.getAllAgentStats() : [];
+          const globalSummary = getGlobalStatusSummary();
+          payload.global_stats = globalStats;
+          payload.global_count = globalStats.length;
+          payload.global_memories = {
+            active: globalSummary.active,
+            archived: globalSummary.archived,
+            total: globalSummary.total
+          };
+        }
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }
@@ -1031,8 +1516,12 @@ export function registerTools(server, options = {}) {
     },
     async ({ start_date, end_date }) => {
       try {
-        const logs = getAttestationsByDateRange(start_date, end_date);
-        return text({ logs, count: logs.length });
+        const modeInfo = resolveWorkspaceMode();
+        const logs = getAttestationsByDateRange(start_date, end_date).map(log => ({
+          ...log,
+          mode: log.workspace_mode || 'shared'
+        }));
+        return text({ logs, count: logs.length, mode: modeInfo.mode });
       } catch (err) {
         return text({ error: err.message });
       }
@@ -1138,21 +1627,21 @@ export function registerTools(server, options = {}) {
   // 18. GET OPTIMIZED CONTEXT
   server.tool(
     'get_optimized_context',
-    'Compile a condensed context prompt within a token budget by hopping the knowledge graph and ranking by temporal decay + agent reputation. CRITICAL: Invoke this tool at the start of a task to load all relevant conventions and decisions.',
+    'Compile a condensed context prompt within a token budget by hopping the knowledge graph and ranking by temporal decay + agent reputation. In shared mode, scope="auto" merges project + global (project wins on conflict) and labels each item\'s scope.',
     {
       query: z.string().describe('The search query context'),
       max_tokens: z.number().default(2000).describe('Token budget for LLM context compression (default: 2000)'),
       agent_id: z.string().optional().describe('Agent ID requesting context — filters to this agent\'s namespace + shared'),
       session_id: z.string().optional().describe('Session ID'),
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Retrieval scope: "auto" (default), "project", or "global"'),
       intent: z.string().optional().describe('The active task intent / category (e.g. debugging, ui_styling, database_management)'),
-      verbose: z.boolean().optional().default(false).describe('Include duplicate full memory objects and full attestation blob (default: false for compact token savings)')
+      verbose: z.boolean().optional().default(false).describe('Include duplicate full memory objects, overridden global items, and full attestation blob (default: false for compact token savings)')
     },
-    async ({ query, max_tokens, agent_id, session_id, intent, verbose = false }) => {
+    async ({ query, max_tokens, agent_id, session_id, scope = 'auto', intent, verbose = false }) => {
       try {
         const namespace = getAccessNamespace(agent_id);
-        const contextData = await getOptimizedContext(query, max_tokens, agent_id, session_id, namespace, intent);
+        const contextData = await getOptimizedContext(query, max_tokens, agent_id, session_id, namespace, intent, scope);
 
-        // Broadcast context retrieval event
         const retrievedCount = contextData?.memories?.length ?? 0;
         if (retrievedCount > 0) {
           memoryEventBus.emit('memory_retrieved', {
@@ -1162,23 +1651,36 @@ export function registerTools(server, options = {}) {
             agent_id: agent_id || 'unknown',
             namespace: namespace || 'shared',
             token_budget: max_tokens,
-            memory_ids: contextData.memories.map(m => m.id)
+            memory_ids: contextData.memories.map(m => m.id),
+            memory_refs: contextData.memories.map(m => m.ref)
           });
         }
 
+        const workspaceMode = contextData.mode || resolveWorkspaceMode().mode;
+
         const payload = verbose ? contextData : {
           context: contextData.context,
-          memories: (contextData.memories || []).map(m => ({
-            id: m.id,
-            source: m.source,
-            score: Number(Number(m.score || 0).toFixed(3)),
-            compressed: Boolean(m.compressed)
-          })),
+          memories: (contextData.memories || []).map(m => {
+            const itemScope = m.scope || 'project';
+            return {
+              id: m.id,
+              scope: itemScope,
+              ref: m.ref || formatMemoryRef(itemScope, m.id),
+              source: m.source,
+              score: Number(Number(m.score || 0).toFixed(3)),
+              compressed: Boolean(m.compressed)
+            };
+          }),
+          mode: workspaceMode,
           intent: contextData.intent,
           urgency: contextData.urgency,
           suggested_actions: contextData.suggested_actions,
           attestation: contextData.attestation
-            ? { attestation_id: contextData.attestation.attestation_id, signature: contextData.attestation.signature }
+            ? {
+                attestation_id: contextData.attestation.attestation_id,
+                mode: contextData.attestation.workspace_mode || workspaceMode,
+                signature: contextData.attestation.signature
+              }
             : null
         };
 
@@ -1217,11 +1719,13 @@ export function registerTools(server, options = {}) {
   // 19. CONSOLIDATE MEMORIES
   server.tool(
     'consolidate_memories',
-    'Review highly similar memories and return non-destructive merge proposals. Durable facts are never changed automatically.',
-    {},
-    async () => {
+    'Review highly similar memories per layer and return non-destructive merge proposals. Durable facts are never changed automatically and global/project layers are never merged together.',
+    {
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Consolidation scope: "auto" (runs each layer separately in shared mode), "project", or "global"')
+    },
+    async ({ scope = 'auto' } = {}) => {
       try {
-        const report = await consolidateMemories(getAccessNamespace(null));
+        const report = await consolidateMemories(getAccessNamespace(null), scope);
         return text(report);
       } catch (err) {
         return text({ error: err.message });
@@ -1232,11 +1736,24 @@ export function registerTools(server, options = {}) {
   // 20. GET TOKEN SAVINGS & WORKSPACE ROI
   server.tool(
     'get_token_savings',
-    'Return an auditable token-savings and ROI telemetry report for the current workspace (corpus compression, live selective-retrieval savings, compact wire savings, rules overhead, and estimated USD saved).',
+    'Return an auditable token-savings and ROI telemetry report for the current workspace (plus separate global layer counts in shared mode).',
     {},
     async () => {
       try {
-        return text(computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT }));
+        const modeInfo = resolveWorkspaceMode();
+        const savings = computeWorkspaceSavings({ workspaceRoot: WORKSPACE_ROOT });
+        const payload = { ...savings, mode: modeInfo.mode };
+        if (!modeInfo.sealed) {
+          const globalSummary = getGlobalStatusSummary();
+          const gs = globalSummary.exists ? getGlobalStore({ createIfMissing: false }) : null;
+          payload.global = {
+            active: globalSummary.active,
+            archived: globalSummary.archived,
+            total: globalSummary.total,
+            raw_tokens_exact: gs ? gs.getContentStats().raw_tokens_exact : 0
+          };
+        }
+        return text(payload);
       } catch (err) {
         return text({ error: err.message });
       }

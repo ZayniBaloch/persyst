@@ -16,6 +16,7 @@ import db, {
   WORKSPACE_ID
 } from './database.js';
 import { getKeysDir } from './paths.js';
+import { formatMemoryRef, resolveWorkspaceMode } from './scopes.js';
 
 const KEYS_DIR = getKeysDir();
 
@@ -58,15 +59,18 @@ export function getPublicKey() {
 /**
  * Generate a new attestation for search results.
  */
-export function createAttestation(query, memories, agentId = null, sessionId = null) {
+export function createAttestation(query, memories, agentId = null, sessionId = null, options = {}) {
   initializeKeys();
 
   const attestationId = crypto.randomUUID();
   const timestamp = new Date().toISOString();
+  const workspaceMode = options.mode || resolveWorkspaceMode().mode;
 
-  // Map memories to {id, content_hash, score}
+  // Map memories to {id, scope, ref, content_hash, score}
   const memoriesRetrieved = memories.map(m => {
     const contentHash = crypto.createHash('sha256').update(m.content).digest('hex');
+    const memScope = m.scope || 'project';
+    const memRef = m.ref || formatMemoryRef(memScope, m.id);
     let scoreVal = 0;
     if (m.hybrid_score !== undefined && m.hybrid_score !== null) {
       scoreVal = m.hybrid_score;
@@ -75,13 +79,15 @@ export function createAttestation(query, memories, agentId = null, sessionId = n
     }
     return {
       id: m.id,
+      scope: memScope,
+      ref: memRef,
       content_hash: contentHash,
       score: Math.round(parseFloat(scoreVal) * 10000)
     };
   });
 
   const redactedQuery = redactSecrets(String(query || '')).slice(0, 2000);
-  const storedQuery = process.env.PERSYST_ATTEST_QUERY_TEXT === '1'
+  const storedQuery = (process.env.SCOPEKEEP_ATTEST_QUERY_TEXT === '1' || process.env.PERSYST_ATTEST_QUERY_TEXT === '1')
     ? redactedQuery
     : `sha256:${crypto.createHash('sha256').update(redactedQuery).digest('hex')}`;
 
@@ -94,6 +100,7 @@ export function createAttestation(query, memories, agentId = null, sessionId = n
       agent_id: agentId || null,
       session_id: sessionId || null,
       workspace_id: WORKSPACE_ID,
+      workspace_mode: workspaceMode,
       previous_hash: lastAtt ? lastAtt.hash : null
     };
 
@@ -105,7 +112,7 @@ export function createAttestation(query, memories, agentId = null, sessionId = n
     }).toString('hex');
     const fullAttestation = { ...doc, signature };
     const hash = crypto.createHash('sha256').update(JSON.stringify(fullAttestation)).digest('hex');
-    return { ...fullAttestation, hash };
+    return { ...fullAttestation, mode: workspaceMode, hash };
   });
 }
 
@@ -124,6 +131,7 @@ export function verifyAttestationRecord(attestation) {
       agent_id: attestation.agent_id || null,
       session_id: attestation.session_id || null,
       workspace_id: attestation.workspace_id,
+      ...(attestation.workspace_mode ? { workspace_mode: attestation.workspace_mode } : {}),
       previous_hash: attestation.previous_hash || null
     };
 

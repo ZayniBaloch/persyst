@@ -24,11 +24,18 @@ import { execSync } from 'child_process';
 import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
+import { getScopeKeepDir } from '../src/paths.js';
+import { computeWorkspaceId } from '../src/database.js';
+import {
+  getRepoConfigPath,
+  getWorkspaceSettingsPath,
+  writeWorkspaceSealedSetting
+} from '../src/scopes.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const CONFIG_DIR = join(homedir(), '.scopekeep');
+const CONFIG_DIR = getScopeKeepDir();
 
 // Generated configs pin the exact package name and version that generated them,
 // so an MCP client never silently auto-upgrades to a different release.
@@ -419,10 +426,17 @@ export function parseInitArgs(args) {
     minimal: argv.includes('--minimal'),
     noIngest: argv.includes('--no-ingest'),
     noHook: argv.includes('--no-hook'),
+    sealed: argv.includes('--sealed'),
+    shared: argv.includes('--shared'),
+    commitConfig: argv.includes('--commit-config'),
     help: argv.includes('--help') || argv.includes('-h'),
     editors: parseRequestedEditors(argv),
   };
-  const known = new Set(['--dry-run', '--minimal', '--no-ingest', '--no-hook', '--help', '-h']);
+  const known = new Set([
+    '--dry-run', '--minimal', '--no-ingest', '--no-hook',
+    '--sealed', '--shared', '--commit-config',
+    '--help', '-h'
+  ]);
   const unknown = argv.filter((arg, i) =>
     !known.has(arg) &&
     !arg.startsWith('--mcp=') &&
@@ -435,15 +449,21 @@ export function parseInitArgs(args) {
 }
 
 function printInitHelp() {
-  console.log('Usage: scopekeep init [--mcp=vscode,cursor] [--dry-run] [--minimal] [--no-ingest] [--no-hook]');
+  console.log('Usage: scopekeep init [--mcp=vscode,cursor] [--sealed [--commit-config] | --shared] [--dry-run] [--minimal] [--no-ingest] [--no-hook]');
   console.log('');
-  console.log('  --mcp=<list>   Editors to configure: vscode, cursor, aider, claude-code,');
-  console.log('                 claude-desktop, continue, gemini (default: auto-detect)');
-  console.log('  --dry-run      Print every planned change and write nothing');
-  console.log('  --minimal      Only write the requested editor MCP config; no rule files,');
-  console.log('                 no git hook, no global configs, no repo ingestion');
-  console.log('  --no-ingest    Skip baseline repository ingestion');
-  console.log('  --no-hook      Skip the git post-commit hook');
+  console.log('  --mcp=<list>     Editors to configure: vscode, cursor, aider, claude-code,');
+  console.log('                   claude-desktop, continue, gemini (default: auto-detect)');
+  console.log('  --sealed         Opt this workspace into sealed mode (project-only isolation;');
+  console.log('                   never reads or writes the global user preference layer)');
+  console.log('  --commit-config  With --sealed, also write .scopekeep.json ({"sealed": true})');
+  console.log('                   in the repo root so the repository stays sealed for everyone');
+  console.log('  --shared         Switch this workspace back to shared mode (removes local');
+  console.log('                   sealed workspace setting; does not edit .scopekeep.json)');
+  console.log('  --dry-run        Print every planned change and write nothing');
+  console.log('  --minimal        Only write the requested editor MCP config (plus mode setting');
+  console.log('                   if --sealed/--shared); no rule files, git hook, or ingestion');
+  console.log('  --no-ingest      Skip baseline repository ingestion');
+  console.log('  --no-hook        Skip the git post-commit hook');
 }
 
 const HOOK_MARKER = '# ScopeKeep Git Commit Ingestion Hook';
@@ -496,14 +516,33 @@ async function runSetup(options) {
   const cwd = process.cwd();
   const projectName = basename(cwd);
   const editors = options.editors.length > 0 ? options.editors : detectEditors();
+  const dbDir = getScopeKeepDir();
+  const workspaceId = computeWorkspaceId(cwd);
+  const wsSettingsPath = getWorkspaceSettingsPath(workspaceId, dbDir);
+  const repoConfigPath = getRepoConfigPath(cwd);
   let failures = 0;
 
   console.log('');
   console.log('  ScopeKeep - Workspace & Editor Setup');
   console.log('  ══════════════════════════════════════');
   console.log(`  Target workspace: ${cwd}`);
+  if (options.sealed) {
+    console.log('  Memory mode:      sealed (project-only isolation; global layer disabled)');
+  } else if (options.shared) {
+    console.log('  Memory mode:      shared (global user preferences + project memory)');
+  } else {
+    console.log('  Memory mode:      shared (default; pass --sealed for project-only isolation)');
+  }
   console.log('');
   console.log('  This will:');
+  if (options.sealed) {
+    console.log(`    - Set workspace mode to sealed in ${wsSettingsPath}`);
+    if (options.commitConfig) {
+      console.log(`    - Write repo-level sealed config to ${repoConfigPath}`);
+    }
+  } else if (options.shared) {
+    console.log(`    - Remove local sealed setting from ${wsSettingsPath}`);
+  }
   if (options.minimal) {
     console.log(`    - Write MCP config for: ${editors.join(', ') || 'no editors detected'}`);
     console.log('    - Nothing else (--minimal): no rule files, hook, global configs, or ingestion');
@@ -523,6 +562,40 @@ async function runSetup(options) {
     console.log('  --dry-run: no files were written.');
     console.log('');
     return { failures: 0, dryRun: true };
+  }
+
+  if (options.sealed) {
+    const res = writeWorkspaceSealedSetting(true, { workspaceRoot: cwd, workspaceId, dbDir });
+    console.log(`     [OK] Sealed mode enabled in ${res.path}`);
+    if (options.commitConfig) {
+      let existingRepoCfg = {};
+      try {
+        existingRepoCfg = readJsonObject(repoConfigPath, '.scopekeep.json');
+      } catch (err) {
+        failures += 1;
+        console.error(`     [ERROR] Failed to read existing .scopekeep.json: ${err.message}`);
+        existingRepoCfg = null;
+      }
+      if (existingRepoCfg !== null) {
+        const nextRepoCfg = { ...existingRepoCfg, sealed: true };
+        writeFileWithBackup(repoConfigPath, `${JSON.stringify(nextRepoCfg, null, 2)}\n`, 'utf8');
+        console.log(`     [OK] Committed sealed config written to ${repoConfigPath}`);
+      }
+    }
+  } else if (options.shared) {
+    const res = writeWorkspaceSealedSetting(false, { workspaceRoot: cwd, workspaceId, dbDir });
+    console.log(res.written
+      ? `     [OK] Workspace switched to shared mode (updated ${res.path})`
+      : `     [OK] Workspace is already using default shared mode (${res.path} has no sealed setting)`);
+    if (existsSync(repoConfigPath)) {
+      try {
+        const repoCfg = readJsonObject(repoConfigPath, '.scopekeep.json');
+        if (repoCfg.sealed === true) {
+          console.log(`     [Note] Committed ${repoConfigPath} still has {"sealed": true} and was NOT edited.`);
+          console.log('            Edit/remove .scopekeep.json or set SCOPEKEEP_SEALED=0 to override.');
+        }
+      } catch (_) {}
+    }
   }
 
   if (!options.minimal) {
@@ -620,10 +693,16 @@ export async function run(args = process.argv.slice(2)) {
     printInitHelp();
     return { failures: 0 };
   }
-  if (options.unknown.length > 0 || options.invalidEditors.length > 0) {
+  if (options.unknown.length > 0 || options.invalidEditors.length > 0 || (options.sealed && options.shared) || (options.commitConfig && !options.sealed)) {
     if (options.unknown.length > 0) console.error(`Unknown init option(s): ${options.unknown.join(', ')}`);
     if (options.invalidEditors.length > 0) {
       console.error(`Unknown editor(s): ${options.invalidEditors.join(', ')}. Valid: ${VALID_EDITORS.join(', ')}`);
+    }
+    if (options.sealed && options.shared) {
+      console.error('Options --sealed and --shared cannot be combined.');
+    }
+    if (options.commitConfig && !options.sealed) {
+      console.error('Option --commit-config requires --sealed.');
     }
     printInitHelp();
     process.exitCode = 2;

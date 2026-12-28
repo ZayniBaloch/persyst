@@ -23,16 +23,16 @@ const require = createRequire(import.meta.url);
 
 import { logInfo } from './text-utils.js';
 import { EMBED_DIM } from './embeddings.js';
+import { getScopeKeepDir } from './paths.js';
 
 // ============================================================
 // DATABASE LOCATION
-// Store in ~/.scopekeep/ per default to persist across sessions
+// Store in ~/.scopekeep/ (or SCOPEKEEP_DIR / PERSYST_DIR) by default
 // ============================================================
 
-const DB_DIR = join(homedir(), '.scopekeep');
-mkdirSync(DB_DIR, { recursive: true });
+export const DB_DIR = getScopeKeepDir();
 
-function canonicalizeWorkspaceRoot(inputPath) {
+export function canonicalizeWorkspaceRoot(inputPath) {
   const resolved = resolve(inputPath || process.cwd());
   let canonical = resolved;
   try { canonical = realpathSync.native(resolved); } catch (_) { /* The configured path may not exist yet. */ }
@@ -40,24 +40,30 @@ function canonicalizeWorkspaceRoot(inputPath) {
   return process.platform === 'win32' ? canonical.toLowerCase() : canonical;
 }
 
+export function computeWorkspaceId(workspaceRoot) {
+  const canonical = canonicalizeWorkspaceRoot(workspaceRoot);
+  return `ws_${createHash('sha256').update(canonical).digest('hex').slice(0, 20)}`;
+}
+
 export const WORKSPACE_ROOT = canonicalizeWorkspaceRoot(
   process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.env.PERSYST_PROJECT_ROOT || process.cwd()
 );
 export const WORKSPACE_ID = process.env.SCOPEKEEP_WORKSPACE_ID || process.env.PERSYST_WORKSPACE_ID ||
-  `ws_${createHash('sha256').update(WORKSPACE_ROOT).digest('hex').slice(0, 20)}`;
+  computeWorkspaceId(WORKSPACE_ROOT);
 
-export function getWorkspaceDatabasePath(workspaceId = WORKSPACE_ID) {
+export function getWorkspaceDatabasePath(workspaceId = WORKSPACE_ID, { ensureDir = true } = {}) {
   const wsDir = join(DB_DIR, 'workspaces', workspaceId);
-  mkdirSync(wsDir, { recursive: true });
+  if (ensureDir) mkdirSync(wsDir, { recursive: true });
   return join(wsDir, 'scopekeep.db');
 }
 
-function accessNamespaces(namespace = null) {
+export function accessNamespaces(namespace = null) {
   if (namespace === 'all') {
     throw new Error('The "all" namespace is disabled. Use an explicit workspace administration flow.');
   }
   const values = new Set(['shared']);
-  if (process.env.PERSYST_PROJECT) values.add(process.env.PERSYST_PROJECT.toLowerCase());
+  const configuredProject = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT;
+  if (configuredProject) values.add(configuredProject.toLowerCase());
   if (namespace) {
     for (const value of String(namespace).split(',')) {
       const normalized = value.trim().toLowerCase();
@@ -67,7 +73,7 @@ function accessNamespaces(namespace = null) {
   return Array.from(values);
 }
 
-function accessPair(namespace = null) {
+export function accessPair(namespace = null) {
   const values = accessNamespaces(namespace).filter(value => value !== 'shared');
   return [values[0] || 'shared', values[1] || values[0] || 'shared'];
 }
@@ -75,6 +81,10 @@ const isTestEnv = process.env.NODE_ENV === 'test' ||
                   process.argv.some(a => a.includes('test')) || 
                   (process.mainModule && process.mainModule.filename && process.mainModule.filename.includes('test'));
 const forceEncryptedTestDatabase = process.env.SCOPEKEEP_FORCE_DB_ENCRYPTION === '1';
+
+if (!isTestEnv || forceEncryptedTestDatabase) {
+  mkdirSync(DB_DIR, { recursive: true });
+}
 
 function getActiveDatabasePath() {
   if (isTestEnv && !forceEncryptedTestDatabase) return ':memory:';
@@ -248,7 +258,7 @@ if (requestedVecBackend !== 'js' && requestedVecBackend !== 'js-blob') {
 }
 export const VECTOR_BACKEND = sqliteVecLoaded ? 'sqlite-vec' : 'js-blob';
 
-function l2DistanceFromBuffers(bufA, bufB) {
+export function l2DistanceFromBuffers(bufA, bufB) {
   if (!bufA || !bufB) return Number.POSITIVE_INFINITY;
   const a = new Float32Array(bufA.buffer, bufA.byteOffset, Math.floor(bufA.byteLength / 4));
   const b = new Float32Array(bufB.buffer, bufB.byteOffset, Math.floor(bufB.byteLength / 4));
@@ -431,6 +441,10 @@ db.exec(`
 
 if (!columnExists('attestations', 'workspace_id')) {
   db.exec("ALTER TABLE attestations ADD COLUMN workspace_id TEXT NOT NULL DEFAULT 'legacy-unscoped'");
+}
+
+if (!columnExists('attestations', 'workspace_mode')) {
+  db.exec('ALTER TABLE attestations ADD COLUMN workspace_mode TEXT DEFAULT NULL');
 }
 
 // --- Token & ROI telemetry table (tracks real per-call token economics per workspace) ---
@@ -1670,7 +1684,12 @@ export function getAllAgentStats() {
  * Upsert agent signature / record attestation in database.
  */
 export function insertAttestation(att) {
-  stmts.insertAttestation.run(
+  db.prepare(`
+    INSERT INTO attestations (
+      attestation_id, query, timestamp, memories_retrieved,
+      agent_id, session_id, signature, previous_hash, hash, workspace_id, workspace_mode
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
     att.attestation_id,
     att.query,
     att.timestamp,
@@ -1680,7 +1699,8 @@ export function insertAttestation(att) {
     att.signature,
     att.previous_hash || null,
     att.hash,
-    WORKSPACE_ID
+    WORKSPACE_ID,
+    att.workspace_mode || null
   );
 }
 
@@ -2097,10 +2117,19 @@ export function optimizeWorkspaceSummaries() {
   };
 }
 
+const closeHooks = new Set();
+
+export function registerCloseHook(fn) {
+  if (typeof fn === 'function') closeHooks.add(fn);
+}
+
 /**
  * Close the database connection. Call on shutdown.
  */
 export function closeDatabase() {
+  for (const fn of closeHooks) {
+    try { fn(); } catch (_) {}
+  }
   db.close();
   console.error('[scopekeep] Database closed');
 }

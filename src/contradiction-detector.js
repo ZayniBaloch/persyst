@@ -12,7 +12,8 @@
 const STOPWORDS = new Set([
   'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
   'in', 'on', 'at', 'to', 'for', 'of', 'with', 'by', 'from', 'as', 'into',
-  'that', 'this', 'it', 'we', 'our', 'project', 'app', 'application', 'system',
+  'that', 'this', 'it', 'we', 'our', 'project', 'repo', 'repository', 'codebase',
+  'app', 'application', 'system',
   'should', 'shall', 'will', 'can', 'may', 'and', 'or', 'if', 'when', 'than'
 ]);
 
@@ -64,14 +65,23 @@ const EXCLUSIVE_FAMILIES = [
   ['react', 'vue', 'angular', 'svelte', 'solid'],
   ['sqlite', 'postgresql', 'postgres', 'mysql', 'mongodb', 'mariadb', 'dynamodb'],
   ['npm', 'pnpm', 'yarn', 'bun'],
-  ['jest', 'vitest', 'mocha', 'ava'],
+  ['jest', 'vitest', 'mocha', 'ava', 'pytest', 'unittest'],
   ['express', 'fastify', 'koa', 'hono', 'nestjs'],
   ['tailwind', 'tailwindcss', 'bootstrap', 'sass', 'styled-components'],
-  ['jwt', 'session', 'oauth', 'passkey']
+  ['jwt', 'session', 'oauth', 'passkey'],
+  ['tabs', 'spaces'],
+  ['snake_case', 'camelcase', 'pascalcase', 'kebab-case'],
+  ['prettier', 'biome', 'dprint'],
+  ['pip', 'poetry', 'uv', 'conda'],
+  ['axios', 'fetch', 'got']
 ];
 
+function stripCategoryPrefix(text) {
+  return String(text || '').replace(/^\s*(?:preference|decision|rule|config|stack|note|convention|policy)\s*:\s*/i, '');
+}
+
 function tokenize(text) {
-  return String(text || '')
+  return stripCategoryPrefix(text)
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, ' ')
     .trim()
@@ -143,7 +153,10 @@ export function evaluateContradictionPair(oldText, newText, similarity = 1.0, mi
   }
 
   // Rule C1: Mutually exclusive technology/slot family substitution
-  if (subsetRatio >= 0.30) {
+  // Exclude the swapped slot term itself from the denominator so short rules
+  // like "Use spaces for indentation in Beta" vs "Use tabs for indentation" match cleanly.
+  const slotSubjectRatio = sharedCount / Math.max(1, minSize - 1);
+  if (sharedCount >= 1 && (subsetRatio >= 0.30 || slotSubjectRatio >= 0.30)) {
     for (const family of EXCLUSIVE_FAMILIES) {
       const oldMatches = family.filter(item => oldSet.has(item));
       const newMatches = family.filter(item => newSet.has(item));

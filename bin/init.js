@@ -217,7 +217,7 @@ function detectEditors() {
 
 export function getServerConfig(projectName, workspaceRoot, portable = false) {
   const env = {
-    PERSYST_PROJECT: projectName,
+    SCOPEKEEP_PROJECT: projectName,
     SCOPEKEEP_WORKSPACE_ROOT: portable ? '${workspaceFolder}' : workspaceRoot,
   };
 
@@ -307,7 +307,7 @@ function writeAiderConfig(projectName, workspaceRoot) {
       content = readFileSync(aiderYml, 'utf8');
     }
     if (!content.includes('name: scopekeep')) {
-      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: npx\n    args: ["-y", "${PINNED_PACKAGE}"]\n    env:\n      PERSYST_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
+      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: npx\n    args: ["-y", "${PINNED_PACKAGE}"]\n    env:\n      SCOPEKEEP_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
       writeFileWithBackup(aiderYml, content, 'utf8');
       console.log('     [OK] Aider MCP config appended to ~/.aider.conf.yml');
     } else {
@@ -344,10 +344,10 @@ export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath 
       command: 'npx',
       args: ['-y', PINNED_PACKAGE],
       env: {
-        PERSYST_PROJECT: projectName,
+        SCOPEKEEP_PROJECT: projectName,
         SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
-        PERSYST_AUTO_SUPERSEDE: '1',
-        PERSYST_SEARCH_MODE: 'rrf'
+        SCOPEKEEP_AUTO_SUPERSEDE: '1',
+        SCOPEKEEP_SEARCH_MODE: 'rrf'
       }
     };
     writeFileWithBackup(configPath, JSON.stringify(config, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });

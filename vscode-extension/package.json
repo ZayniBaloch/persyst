@@ -1,7 +1,7 @@
 {
   "name": "scopekeep-vscode",
   "displayName": "ScopeKeep",
-  "description": "Review and govern project-scoped AI memory from VS Code.",
+  "description": "Review and govern local-first AI memory (shared by default, opt-in sealed mode) from VS Code.",
   "version": "0.1.0",
   "publisher": "scopekeep",
   "license": "MIT",

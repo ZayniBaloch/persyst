@@ -15,7 +15,7 @@ const config = JSON.parse(readFileSync(join(workspace, '.vscode', 'mcp.json'), '
 assert.equal(config.servers.scopekeep.type, 'stdio');
 assert.equal(config.servers.scopekeep.command, 'npx');
 assert.deepEqual(config.servers.scopekeep.args, ['-y', PINNED_PACKAGE]);
-assert.equal(config.servers.scopekeep.env.PERSYST_PROJECT, 'fixture-project');
+assert.equal(config.servers.scopekeep.env.SCOPEKEEP_PROJECT, 'fixture-project');
 assert.equal(config.servers.scopekeep.env.SCOPEKEEP_WORKSPACE_ROOT, '${workspaceFolder}');
 
 console.log('VS Code integration: config merge, portable workspace scope, and both CLI flag forms verified.');

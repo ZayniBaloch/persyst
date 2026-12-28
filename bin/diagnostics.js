@@ -12,6 +12,7 @@ import db, {
 } from '../src/database.js';
 import { computeWorkspaceSavings } from '../src/metrics.js';
 import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
+import { isEnvEnabled } from '../src/env.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
 import { createRequire } from 'module';
 
@@ -218,8 +219,8 @@ export function collectStatus() {
     },
     global: globalInfo,
     embeddings: (() => { try { createRequire(import.meta.url).resolve('@huggingface/transformers'); return 'semantic (optional package installed)'; } catch { return 'lightweight (default; opt in: npm install @huggingface/transformers)'; } })(),
-    capture: (process.env.SCOPEKEEP_CAPTURE_ENABLED || process.env.PERSYST_CAPTURE_ENABLED) === '1' ? 'enabled' : 'off',
-    http_gateway: (process.env.SCOPEKEEP_HTTP_ENABLED || process.env.PERSYST_HTTP_ENABLED) === '1' ? 'enabled' : 'off',
+    capture: isEnvEnabled('SCOPEKEEP_CAPTURE_ENABLED') ? 'enabled' : 'off',
+    http_gateway: isEnvEnabled('SCOPEKEEP_HTTP_ENABLED') ? 'enabled' : 'off',
     vscode: inspectVSCodeConfig(),
     claude_hooks: inspectClaudeHooks()
   };
@@ -333,10 +334,11 @@ export function runDoctor() {
       'warning'
     );
 
+    const captureEnabled = isEnvEnabled('SCOPEKEEP_CAPTURE_ENABLED');
     check(
       'Transcript capture',
-      process.env.PERSYST_CAPTURE_ENABLED !== '1',
-      process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'explicitly enabled' : 'off by default',
+      !captureEnabled,
+      captureEnabled ? 'explicitly enabled' : 'off by default',
       'warning'
     );
 

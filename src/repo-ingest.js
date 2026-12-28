@@ -21,7 +21,7 @@ import { getRecentCommits } from './git.js';
  */
 export async function autoRepoIngest(projectPath = process.cwd()) {
   let addedCount = 0;
-  const projectNs = process.env.PERSYST_PROJECT || basename(projectPath);
+  const projectNs = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || basename(projectPath);
 
   // 1. Ingest package.json metadata, tech stack & key binaries
   const pkgPath = join(projectPath, 'package.json');

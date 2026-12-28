@@ -1,5 +1,6 @@
 import { initWasmRuntime } from './setup-wasm.js';
 import { logInfo } from './text-utils.js';
+import { isEnvEnabled } from './env.js';
 
 let extractor = null;
 let useFallbackEmbeddings = false;
@@ -19,7 +20,7 @@ async function loadModel() {
   if (extractor || useFallbackEmbeddings || modelLoadAttempted) return;
   modelLoadAttempted = true;
 
-  if (process.env.SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS === '1' || process.env.PERSYST_LIGHTWEIGHT_EMBEDDINGS === '1') {
+  if (isEnvEnabled('SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS')) {
     useFallbackEmbeddings = true;
     logInfo('[scopekeep] Lightweight deterministic embeddings enabled via env.');
     return;

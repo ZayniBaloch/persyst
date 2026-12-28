@@ -29,7 +29,7 @@ const args = process.argv.slice(2);
 const PORT_ARG = args.find(a => a.startsWith('--port='))?.split('=')[1]
   || (args.indexOf('--port') !== -1 ? args[args.indexOf('--port') + 1] : null);
 const PORT     = parseInt(PORT_ARG || process.env.PORT || '4321', 10);
-const HOST     = process.env.PERSYST_HOST || '127.0.0.1';
+const HOST     = process.env.SCOPEKEEP_HOST || process.env.PERSYST_HOST || '127.0.0.1';
 const BASE_URL = `http://${HOST}:${PORT}`;
 const CONTEXT_ONLY = args.includes('--context');
 

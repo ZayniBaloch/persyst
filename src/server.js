@@ -68,6 +68,8 @@ function getGatewayToken(configuredToken) {
   return generated;
 }
 
+import { getEnv, isEnvEnabled } from './env.js';
+
 function tokenMatches(actual, expected) {
   if (!actual || !expected) return false;
   const actualBuffer = Buffer.from(actual);
@@ -76,7 +78,7 @@ function tokenMatches(actual, expected) {
 }
 
 function getAllowedOrigins() {
-  return new Set((process.env.PERSYST_ALLOWED_ORIGINS || '')
+  return new Set((getEnv('SCOPEKEEP_ALLOWED_ORIGINS', '') || '')
     .split(',')
     .map(origin => origin.trim())
     .filter(Boolean));
@@ -608,7 +610,7 @@ async function handlePostRequest(req, res, payload) {
   // POST /tool — generic MCP tool invocation
   // ----------------------------------------------------------
   if (path === '/tool') {
-    if (process.env.PERSYST_ENABLE_GENERIC_TOOL !== '1') {
+    if (!isEnvEnabled('SCOPEKEEP_ENABLE_GENERIC_TOOL')) {
       res.writeHead(404, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify({ error: 'Generic tool execution is disabled. Use an explicit endpoint or MCP transport.' }));
       return;
@@ -791,7 +793,7 @@ export async function startServer() {
   // Interactive Terminal Banner (only shown when run directly by a user in terminal)
   if (process.stderr.isTTY || process.stdout.isTTY) {
     console.error(`\n[OK] ScopeKeep MCP Server is active and listening (stdio mode)`);
-    console.error(`[OK] Workspace Project: ${process.env.PERSYST_PROJECT || 'shared'}`);
+    console.error(`[OK] Workspace Project: ${getEnv('SCOPEKEEP_PROJECT', 'shared')}`);
     console.error(`[OK] Local HTTP Gateway: http://127.0.0.1:${process.env.PORT || '4321'}`);
     console.error(`[OK] Process ID: ${process.pid} | Press Ctrl+C to stop.\n`);
   }
@@ -836,13 +838,13 @@ export async function startServer() {
   process.on('SIGTERM', shutdown);
 
   setTimeout(async () => {
-    const gatewayEnabled = process.env.PERSYST_HTTP_ENABLED === '1' || process.env.NODE_ENV === 'test';
+    const gatewayEnabled = isEnvEnabled('SCOPEKEEP_HTTP_ENABLED') || process.env.NODE_ENV === 'test';
     if (!gatewayEnabled) {
-      logInfo('[scopekeep] HTTP Gateway disabled. Set PERSYST_HTTP_ENABLED=1 to enable it.');
+      logInfo('[scopekeep] HTTP Gateway disabled. Set SCOPEKEEP_HTTP_ENABLED=1 to enable it.');
       return;
     }
     // Re-indexing is an explicit maintenance operation, never an automatic side effect.
-    if (process.env.PERSYST_REINDEX_ON_START === '1') try {
+    if (isEnvEnabled('SCOPEKEEP_REINDEX_ON_START')) try {
       const { getMemoriesMissingVectors, insertVector } = await import('./database.js');
       const { generateEmbedding } = await import('./embeddings.js');
       const missing = getMemoriesMissingVectors();
@@ -864,21 +866,22 @@ export async function startServer() {
 
     // --- Gateway configuration ---
     const httpPort = parseInt(process.env.PORT || '4321', 10);
-    const httpHost = process.env.PERSYST_HOST || '127.0.0.1';
-    const authDisabledForTests = process.env.NODE_ENV === 'test' && process.env.PERSYST_HTTP_AUTH !== 'enabled';
-    const configuredApiKey = authDisabledForTests ? null : getGatewayToken(process.env.PERSYST_API_KEY || null);
+    const httpHost = getEnv('SCOPEKEEP_HOST', '127.0.0.1');
+    const authDisabledForTests = process.env.NODE_ENV === 'test' && getEnv('SCOPEKEEP_HTTP_AUTH') !== 'enabled';
+    const explicitApiKey = getEnv('SCOPEKEEP_API_KEY', null);
+    const configuredApiKey = authDisabledForTests ? null : getGatewayToken(explicitApiKey);
     const allowedOrigins = getAllowedOrigins();
-    const maxBodyBytes = Math.max(1024, Number(process.env.PERSYST_MAX_BODY_BYTES) || DEFAULT_MAX_BODY_BYTES);
+    const maxBodyBytes = Math.max(1024, Number(getEnv('SCOPEKEEP_MAX_BODY_BYTES')) || DEFAULT_MAX_BODY_BYTES);
 
     if (configuredApiKey) {
       logInfo(`[scopekeep] API key auth enabled — endpoints require Authorization: Bearer <key>`);
     }
     if (httpHost !== '127.0.0.1') {
-      logInfo(`[scopekeep] ⚠️  Gateway bound to ${httpHost} — ensure PERSYST_API_KEY is set for security`);
+      logInfo(`[scopekeep] ⚠️  Gateway bound to ${httpHost} — ensure SCOPEKEEP_API_KEY is set for security`);
     }
 
-    if (httpHost !== '127.0.0.1' && httpHost !== '::1' && !process.env.PERSYST_API_KEY) {
-      console.error('[scopekeep] Refusing non-loopback binding without an explicit PERSYST_API_KEY.');
+    if (httpHost !== '127.0.0.1' && httpHost !== '::1' && !explicitApiKey) {
+      console.error('[scopekeep] Refusing non-loopback binding without an explicit SCOPEKEEP_API_KEY.');
       return;
     }
 
@@ -914,7 +917,7 @@ export async function startServer() {
           if (!tokenMatches(token, configuredApiKey)) {
             res.writeHead(401, { 'Content-Type': 'application/json' });
             res.end(JSON.stringify({
-              error: 'Unauthorized. Set header: Authorization: Bearer <PERSYST_API_KEY>'
+              error: 'Unauthorized. Set header: Authorization: Bearer <SCOPEKEEP_API_KEY>'
             }));
             return;
           }
@@ -977,7 +980,7 @@ export async function startServer() {
 
     httpServer.listen(httpPort, httpHost, () => {
       ownsGateway = true;
-      if (process.env.PERSYST_CAPTURE_ENABLED === '1') startWatcher();
+      if (isEnvEnabled('SCOPEKEEP_CAPTURE_ENABLED')) startWatcher();
       logInfo(`[scopekeep] HTTP Gateway listening on http://${httpHost}:${httpPort} ✓`);
     });
 
@@ -986,10 +989,10 @@ export async function startServer() {
     }, 3600000);
 
     consolidationTimer = setInterval(async () => {
-      if (!ownsGateway || process.env.PERSYST_AUTO_CONSOLIDATE !== '1') return;
+      if (!ownsGateway || !isEnvEnabled('SCOPEKEEP_AUTO_CONSOLIDATE')) return;
       logInfo('[scopekeep] Running scheduled daily memory consolidation sweep...');
       try {
-        const report = await consolidateMemories(process.env.PERSYST_PROJECT || 'shared');
+        const report = await consolidateMemories(getEnv('SCOPEKEEP_PROJECT', 'shared'));
         logInfo(`[scopekeep] Consolidation sweep: consolidated ${report.consolidated_groups} duplicate groups.`);
         if (report.consolidated_groups > 0) {
           memoryEventBus.emit('memories_consolidated', {

@@ -35,7 +35,8 @@ export function getKeysDir() {
  * Resolve the gateway token file path for writing or reading.
  */
 export function getGatewayTokenPath() {
-  if (process.env.PERSYST_TOKEN_FILE) return process.env.PERSYST_TOKEN_FILE;
+  const configured = process.env.SCOPEKEEP_TOKEN_FILE || process.env.PERSYST_TOKEN_FILE;
+  if (configured) return configured;
   const modern = join(getScopeKeepDir(), 'gateway-token');
   const legacy = join(getLegacyPersystDir(), 'gateway-token');
   if (!existsSync(modern) && existsSync(legacy)) {
@@ -51,6 +52,7 @@ export function readGatewayToken() {
   const envToken = process.env.SCOPEKEEP_API_KEY || process.env.PERSYST_API_KEY;
   if (envToken) return envToken;
   const candidates = [
+    process.env.SCOPEKEEP_TOKEN_FILE,
     process.env.PERSYST_TOKEN_FILE,
     join(getScopeKeepDir(), 'gateway-token'),
     join(getLegacyPersystDir(), 'gateway-token')

@@ -128,10 +128,42 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
 The production HTTP gateway is disabled by default. Enable it only when required:
 
 ```bash
-PERSYST_HTTP_ENABLED=1 PERSYST_API_KEY=<strong-random-token> node index.js
+SCOPEKEEP_HTTP_ENABLED=1 SCOPEKEEP_API_KEY=<strong-random-token> node index.js
 ```
 
-Binding beyond loopback requires an explicit API key. The generic `/tool` compatibility endpoint is separately gated by `PERSYST_ENABLE_GENERIC_TOOL=1`.
+Binding beyond loopback requires an explicit API key. The generic `/tool` compatibility endpoint is separately gated by `SCOPEKEEP_ENABLE_GENERIC_TOOL=1`.
+
+## Environment variables & legacy aliases
+
+`ScopeKeep` is the public name. All runtime environment variables prefer the `SCOPEKEEP_*` prefix, while older `PERSYST_*` names remain supported as deprecated aliases so existing setups keep working:
+
+| Canonical (`SCOPEKEEP_*`) | Deprecated alias (`PERSYST_*`) | Purpose |
+| --- | --- | --- |
+| `SCOPEKEEP_DIR` | `PERSYST_DIR` | Base storage directory (default `~/.scopekeep`) |
+| `SCOPEKEEP_WORKSPACE_ROOT` | `PERSYST_WORKSPACE_ROOT`, `PERSYST_PROJECT_ROOT` | Canonical workspace root path |
+| `SCOPEKEEP_WORKSPACE_ID` | `PERSYST_WORKSPACE_ID` | Explicit workspace ID override |
+| `SCOPEKEEP_DB` | `PERSYST_DB` | Explicit project SQLite DB path override |
+| `SCOPEKEEP_SEALED` | `PERSYST_SEALED` | `1` forces sealed mode (project-only); `0` forces shared mode |
+| `SCOPEKEEP_PROJECT` | `PERSYST_PROJECT` | Project namespace merged with `shared` |
+| `SCOPEKEEP_TOOLSET` | `PERSYST_TOOLSET` | `full` (23 tools) or `compact` (5 core + router) |
+| `SCOPEKEEP_SEARCH_MODE` | `PERSYST_SEARCH_MODE` | Default retrieval mode (`hybrid` or `rrf`) |
+| `SCOPEKEEP_AUTO_SUPERSEDE` | `PERSYST_AUTO_SUPERSEDE` | `1` auto-supersedes contradicted same-layer memories |
+| `SCOPEKEEP_HTTP_ENABLED` | `PERSYST_HTTP_ENABLED` | `1` enables optional loopback HTTP/SSE gateway |
+| `SCOPEKEEP_HOST` | `PERSYST_HOST` | HTTP gateway bind host (default `127.0.0.1`) |
+| `SCOPEKEEP_API_KEY` | `PERSYST_API_KEY` | HTTP gateway bearer token |
+| `SCOPEKEEP_TOKEN_FILE` | `PERSYST_TOKEN_FILE` | Custom gateway bearer token file path |
+| `SCOPEKEEP_ALLOWED_ORIGINS` | `PERSYST_ALLOWED_ORIGINS` | Comma-separated CORS allowlist |
+| `SCOPEKEEP_ENABLE_GENERIC_TOOL` | `PERSYST_ENABLE_GENERIC_TOOL` | `1` enables HTTP `POST /tool` endpoint |
+| `SCOPEKEEP_MAX_BODY_BYTES` | `PERSYST_MAX_BODY_BYTES` | Max HTTP gateway payload bytes (default `1048576`) |
+| `SCOPEKEEP_CAPTURE_ENABLED` | `PERSYST_CAPTURE_ENABLED` | `1` enables opt-in passive transcript watcher |
+| `SCOPEKEEP_AUTO_CONSOLIDATE` | `PERSYST_AUTO_CONSOLIDATE` | `1` enables scheduled consolidation proposals |
+| `SCOPEKEEP_ATTEST_QUERY_TEXT` | `PERSYST_ATTEST_QUERY_TEXT` | `1` stores raw query text instead of SHA-256 hash |
+| `SCOPEKEEP_REINDEX_ON_START` | `PERSYST_REINDEX_ON_START` | `1` rebuilds missing vectors on gateway startup |
+| `SCOPEKEEP_UPDATE_RULES` | `PERSYST_UPDATE_RULES` | `1` refreshes rule files after watcher ingestion |
+| `SCOPEKEEP_DEBUG` | `PERSYST_DEBUG` | Enables verbose stderr diagnostics |
+| `SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS` | `PERSYST_LIGHTWEIGHT_EMBEDDINGS` | `1` forces deterministic lightweight embeddings |
+| `SCOPEKEEP_ALLOW_CLOUD_EGRESS` | `PERSYST_ALLOW_CLOUD_EGRESS` | `1` allows optional cloud LLM extraction worker |
+| `SCOPEKEEP_CONFIG_FILE` | `PERSYST_CONFIG_FILE` | Custom watcher config file path |
 
 ## EU product posture
 

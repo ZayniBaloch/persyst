@@ -25,10 +25,11 @@ import { searchHybrid } from './search.js';
 import { searchCache } from './cache.js';
 import { memoryEventBus } from './events.js';
 import { logInfo } from './text-utils.js';
+import { getEnv, isEnvEnabled } from './env.js';
 import chokidar from 'chokidar';
 
 // Config path: ~/.scopekeep/config.json (overridable for tests)
-const CONFIG_FILE = process.env.SCOPEKEEP_CONFIG_FILE || process.env.PERSYST_CONFIG_FILE || join(homedir(), '.scopekeep', 'config.json');
+const CONFIG_FILE = getEnv('SCOPEKEEP_CONFIG_FILE', join(homedir(), '.scopekeep', 'config.json'));
 
 let chokidarWatcher = null;
 const DEDUP_THRESHOLD = 0.80;
@@ -136,7 +137,7 @@ async function processJsonlFile(filePath) {
 
         const facts = extractHeuristic(cleanText);
         for (const fact of facts) {
-          const watcherNs = process.env.PERSYST_PROJECT || 'shared';
+          const watcherNs = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || 'shared';
           if (memoryExists(fact.content, watcherNs)) continue;
 
           const similar = await searchHybrid(fact.content, 1, null, null, watcherNs);
@@ -212,7 +213,7 @@ async function processJsonFile(filePath) {
       if (msg.role === 'user' || msg.role === 'assistant') {
         const facts = extractHeuristic(msg.content);
         for (const fact of facts) {
-          const watcherNs = process.env.PERSYST_PROJECT || 'shared';
+          const watcherNs = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || 'shared';
           if (memoryExists(fact.content, watcherNs)) continue;
 
           const similar = await searchHybrid(fact.content, 1, null, null, watcherNs);
@@ -280,7 +281,7 @@ async function processVscodeVscdb(filePath) {
 
       const facts = extractHeuristic(r.value);
       for (const fact of facts) {
-        const watcherNs = process.env.PERSYST_PROJECT || 'shared';
+        const watcherNs = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || 'shared';
         if (memoryExists(fact.content, watcherNs)) continue;
 
         const similar = await searchHybrid(fact.content, 1, null, null, watcherNs);
@@ -367,17 +368,17 @@ export async function scanDirectories() {
   }
 
   // Auto-consolidate memories if new ones were added to keep prompt context slim
-  if (totalAdded > 0 && process.env.PERSYST_AUTO_CONSOLIDATE === '1') {
+  if (totalAdded > 0 && isEnvEnabled('SCOPEKEEP_AUTO_CONSOLIDATE')) {
     try {
       console.error(`[scopekeep-watcher] Running automatic memory consolidation sweep...`);
       const { consolidateMemories } = await import('./search.js');
-      const report = await consolidateMemories(process.env.PERSYST_PROJECT || 'shared');
+      const report = await consolidateMemories(getEnv('SCOPEKEEP_PROJECT', 'shared'));
       console.error(`[scopekeep-watcher] Auto-consolidation complete: merged ${report.consolidated_groups} duplicate groups.`);
     } catch (e) {
       console.error(`[scopekeep-watcher] Auto-consolidation failed: ${e.message}`);
     }
 
-    if (process.env.PERSYST_UPDATE_RULES === '1') try {
+    if (isEnvEnabled('SCOPEKEEP_UPDATE_RULES')) try {
       console.error(`[scopekeep-watcher] Updating workspace rule files with fresh context...`);
       const { updateWorkspaceRules } = await import('./rules-updater.js');
       await updateWorkspaceRules();
@@ -411,17 +412,17 @@ export async function handleFileChange(filePath) {
     addedCount = await processJsonFile(filePath);
   }
 
-  if (addedCount > 0 && process.env.PERSYST_AUTO_CONSOLIDATE === '1') {
+  if (addedCount > 0 && isEnvEnabled('SCOPEKEEP_AUTO_CONSOLIDATE')) {
     try {
       console.error(`[scopekeep-watcher] Running automatic memory consolidation sweep...`);
       const { consolidateMemories } = await import('./search.js');
-      const report = await consolidateMemories(process.env.PERSYST_PROJECT || 'shared');
+      const report = await consolidateMemories(getEnv('SCOPEKEEP_PROJECT', 'shared'));
       console.error(`[scopekeep-watcher] Auto-consolidation complete: merged ${report.consolidated_groups} duplicate groups.`);
     } catch (e) {
       console.error(`[scopekeep-watcher] Auto-consolidation failed: ${e.message}`);
     }
 
-    if (process.env.PERSYST_UPDATE_RULES === '1') try {
+    if (isEnvEnabled('SCOPEKEEP_UPDATE_RULES')) try {
       console.error(`[scopekeep-watcher] Updating workspace rule files with fresh context...`);
       const { updateWorkspaceRules } = await import('./rules-updater.js');
       await updateWorkspaceRules();
@@ -446,7 +447,7 @@ export async function handleFileChange(filePath) {
  */
 export function startWatcher() {
   if (chokidarWatcher) return;
-  if (process.env.PERSYST_CAPTURE_ENABLED !== '1') {
+  if (!isEnvEnabled('SCOPEKEEP_CAPTURE_ENABLED')) {
     logInfo('[scopekeep-watcher] Capture is disabled; watcher was not started.');
     return;
   }

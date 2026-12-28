@@ -121,7 +121,7 @@ export async function updateWorkspaceRules(projectPath = process.cwd()) {
   // Retrieve compact active context (700-token cap keeps per-turn system prompt lean)
   const query = 'project conventions architecture preferences rules stack decisions';
   const maxTokens = 700;
-  const project = process.env.PERSYST_PROJECT || projectPath.replace(/\\/g, '/').split('/').pop();
+  const project = process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || projectPath.replace(/\\/g, '/').split('/').pop();
   
   // Perform automatic repository baseline ingestion (skip during unit tests to avoid side-effects)
   if (process.env.NODE_ENV !== 'test') {

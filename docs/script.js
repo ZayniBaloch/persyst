@@ -65,39 +65,40 @@
   if (out) {
     const OUTPUTS = {
       init: [
-        ['', '$ node index.js init --mcp=claude-desktop', 'c-blue'],
-        ['420', '\u2713 Workspace boundary locked to canonical repo hash', 'c-green'],
+        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop', 'c-blue'],
+        ['420', '\u2713 Mode: shared (global preferences + isolated project memory; add --sealed per repo)', 'c-green'],
         ['240', '\u2713 Encrypted SQLite DB ready at ~/.scopekeep/workspaces/ws_e2c760\u2026', 'c-green'],
         ['240', '\u2713 Ed25519 evidence keypair generated (mode 0600)', 'c-green'],
-        ['240', '\u2713 Claude Desktop config written (stdio, zero open ports)', 'c-green'],
+        ['240', '\u2713 Claude Desktop config written (pinned @zainbaluch/scopekeep@3.0.0-alpha.3, zero open ports)', 'c-green'],
         ['360', '', ''],
         ['0', 'Ready. Quit & reopen your client — it auto-spawns ScopeKeep on demand.', 'c-orange']
       ],
       save: [
         ['', '// auto-saved via MCP stdio: save_conversation_insights', 'c-dim'],
         ['320', '{', 'c-pink'],
-        ['70', '  "insights": ["Decision: Frontend migrated from Vue 3 to React 19"],', 'c-pink'],
+        ['70', '  "insights": ["Decision: Frontend migrated from Vue 3 to React 19", "Preference: Always run tests before commit"],', 'c-pink'],
         ['70', '  "auto_supersede": true', 'c-pink'],
         ['160', '}', 'c-pink'],
         ['300', '', ''],
-        ['0', '\u2713 Contradiction detected against #12 (Vue 3) \u00b7 closed valid_until on #12', 'c-orange'],
-        ['160', '\u2713 Memory #41 active \u00b7 384-dim MiniLM vector indexed \u00b7 secrets redacted', 'c-green']
+        ['0', '\u2713 Contradiction detected against project:12 (Vue 3) \u00b7 closed valid_until on project:12', 'c-orange'],
+        ['160', '\u2713 Saved project:41 + global:3 \u00b7 384-dim embeddings indexed \u00b7 secrets redacted', 'c-green']
       ],
       search: [
         ['', '// tool call: search_memories("frontend framework and rate limits")', 'c-dim'],
-        ['380', '#41  Decision: Frontend migrated to React 19             RRF 0.94', ''],
-        ['110', '#19  Config: getUserById rate-limited to 60 req/min      RRF 0.88', ''],
-        ['110', '     (Archived #12 Vue 3 excluded automatically; preserved in history)', 'c-dim'],
+        ['380', '[project] #41  Decision: Frontend migrated to React 19       RRF 0.94', ''],
+        ['110', '[project] #19  Config: getUserById rate-limited to 60/min    RRF 0.88', ''],
+        ['110', '[global]  #3   Preference: Always run tests before commit    RRF 0.72', ''],
         ['320', '', ''],
-        ['0', '\u2713 Attestation a-9f3e\u2026 signed (Ed25519) \u00b7 SHA-256 chain head verified', 'c-green']
+        ['0', '\u2713 Attestation a-9f3e\u2026 signed (Ed25519) \u00b7 mode: shared \u00b7 SHA-256 chain verified', 'c-green']
       ],
       status: [
-        ['', '$ node index.js status', 'c-blue'],
+        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status', 'c-blue'],
         ['320', 'ScopeKeep 3.0.0-alpha.3', ''],
+        ['120', 'Mode:         shared (default (shared))', 'c-green'],
         ['120', 'Workspace ID: ws_e2c760b2deaedbf0eb51', ''],
         ['120', 'Database:     ~/.scopekeep/workspaces/ws_e2c760b2deaedbf0eb51/scopekeep.db', ''],
-        ['120', 'Encryption:   enabled (keyfile, AES-256 SQLCipher)', 'c-green'],
-        ['120', 'Memories:     41 active, 6 archived (superseded)', 'c-green'],
+        ['120', 'Global DB:    ~/.scopekeep/global/scopekeep-global.db (3 active, 0 archived)', 'c-green'],
+        ['120', 'Embeddings:   lightweight (default; opt in: npm install @huggingface/transformers)', ''],
         ['120', 'HTTP gateway: off (stdio on-demand mode)', 'c-orange']
       ],
       verify: [
@@ -155,75 +156,61 @@
     const SNIPPETS = {
       'claude-desktop': {
         label: 'CLAUDE DESKTOP (STDIO)',
-        unix: `# 1. Clone and install (Node.js >= 20.19 LTS)
-git clone https://github.com/ZayniBaloch/persyst.git && cd persyst
-npm install
+        unix: `# Inside your project folder (Node.js >= 20.19 LTS):
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
-# 2. Wire up Claude Desktop automatically
-node index.js init --mcp=claude-desktop
+# Optional: opt a client/confidential repo into sealed mode:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop --sealed`,
+        win: `# Inside your project folder (PowerShell, Node.js 20/22 LTS):
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
-# 3. Verify health, then fully quit & reopen Claude Desktop
-node index.js doctor && node index.js status`,
-        win: `# 1. Clone and install in PowerShell (Node.js 20/22 LTS)
-git clone https://github.com/ZayniBaloch/persyst.git; cd persyst
-npm install
-
-# 2. Wire up Claude Desktop automatically
-node index.js init --mcp=claude-desktop
-
-# 3. Verify health, then fully quit & reopen Claude Desktop
-node index.js doctor; node index.js status`,
-        noteUnix: 'Writes <code>~/.config/Claude/claude_desktop_config.json</code> (Linux) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS). Claude auto-spawns ScopeKeep over stdio when opened.',
-        noteWin: 'Writes <code>%APPDATA%\\Claude\\claude_desktop_config.json</code> with normalized forward-slash paths. Quit Claude completely from the system tray and reopen.'
+# Optional: opt a client/confidential repo into sealed mode:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop --sealed`,
+        noteUnix: 'Writes <code>~/.config/Claude/claude_desktop_config.json</code> (Linux) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS). Claude auto-spawns pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> over stdio when opened.',
+        noteWin: 'Writes <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>. Quit Claude completely from the system tray and reopen.'
       },
       vscode: {
         label: 'VS CODE (.vscode/mcp.json)',
         unix: `# Inside your project folder:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
-# Or from a local source checkout:
-node index.js init --mcp=vscode
-
-# Check health & start via Command Palette -> "MCP: List Servers"
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+# Optional: opt into sealed mode (project-only, no global layer):
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed`,
         win: `# Inside your project folder (PowerShell):
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
-# Or from a local source checkout:
-node index.js init --mcp=vscode
-
-# Check health & start via Command Palette -> "MCP: List Servers"
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
-        noteUnix: 'Creates a portable <code>.vscode/mcp.json</code> bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
-        noteWin: 'Creates a portable <code>.vscode\\mcp.json</code> bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
+# Optional: opt into sealed mode (project-only, no global layer):
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed`,
+        noteUnix: 'Creates a portable <code>.vscode/mcp.json</code> pinned to <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> and bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
+        noteWin: 'Creates a portable <code>.vscode\\mcp.json</code> pinned to <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> and bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
       },
       cursor: {
         label: 'CURSOR (~/.cursor/mcp.json)',
         unix: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
-node index.js init --mcp=cursor
-
-# Verify workspace database & encryption
-node index.js status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cursor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
         win: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
-node index.js init --mcp=cursor
-
-# Verify workspace database & encryption
-node index.js status`,
-        noteUnix: 'Registers ScopeKeep in <code>~/.cursor/mcp.json</code> and creates <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>.',
-        noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cursor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
+        noteUnix: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> in <code>~/.cursor/mcp.json</code> and creates <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>.',
+        noteWin: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
       },
       antigravity: {
         label: 'ANTIGRAVITY / GEMINI',
         unix: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
-node index.js init --mcp=gemini
-
-# Verify health and active memory count
-node index.js doctor && node index.js status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor && npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
         win: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
-node index.js init --mcp=gemini
-
-# Verify health and active memory count
-node index.js doctor; node index.js status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor; npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
         noteUnix: 'Writes <code>~/.gemini/config/mcp_config.json</code> and injects live context into <code>.agents/AGENTS.md</code>. Spawns on-demand over stdio.',
         noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\config\\mcp_config.json</code> and injects live context into <code>.agents\\AGENTS.md</code>.'
       },
@@ -253,25 +240,21 @@ EOF`,
   }
 }
 '@ | Set-Content opencode.json`,
-        noteUnix: 'OpenCode launches ScopeKeep as a local stdio process on startup and closes it automatically when you exit OpenCode.',
+        noteUnix: 'OpenCode launches pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> as a local stdio process on startup and closes it automatically when you exit OpenCode.',
         noteWin: 'For a local source checkout, replace <code>["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]</code> with <code>["node", "C:/path/to/persyst/index.js"]</code>.'
       },
       'claude-code': {
         label: 'CLAUDE CODE (~/.claude.json)',
-        unix: `# Register MCP server in ~/.claude.json + install hooks
-node index.js init --mcp=claude-code
-node index.js setup
-
-# Check health
-node index.js doctor`,
-        win: `# Register MCP server in %USERPROFILE%\\.claude.json
-node index.js init --mcp=claude-code
-node index.js setup
-
-# Check health
-node index.js doctor`,
-        noteUnix: 'Registers ScopeKeep in <code>~/.claude.json</code> and installs optional session hooks via <code>setup</code>.',
-        noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.claude.json</code>. Always run <code>npm install</code> natively on Windows (never copy Linux <code>node_modules</code>).'
+        unix: `# Register MCP server in ~/.claude.json + install SessionStart compaction hooks
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Register MCP server in %USERPROFILE%\\.claude.json + install hooks
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Registers ScopeKeep in <code>~/.claude.json</code> and installs Claude Code hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>setup</code>.',
+        noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.claude.json</code> and installs hooks via <code>setup</code>.'
       }
     };
 

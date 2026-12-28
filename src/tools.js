@@ -65,6 +65,7 @@ import { searchCache } from './cache.js';
 import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
 import { SAVE_REMINDER } from './server-instructions.js';
+import { isEnvEnabled } from './env.js';
 import {
   applyProjectOverGlobalPrecedence,
   assertGlobalAllowed,
@@ -287,8 +288,7 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
     let contradictions = [];
     const autoMode = Boolean(
       auto_supersede ||
-      process.env.SCOPEKEEP_AUTO_SUPERSEDE === '1' ||
-      process.env.PERSYST_AUTO_SUPERSEDE === '1'
+      isEnvEnabled('SCOPEKEEP_AUTO_SUPERSEDE')
     );
     try {
       const similarHits = targetScope === 'global'
@@ -1176,7 +1176,7 @@ export function registerTools(server, options = {}) {
             source_type: 'git',
             source_id: commit.hash,
             confidence: 0.8
-          }, process.env.PERSYST_PROJECT || 'shared');
+          }, process.env.SCOPEKEEP_PROJECT || process.env.PERSYST_PROJECT || 'shared');
 
           const embedding = await generateEmbedding(commit.fullText);
           insertVector(id, embedding);

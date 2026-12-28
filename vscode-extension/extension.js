@@ -3,6 +3,8 @@ const crypto = require("crypto");
 const http = require("http");
 const { spawn } = require("child_process");
 
+const DEFAULT_PACKAGE_SPEC = "@zainbaluch/scopekeep@alpha";
+
 let serviceProcess = null;
 let serviceState = null;
 let reviewPanel = null;
@@ -79,7 +81,7 @@ async function startService() {
 
   const config = vscode.workspace.getConfiguration("scopekeep");
   const port = config.get("port", 43219);
-  const packageSpec = config.get("package", "@zainbaluch/scopekeep@alpha");
+  const packageSpec = config.get("package", DEFAULT_PACKAGE_SPEC);
   const token = crypto.randomBytes(32).toString("hex");
   const command = process.platform === "win32" ? "npx.cmd" : "npx";
 
@@ -91,10 +93,10 @@ async function startService() {
     env: {
       ...process.env,
       SCOPEKEEP_WORKSPACE_ROOT: root,
-      PERSYST_PROJECT: vscode.workspace.name || "shared",
-      PERSYST_HTTP_ENABLED: "1",
-      PERSYST_ENABLE_GENERIC_TOOL: "1",
-      PERSYST_API_KEY: token,
+      SCOPEKEEP_PROJECT: vscode.workspace.name || "shared",
+      SCOPEKEEP_HTTP_ENABLED: "1",
+      SCOPEKEEP_ENABLE_GENERIC_TOOL: "1",
+      SCOPEKEEP_API_KEY: token,
       PORT: String(port),
     },
   });
@@ -280,4 +282,4 @@ function activate(context) {
 
 function deactivate() { stopService(); }
 
-module.exports = { activate, deactivate, htmlEscape };
+module.exports = { activate, deactivate, htmlEscape, DEFAULT_PACKAGE_SPEC };

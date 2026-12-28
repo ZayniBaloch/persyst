@@ -5,6 +5,8 @@
  * between modules.
  */
 
+import { getEnv } from './env.js';
+
 /**
  * Compute Jaccard similarity between two text strings.
  * Uses word-level tokenization for efficiency.
@@ -41,11 +43,15 @@ export function jaccardDistance(a, b) {
 }
 
 /**
- * Log informational messages to stderr only when PERSYST_DEBUG or DEBUG is enabled.
+ * Log informational messages to stderr only when SCOPEKEEP_DEBUG, PERSYST_DEBUG, or DEBUG is enabled.
  * Prevents MCP hosts (Cursor, Antigravity, VS Code) from treating startup info logs as MCP errors.
  */
 export function logInfo(...args) {
-  if (process.env.PERSYST_DEBUG || process.env.DEBUG) {
+  const configured = getEnv('SCOPEKEEP_DEBUG');
+  const enabled = configured !== undefined
+    ? configured !== '0' && configured.toLowerCase() !== 'false'
+    : Boolean(process.env.DEBUG);
+  if (enabled) {
     console.error(...args);
   }
 }

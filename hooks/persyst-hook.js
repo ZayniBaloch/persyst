@@ -34,8 +34,6 @@
  *   { "hooks": { "SessionStart": [...], "UserPromptSubmit": [...], "Stop": [...] } }
  */
 
-import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { fileURLToPath } from 'url';
 import { dirname, resolve, join } from 'path';
 import { spawn } from 'child_process';
@@ -173,8 +171,132 @@ function callToolViaHttp(toolName, args, timeoutMs = 150) {
 }
 
 /**
- * Connect to the ScopeKeep MCP server as a client.
- * Uses StdioClientTransport to spawn and communicate with the server.
+ * Minimal zero-dependency MCP stdio JSON-RPC 2.0 client.
+ * Kept dependency-free so ~/.scopekeep/hooks/persyst-hook.js runs standalone
+ * outside the npm package directory without node_modules resolution.
+ */
+function createStdioMcpClient({ command, args, env, timeoutMs = CONNECTION_TIMEOUT }) {
+  const child = spawn(command, args, {
+    env,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe']
+  });
+
+  let nextId = 0;
+  let buffer = '';
+  let closed = false;
+  let stderrTail = '';
+  const pending = new Map();
+
+  const rejectAll = (err) => {
+    for (const { reject, timer } of pending.values()) {
+      clearTimeout(timer);
+      reject(err);
+    }
+    pending.clear();
+  };
+
+  child.stdout.on('data', (chunk) => {
+    buffer += chunk.toString('utf8');
+    let newlineIdx;
+    while ((newlineIdx = buffer.indexOf('\n')) >= 0) {
+      const line = buffer.slice(0, newlineIdx).trim();
+      buffer = buffer.slice(newlineIdx + 1);
+      if (!line) continue;
+      let msg;
+      try {
+        msg = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (msg && msg.id !== undefined && pending.has(msg.id)) {
+        const entry = pending.get(msg.id);
+        pending.delete(msg.id);
+        clearTimeout(entry.timer);
+        if (msg.error) {
+          entry.reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        } else {
+          entry.resolve(msg.result);
+        }
+      }
+    }
+  });
+
+  child.stderr.on('data', (chunk) => {
+    stderrTail = (stderrTail + chunk.toString('utf8')).slice(-2000);
+  });
+
+  child.on('error', (err) => {
+    closed = true;
+    rejectAll(err);
+  });
+
+  child.on('exit', (code, signal) => {
+    closed = true;
+    rejectAll(new Error(`ScopeKeep MCP process exited early (code=${code}, signal=${signal})${stderrTail ? `: ${stderrTail.trim()}` : ''}`));
+  });
+
+  function sendRequest(method, params) {
+    if (closed || !child.stdin.writable) {
+      return Promise.reject(new Error('ScopeKeep MCP stdio connection is closed'));
+    }
+    const id = ++nextId;
+    return new Promise((resolveReq, rejectReq) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        rejectReq(new Error(`ScopeKeep MCP timeout waiting for ${method}`));
+      }, timeoutMs);
+      pending.set(id, { resolve: resolveReq, reject: rejectReq, timer });
+      child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id, method, params })}\n`);
+    });
+  }
+
+  function sendNotification(method, params) {
+    if (!closed && child.stdin.writable) {
+      const payload = params !== undefined
+        ? { jsonrpc: '2.0', method, params }
+        : { jsonrpc: '2.0', method };
+      child.stdin.write(`${JSON.stringify(payload)}\n`);
+    }
+  }
+
+  async function initialize() {
+    await sendRequest('initialize', {
+      protocolVersion: '2024-11-05',
+      capabilities: {},
+      clientInfo: { name: 'scopekeep-hook', version: '1.0.0' }
+    });
+    sendNotification('notifications/initialized');
+  }
+
+  async function callTool({ name, arguments: toolArgs }) {
+    return sendRequest('tools/call', { name, arguments: toolArgs || {} });
+  }
+
+  async function close() {
+    if (closed) return;
+    closed = true;
+    rejectAll(new Error('Client closed'));
+    try { child.stdin.end(); } catch (_) {}
+    await new Promise((done) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        done();
+      };
+      child.once('close', finish);
+      child.once('exit', finish);
+      try { child.kill(); } catch (_) {}
+      setTimeout(finish, 300);
+    });
+  }
+
+  return { initialize, callTool, close };
+}
+
+/**
+ * Connect to the ScopeKeep MCP server as a client over stdio JSON-RPC.
  */
 async function connectToScopeKeep(cwd) {
   // Resolve the path to ScopeKeep's index.js
@@ -183,32 +305,37 @@ async function connectToScopeKeep(cwd) {
     persystPath = resolve(__dirname, '..', 'index.js');
   }
 
+  let packageSpec = '{{PERSYST_PACKAGE_SPEC}}';
+  if (packageSpec.startsWith('{{')) {
+    packageSpec = '@zainbaluch/scopekeep@alpha';
+  }
+
   const workspaceRoot = cwd || process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.cwd();
   const childEnv = {
     ...process.env,
     SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot
   };
 
-  const transport = new StdioClientTransport({
-    command: 'node',
-    args: [persystPath],
-    env: childEnv
+  const hasLocalEntry = existsSync(persystPath);
+  const command = hasLocalEntry
+    ? process.execPath
+    : (process.platform === 'win32' ? 'npx.cmd' : 'npx');
+  const args = hasLocalEntry ? [persystPath] : ['-y', packageSpec];
+
+  const client = createStdioMcpClient({
+    command,
+    args,
+    env: childEnv,
+    timeoutMs: CONNECTION_TIMEOUT
   });
 
-  const client = new Client({
-    name: 'scopekeep-hook',
-    version: '1.0.0'
-  });
-
-  // Connect with a timeout
-  await Promise.race([
-    client.connect(transport),
-    new Promise((_, reject) =>
-      setTimeout(() => reject(new Error('ScopeKeep connection timeout')), CONNECTION_TIMEOUT)
-    )
-  ]);
-
-  return client;
+  try {
+    await client.initialize();
+    return client;
+  } catch (err) {
+    await client.close();
+    throw err;
+  }
 }
 
 /**
@@ -301,8 +428,9 @@ function spawnWorker() {
       workerPath = resolve(__dirname, '..', 'bin', 'extract-worker.js');
     }
 
-    const child = spawn('node', [workerPath], {
+    const child = spawn(process.execPath, [workerPath], {
       detached: true,
+      windowsHide: true,
       stdio: 'ignore',
       env: { ...process.env }
     });

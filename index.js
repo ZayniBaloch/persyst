@@ -145,7 +145,8 @@ if (subcommand === 'daemon') {
   await import('./bin/monitor.js');
 } else if (subcommand === 'setup') {
   // Delegate to the setup CLI
-  await import('./bin/setup.js');
+  const { runSetup } = await import('./bin/setup.js');
+  runSetup();
 } else if (subcommand === 'aider') {
   // Shift 'aider' from process.argv so aider.js gets the correct arguments
   process.argv.splice(2, 1);

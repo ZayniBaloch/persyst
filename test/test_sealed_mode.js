@@ -9,6 +9,43 @@ import test from 'node:test';
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const INDEX_JS = join(REPO, 'index.js');
 const HOOK_JS = join(REPO, 'hooks', 'persyst-hook.js');
+const TEMP_RM_OPTS = { recursive: true, force: true, maxRetries: 10, retryDelay: 100 };
+
+function removeTempDir(dir) {
+  rmSync(dir, TEMP_RM_OPTS);
+}
+
+// proc.kill() returns before the child exits. On Windows the SQLite file
+// stays locked until that exit, so rmSync must wait (and retry).
+function stopChild(proc) {
+  return new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    let forceTimer;
+    let giveUp;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(forceTimer);
+      clearTimeout(giveUp);
+      resolve();
+    };
+    proc.once('exit', finish);
+    if (proc.exitCode !== null || proc.signalCode !== null) {
+      finish();
+      return;
+    }
+    forceTimer = setTimeout(() => {
+      try { proc.kill('SIGKILL'); } catch (_) {}
+    }, 1500);
+    giveUp = setTimeout(finish, 4000);
+    try { proc.stdin.end(); } catch (_) {}
+    try { proc.kill('SIGTERM'); } catch (_) { finish(); }
+  });
+}
 
 function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
   const proc = spawn(process.execPath, [INDEX_JS], {
@@ -48,6 +85,10 @@ function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
       } catch (_) {}
     }
   });
+  proc.on('error', () => {});
+  proc.stdin.on('error', () => {});
+  proc.stdout.on('error', () => {});
+  proc.stderr.on('error', () => {});
   proc.stderr.on('data', chunk => { stderr += chunk; });
 
   const send = (method, params) => new Promise((resolve, reject) => {
@@ -79,7 +120,7 @@ function startMcpSession(workspaceDir, homeDir, extraEnv = {}) {
   }
 
   function close() {
-    proc.kill();
+    return stopChild(proc);
   }
 
   return { init, callTool, close };
@@ -199,7 +240,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     // Global DB and key file MUST NOT exist on disk after all sealed operations!
     assert.equal(existsSync(globalDbPath), false, 'sealed process must never create global DB file');
     assert.equal(existsSync(globalKeyPath), false, 'sealed process must never create global key file');
-    sessEnvSealed.close();
+    await sessEnvSealed.close();
 
     // 2. Now seed a global preference from a shared repo
     sessShared = startMcpSession(sharedRepo, homeDir);
@@ -210,7 +251,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     });
     assert.equal(globalSeed.success, true);
     assert.equal(existsSync(globalDbPath), true);
-    sessShared.close();
+    await sessShared.close();
 
     // 3. Sealed via committed .scopekeep.json cannot read the existing global preference or global ref
     writeFileSync(join(sealedConfigRepo, '.scopekeep.json'), JSON.stringify({ sealed: true }, null, 2) + '\n');
@@ -229,7 +270,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
 
     const sealedGetGlobalRef = await sessRepoConfigSealed.callTool('get_memory', { ref: globalSeed.ref });
     assert.match(sealedGetGlobalRef.error, /sealed mode/i);
-    sessRepoConfigSealed.close();
+    await sessRepoConfigSealed.close();
 
     // 4. init --sealed --dry-run writes nothing; init --sealed --commit-config writes both files
     const cliEnv = {
@@ -299,7 +340,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     await sessInitSealed.callTool('add_memory', {
       content: 'Decision: SealedInitMarker4412 only use internal VPC endpoints'
     });
-    sessInitSealed.close();
+    await sessInitSealed.close();
 
     const hookSealed = spawnSync(process.execPath, [HOOK_JS], {
       cwd: sealedInitRepo,
@@ -319,10 +360,10 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     assert.match(injected, /SealedInitMarker4412/);
     assert.doesNotMatch(injected, /GlobalUserMarker8821/, 'sealed hook must never inject global preferences');
   } finally {
-    sessEnvSealed.close();
-    if (sessShared) sessShared.close();
-    if (sessRepoConfigSealed) sessRepoConfigSealed.close();
-    if (sessInitSealed) sessInitSealed.close();
-    rmSync(base, { recursive: true, force: true });
+    await sessEnvSealed.close();
+    if (sessShared) await sessShared.close();
+    if (sessRepoConfigSealed) await sessRepoConfigSealed.close();
+    if (sessInitSealed) await sessInitSealed.close();
+    removeTempDir(base);
   }
 });

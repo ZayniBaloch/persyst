@@ -94,19 +94,34 @@ function readGatewayToken() {
  * Read the full JSON payload from stdin.
  * Claude Code sends the hook context as a single JSON object.
  */
-function readStdin() {
+function readStdin(timeoutMs = 2000) {
   return new Promise((resolve, reject) => {
     let data = '';
+    let settled = false;
+    const finish = (fn, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      fn(value);
+    };
+    const timer = setTimeout(() => {
+      finish(resolve, {});
+    }, timeoutMs);
     process.stdin.setEncoding('utf8');
     process.stdin.on('data', chunk => { data += chunk; });
     process.stdin.on('end', () => {
+      const trimmed = String(data || '').trim();
+      if (!trimmed) {
+        finish(resolve, {});
+        return;
+      }
       try {
-        resolve(JSON.parse(data));
+        finish(resolve, JSON.parse(trimmed));
       } catch (e) {
-        reject(new Error(`Failed to parse stdin JSON: ${e.message}`));
+        finish(reject, new Error(`Failed to parse stdin JSON: ${e.message}`));
       }
     });
-    process.stdin.on('error', reject);
+    process.stdin.on('error', (err) => finish(reject, err));
   });
 }
 

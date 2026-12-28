@@ -138,61 +138,68 @@ if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand)) {
   process.exit(2);
 }
 
-if (subcommand === 'daemon') {
-  await import('./bin/daemon.js');
-} else if (subcommand === 'monitor') {
-  process.argv.splice(2, 1);
-  await import('./bin/monitor.js');
-} else if (subcommand === 'setup') {
-  // Delegate to the setup CLI
-  const { runSetup } = await import('./bin/setup.js');
-  runSetup();
-} else if (subcommand === 'aider') {
-  // Shift 'aider' from process.argv so aider.js gets the correct arguments
-  process.argv.splice(2, 1);
-  await import('./bin/aider.js');
-} else if (subcommand === 'init') {
-  // Delegate to the rules init CLI
-  const { run } = await import('./bin/init.js');
-  await run();
-} else if (subcommand === 'ingest') {
-  // Shift 'ingest' from process.argv so ingest.js gets the correct arguments
-  process.argv.splice(2, 1);
-  await import('./bin/ingest.js');
-} else if (subcommand === 'extract') {
-  // Shift 'extract' from process.argv so extract.js gets the correct arguments
-  process.argv.splice(2, 1);
-  await import('./bin/extract.js');
-} else if (subcommand === 'worker') {
-  // Run the background extraction worker directly
-  const { runWorker } = await import('./bin/extract-worker.js');
-  await runWorker();
-} else if (subcommand === 'export') {
-  // Export memories to a JSONL file
-  process.argv.splice(2, 1);
-  await import('./bin/export.js');
-} else if (subcommand === 'import') {
-  // Import memories from a JSONL file
-  process.argv.splice(2, 1);
-  await import('./bin/import.js');
-} else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace' || subcommand === 'purge-global') {
-  const { runPrivacyCommand } = await import('./bin/privacy.js');
-  await runPrivacyCommand(subcommand);
-} else if (subcommand === 'doctor' || subcommand === 'status') {
-  const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
-  if (subcommand === 'doctor') runDoctor();
-  else runStatus();
-} else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
-  const { runSavings } = await import('./bin/savings.js');
-  await runSavings(process.argv.slice(3));
-} else if (subcommand === 'uninstall') {
-  const { runUninstall } = await import('./bin/uninstall.js');
-  runUninstall();
-} else {
-  // Default: start the MCP server
-  const { startServer } = await import('./src/server.js');
-  await startServer().catch(err => {
-    console.error('[ERROR] ScopeKeep failed to start:', err.message);
-    process.exit(1);
-  });
+try {
+  if (subcommand === 'daemon') {
+    await import('./bin/daemon.js');
+  } else if (subcommand === 'monitor') {
+    process.argv.splice(2, 1);
+    await import('./bin/monitor.js');
+  } else if (subcommand === 'setup') {
+    // Delegate to the setup CLI
+    const { runSetup } = await import('./bin/setup.js');
+    runSetup();
+  } else if (subcommand === 'aider') {
+    // Shift 'aider' from process.argv so aider.js gets the correct arguments
+    process.argv.splice(2, 1);
+    await import('./bin/aider.js');
+  } else if (subcommand === 'init') {
+    // Delegate to the rules init CLI
+    const { run } = await import('./bin/init.js');
+    await run();
+  } else if (subcommand === 'ingest') {
+    // Shift 'ingest' from process.argv so ingest.js gets the correct arguments
+    process.argv.splice(2, 1);
+    await import('./bin/ingest.js');
+  } else if (subcommand === 'extract') {
+    // Shift 'extract' from process.argv so extract.js gets the correct arguments
+    process.argv.splice(2, 1);
+    await import('./bin/extract.js');
+  } else if (subcommand === 'worker') {
+    // Run the background extraction worker directly
+    const { runWorker } = await import('./bin/extract-worker.js');
+    await runWorker();
+  } else if (subcommand === 'export') {
+    // Export memories to a JSONL file
+    process.argv.splice(2, 1);
+    await import('./bin/export.js');
+  } else if (subcommand === 'import') {
+    // Import memories from a JSONL file
+    process.argv.splice(2, 1);
+    await import('./bin/import.js');
+  } else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace' || subcommand === 'purge-global') {
+    const { runPrivacyCommand } = await import('./bin/privacy.js');
+    await runPrivacyCommand(subcommand);
+  } else if (subcommand === 'doctor' || subcommand === 'status') {
+    const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
+    if (subcommand === 'doctor') runDoctor();
+    else runStatus();
+  } else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
+    const { runSavings } = await import('./bin/savings.js');
+    await runSavings(process.argv.slice(3));
+  } else if (subcommand === 'uninstall') {
+    const { runUninstall } = await import('./bin/uninstall.js');
+    runUninstall();
+  } else {
+    // Default: start the MCP server
+    const { startServer } = await import('./src/server.js');
+    await startServer().catch(async err => {
+      const { formatCliDatabaseError } = await import('./src/sqlite-compat.js');
+      console.error('[ERROR] ScopeKeep failed to start:', formatCliDatabaseError(err));
+      process.exit(1);
+    });
+  }
+} catch (err) {
+  const { formatCliDatabaseError } = await import('./src/sqlite-compat.js');
+  console.error(formatCliDatabaseError(err));
+  process.exit(1);
 }

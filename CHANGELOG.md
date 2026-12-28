@@ -5,6 +5,15 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **CLI/SQLite startup hardening**:
+  - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.
+  - Native addon ABI mismatches (for example Node.js 26 with a Node 22 prebuild) produce a clean diagnostic that recommends Node.js 20/22/24 LTS or `npm rebuild better-sqlite3-multiple-ciphers`, instead of an uncaught stack trace and `rm -rf ~/.npm/_npx`.
+  - `doctor` reports native SQLite status and continues remaining checks when an encrypted database cannot be opened.
+  - Production workspace paths containing the substring `test` no longer force an in-memory database.
+- **Search and hook edge cases**:
+  - FTS5 queries now quote tokens, ignore empty/whitespace input, tolerate punctuation/boolean operators, and cap very long queries.
+  - History LIKE fallbacks escape `%`/`_` wildcards.
+  - Claude Code hook handles empty/malformed stdin and missing events without throwing.
 - **Default mode changed to shared two-layer memory with opt-in sealed mode per repo (#28)**:
   - Workspaces now default to **shared mode**: a physically separate encrypted global user database (`~/.scopekeep/global/scopekeep-global.db`, key `~/.scopekeep/global/scopekeep.key`, `workspace_id = "global"`) stores cross-repo user preferences (`scope: "global"`), while repo-specific memories (`scope: "project"`) remain isolated in their existing per-workspace databases.
   - Existing installs upgrade safely without rewriting project databases (the global DB starts empty and is created lazily on first global write).

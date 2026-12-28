@@ -9,34 +9,94 @@
  */
 
 import { createRequire } from 'module';
+import { existsSync, readFileSync, statSync } from 'fs';
 
 const require = createRequire(import.meta.url);
 
 const ABI_ERROR_PATTERN =
-  /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|MODULE_NOT_FOUND|was compiled against a different Node\.js version|Could not locate the bindings file|better_sqlite3\.node|better-sqlite3-multiple-ciphers|wrong ELF class|Exec format error|cannot open shared object/i;
+  /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|ERR_SQLITE_ABI_MISMATCH|MODULE_NOT_FOUND|was compiled against a different Node\.js version|Could not locate the bindings file|better_sqlite3\.node|better-sqlite3-multiple-ciphers|wrong ELF class|Exec format error|cannot open shared object/i;
 
 export function isNativeAddonAbiError(err) {
   if (!err) return false;
-  if (err.code === 'ERR_DLOPEN_FAILED' || err.code === 'MODULE_NOT_FOUND') return true;
+  if (err.code === 'ERR_DLOPEN_FAILED' || err.code === 'MODULE_NOT_FOUND' || err.code === 'ERR_SQLITE_ABI_MISMATCH') return true;
   const msg = String(err.message || err);
-  return ABI_ERROR_PATTERN.test(msg);
+  if (ABI_ERROR_PATTERN.test(msg)) return true;
+  return Boolean(err.cause && err.cause !== err && isNativeAddonAbiError(err.cause));
+}
+
+export function nativeAddonRecoveryHint() {
+  return [
+    'This usually means better-sqlite3-multiple-ciphers was installed for a different Node.js ABI.',
+    'Recommended fix: run ScopeKeep with Node.js 20, 22, or 24 LTS, or rebuild the native addon for the current Node.js:',
+    '  npm rebuild better-sqlite3-multiple-ciphers',
+    '  npm rebuild better-sqlite3-multiple-ciphers --build-from-source',
+    'If you launched via npx, re-run with Node.js 22 or 24 LTS so a matching prebuild can be installed.',
+    'Clearing the npx cache is unnecessary unless a previous install is actually corrupted.'
+  ].join('\n');
 }
 
 export function formatNativeAddonError(err, reason = '') {
   const details = reason ? `${reason} ` : '';
-  const npxFix = process.platform === 'win32'
-    ? 'Remove-Item -Recurse -Force "$env:LOCALAPPDATA\\npm-cache\\_npx"'
-    : 'rm -rf ~/.npm/_npx';
+  const original = err?.cause?.message || err?.message || err;
   const msg = [
     `[scopekeep] Native SQLite addon failed to load for Node.js ${process.version} (NODE_MODULE_VERSION ${process.versions.modules}).`,
-    `${details}Original error: ${err?.message || err}`,
-    `Fix for npx users: clear the stale npx cache (${npxFix}) and re-run.`,
-    'Fix for local installs: run `npm rebuild better-sqlite3-multiple-ciphers`.'
+    `${details}Original error: ${original}`,
+    nativeAddonRecoveryHint()
   ].join('\n');
   const wrapped = new Error(msg);
-  wrapped.code = err?.code || 'ERR_SQLITE_ABI_MISMATCH';
+  wrapped.code = 'ERR_SQLITE_ABI_MISMATCH';
   wrapped.cause = err;
   return wrapped;
+}
+
+export function isPlaintextSqlite(path) {
+  if (!path || path === ':memory:' || !existsSync(path)) return false;
+  try {
+    if (statSync(path).size < 16) return false;
+    const header = readFileSync(path).subarray(0, 16).toString('binary');
+    return header === 'SQLite format 3\u0000';
+  } catch {
+    return false;
+  }
+}
+
+export function isEncryptedSqliteFile(path) {
+  if (!path || path === ':memory:' || !existsSync(path)) return false;
+  try {
+    return statSync(path).size >= 16 && !isPlaintextSqlite(path);
+  } catch {
+    return false;
+  }
+}
+
+export function probeNativeSqliteAddon() {
+  try {
+    const BetterSqlite3 = require('better-sqlite3-multiple-ciphers');
+    const conn = new BetterSqlite3(':memory:');
+    conn.close();
+    return { ok: true, driver: 'better-sqlite3-multiple-ciphers', error: null };
+  } catch (err) {
+    return { ok: false, driver: null, error: err, abiMismatch: isNativeAddonAbiError(err) };
+  }
+}
+
+export function probeNodeSqlite() {
+  try {
+    require('node:sqlite');
+    return { ok: true, error: null };
+  } catch (err) {
+    return { ok: false, error: err };
+  }
+}
+
+export function formatCliDatabaseError(err) {
+  if (!err) return 'Unknown database error.';
+  if (isNativeAddonAbiError(err) || err.code === 'ERR_SQLITE_ABI_MISMATCH') {
+    return err.code === 'ERR_SQLITE_ABI_MISMATCH' && String(err.message || '').includes('Native SQLite addon')
+      ? err.message
+      : formatNativeAddonError(err).message;
+  }
+  return err.message || String(err);
 }
 
 function normalizeBindValue(value) {

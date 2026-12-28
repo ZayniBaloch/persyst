@@ -123,6 +123,14 @@ Remove ScopeKeep's workspace integration without deleting memories:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
 ```
 
+## Code-anchored staleness detection
+
+Technical memories (`Decision:`, `Rule:`, `Config:`, `Stack:`, etc.) can be anchored to repo-relative source files via `anchors` (alias `file_paths`, up to 10 paths) on `add_memory`, `save_conversation_insights`, and `update_memory`, or auto-detected from explicit repo-relative paths in project-scoped technical memories (up to 5 existing files).
+
+- Stores portable repo-relative paths, CRLF-normalized SHA-256 content hashes, and optional `git rev-parse HEAD` SHA (`null` outside git repos) in a nullable `code_anchors` column.
+- On recall (`search_memories`, `get_memory`, `get_optimized_context`, `get_recent_memories`, `get_memories_as_of`, `get_important_memories`, `search_by_entity`, `get_memory_history`, `get_file_history`) and `SessionStart (source: "compact")`, changed or deleted anchored files return non-destructive warnings (`stale: true`, `stale_reason: "file_modified" | "file_deleted"`, `stale_paths`) and prefix injected compaction context with `[stale — verify against <path>]`.
+- Rejects path traversal (`..`), absolute/drive/UNC paths, escaping symlinks, secret/credential files (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git/`), and skips files over 1 MB (`stale_reason: "skipped_too_large"`).
+
 ## Optional HTTP gateway
 
 The production HTTP gateway is disabled by default. Enable it only when required:

@@ -572,7 +572,10 @@ async function handleUserPromptSubmit(input) {
   // Format memories as context
   let contextLines = ['=== PERSYST MEMORY (auto-retrieved) ==='];
   for (const mem of searchResult.results) {
-    contextLines.push(`• [Memory #${mem.id}] ${mem.content}`);
+    const staleTag = mem.stale && Array.isArray(mem.stale_paths) && mem.stale_paths.length > 0
+      ? `[stale — verify against ${mem.stale_paths.join(', ')}] `
+      : '';
+    contextLines.push(`• ${staleTag}[Memory #${mem.id}] ${mem.content}`);
   }
 
   // Add heuristic extraction notice if any facts were detected

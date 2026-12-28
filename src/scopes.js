@@ -427,7 +427,8 @@ function createGlobalStoreInstance(dbPath) {
       namespace        TEXT    DEFAULT 'shared',
       parent_id        INTEGER DEFAULT NULL,
       hierarchy_level  INTEGER DEFAULT 3,
-      workspace_id     TEXT    NOT NULL DEFAULT 'global'
+      workspace_id     TEXT    NOT NULL DEFAULT 'global',
+      code_anchors     TEXT    DEFAULT NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_global_memories_ws_ns
@@ -488,6 +489,13 @@ function createGlobalStoreInstance(dbPath) {
     );
   `);
 
+  // Idempotent migration for pre-upgrade global DBs (#40)
+  const globalMemoryCols = gdb.prepare('PRAGMA table_info(memories)').all();
+  if (!globalMemoryCols.some(col => col.name === 'code_anchors')) {
+    gdb.exec('ALTER TABLE memories ADD COLUMN code_anchors TEXT DEFAULT NULL');
+  }
+  gdb.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('code_anchors_migrated', '1')").run();
+
   const currentTokenizer = gdb.prepare("SELECT value FROM schema_meta WHERE key = 'fts_tokenizer'").get();
   if (!currentTokenizer || currentTokenizer.value !== 'porter_unicode61') {
     gdb.exec('DROP TRIGGER IF EXISTS memories_fts_insert');
@@ -534,8 +542,8 @@ function createGlobalStoreInstance(dbPath) {
 
   const gStmts = {
     insertMemory: gdb.prepare(`
-      INSERT INTO memories (content, summary, importance_score, namespace, parent_id, hierarchy_level, workspace_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO memories (content, summary, importance_score, namespace, parent_id, hierarchy_level, workspace_id, code_anchors)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     `),
     insertProvenance: gdb.prepare(`
       INSERT INTO provenance (memory_id, source_type, source_id, confidence) VALUES (?, ?, ?, ?)
@@ -731,7 +739,7 @@ function createGlobalStoreInstance(dbPath) {
     return null;
   }
 
-  function insertMemory(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3) {
+  function insertMemory(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3, codeAnchors = null) {
     const redactedContent = redactSecrets(content);
     if (redactedContent && redactedContent.length > 10000) {
       throw new Error('Memory content exceeds maximum length of 10000 characters.');
@@ -740,6 +748,9 @@ function createGlobalStoreInstance(dbPath) {
     const clampedImportance = Math.max(0.0, Math.min(1.0, Math.round(importance * 10000) / 10000));
     const normalizedNamespace = String(namespace || 'shared').trim().toLowerCase();
     if (normalizedNamespace === 'all') throw new Error('The "all" namespace cannot be stored.');
+    const serializedAnchors = typeof codeAnchors === 'string'
+      ? codeAnchors
+      : (Array.isArray(codeAnchors) && codeAnchors.length > 0 ? JSON.stringify(codeAnchors) : null);
     const result = gStmts.insertMemory.run(
       redactedContent,
       summary,
@@ -747,7 +758,8 @@ function createGlobalStoreInstance(dbPath) {
       normalizedNamespace,
       parentId,
       hierarchyLevel || 3,
-      G
+      G,
+      serializedAnchors
     );
     const id = Number(result.lastInsertRowid);
     const source_type = provenanceInfo?.source_type || 'manual';

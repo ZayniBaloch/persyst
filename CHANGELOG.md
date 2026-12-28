@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Code-anchored staleness detection for technical memories (#40)**:
+  - Added idempotent nullable `code_anchors` JSON column migration to both project (`src/database.js`) and global (`src/scopes.js`) SQLite schemas, storing repo-relative POSIX paths, CRLF-normalized SHA-256 hashes, optional `git_sha`, and `anchored_at`.
+  - Added `src/anchors.js` with strict path-traversal, escaping-symlink, secret-file (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git/`), and 1 MB size guardrails, plus optional `anchors` / `file_paths` parameters on `add_memory`, `save_conversation_insights`, and `update_memory` (carrying existing anchors forward unchanged on update unless new anchors are explicitly passed) and capped auto-detection for project-scoped technical memories.
+  - Annotated recall results with non-destructive `stale`, `stale_reason` (`file_modified` / `file_deleted` / `skipped_too_large`), and `stale_paths`, and prefixed stale memories in `get_optimized_context` and `SessionStart (source: "compact")` injection with `[stale — verify against <path>]`.
 - **Default mode changed to shared two-layer memory with opt-in sealed mode per repo (#28)**:
   - Workspaces now default to **shared mode**: a physically separate encrypted global user database (`~/.scopekeep/global/scopekeep-global.db`, key `~/.scopekeep/global/scopekeep.key`, `workspace_id = "global"`) stores cross-repo user preferences (`scope: "global"`), while repo-specific memories (`scope: "project"`) remain isolated in their existing per-workspace databases.
   - Existing installs upgrade safely without rewriting project databases (the global DB starts empty and is created lazily on first global write).

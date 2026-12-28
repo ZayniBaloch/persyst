@@ -66,6 +66,7 @@ import { scanAndSanitize } from './secret-scanner.js';
 import { memoryEventBus } from './events.js';
 import { SAVE_REMINDER } from './server-instructions.js';
 import {
+  applyProjectOverGlobalPrecedence,
   assertGlobalAllowed,
   decorateMemory,
   detectInsightScope,
@@ -1002,13 +1003,14 @@ export function registerTools(server, options = {}) {
   // 6. GET RECENT MEMORIES
   server.tool(
     'get_recent_memories',
-    'Get the most recently created memories, newest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto" (project + global in shared mode; project-only in sealed mode).',
+    'Get the most recently created memories, newest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto" (project + global in shared mode, with project winning on conflict; project-only in sealed mode).',
     {
       limit: z.number().int().min(1).default(10).describe('How many to return (default: 10)'),
       agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
-      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"')
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ limit, agent_id, scope = 'auto' }) => {
+    async ({ limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
         const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read recent global memories');
         const namespace = getAccessNamespace(agent_id);
@@ -1020,7 +1022,16 @@ export function registerTools(server, options = {}) {
           : null;
         const globalRows = globalStore ? globalStore.getRecentMemories(limit, namespace) : [];
 
-        const memories = [...projectRows, ...globalRows]
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getRecentMemories(Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
           .sort((a, b) => (Number(b.created_at || 0) - Number(a.created_at || 0)) || (Number(b.id) - Number(a.id)))
           .slice(0, limit);
 
@@ -1028,7 +1039,8 @@ export function registerTools(server, options = {}) {
           memories,
           count: memories.length,
           mode: modeInfo.mode,
-          namespace: namespace || 'shared'
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -1044,9 +1056,10 @@ export function registerTools(server, options = {}) {
       as_of: z.union([z.string(), z.number()]).describe('ISO-8601 date or Unix timestamp (seconds or milliseconds)'),
       limit: z.number().int().min(1).max(500).default(50).describe('How many memories to return (default: 50, max: 500)'),
       agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
-      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"')
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ as_of, limit, agent_id, scope = 'auto' }) => {
+    async ({ as_of, limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
         const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read historical global memories');
         const timestamp = parseAsOfTimestamp(as_of);
@@ -1059,7 +1072,16 @@ export function registerTools(server, options = {}) {
           : null;
         const globalRows = globalStore ? globalStore.getMemoriesAsOf(timestamp, limit, namespace) : [];
 
-        const memories = [...projectRows, ...globalRows]
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getMemoriesAsOf(timestamp, Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
           .sort((a, b) => (Number(b.valid_from || 0) - Number(a.valid_from || 0)) || (Number(b.id) - Number(a.id)))
           .slice(0, limit);
 
@@ -1069,7 +1091,8 @@ export function registerTools(server, options = {}) {
           mode: modeInfo.mode,
           as_of: new Date(timestamp).toISOString(),
           as_of_unix_ms: timestamp,
-          namespace: namespace || 'shared'
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -1080,13 +1103,14 @@ export function registerTools(server, options = {}) {
   // 7. GET IMPORTANT MEMORIES
   server.tool(
     'get_important_memories',
-    'Get memories ranked by importance score, highest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto".',
+    'Get memories ranked by importance score, highest first. Filtered by agent namespace if agent_id is provided. Defaults to scope="auto" (project wins on conflict in shared mode; project-only in sealed mode).',
     {
       limit: z.number().int().min(1).default(10).describe('How many to return (default: 10)'),
       agent_id: z.string().optional().describe('Agent ID — filters to this agent\'s namespace + shared'),
-      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"')
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Memory scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ limit, agent_id, scope = 'auto' }) => {
+    async ({ limit, agent_id, scope = 'auto', verbose = false }) => {
       try {
         const { modeInfo, effectiveScope } = resolveReadScope(scope, 'read important global memories');
         const namespace = getAccessNamespace(agent_id);
@@ -1098,7 +1122,16 @@ export function registerTools(server, options = {}) {
           : null;
         const globalRows = globalStore ? globalStore.getImportantMemories(limit, namespace) : [];
 
-        const memories = [...projectRows, ...globalRows]
+        let activeGlobal = globalRows;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalRows.length > 0) {
+          const projectPrecedencePool = projectRows.length < limit
+            ? projectRows
+            : getImportantMemories(Math.max(limit, 500), namespace).map(m => decorateMemory(m, 'project'));
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(projectPrecedencePool, globalRows));
+        }
+
+        const memories = [...projectRows, ...activeGlobal]
           .sort((a, b) => (Number(b.importance_score || 0) - Number(a.importance_score || 0)) || (Number(b.created_at || 0) - Number(a.created_at || 0)))
           .slice(0, limit);
 
@@ -1106,7 +1139,8 @@ export function registerTools(server, options = {}) {
           memories,
           count: memories.length,
           mode: modeInfo.mode,
-          namespace: namespace || 'shared'
+          namespace: namespace || 'shared',
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
         });
       } catch (err) {
         return text({ error: err.message });
@@ -1256,26 +1290,27 @@ export function registerTools(server, options = {}) {
   // 11. SEARCH BY ENTITY
   server.tool(
     'search_by_entity',
-    'Find all memories linked to a specific entity. In shared mode, scope="auto" searches both project and global layers.',
+    'Find all memories linked to a specific entity. In shared mode, scope="auto" searches both project and global layers with project winning on conflict; in sealed mode, reads stay strictly project-only.',
     {
       entity_name: z.string().describe('Name of the entity to search for'),
       agent_id: z.string().optional().describe('Agent ID used to enforce private-memory visibility'),
-      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Search scope: "auto" (default), "project", or "global"')
+      scope: z.enum(['auto', 'project', 'global']).optional().default('auto').describe('Search scope: "auto" (default), "project", or "global"'),
+      verbose: z.boolean().optional().default(false).describe('Include overridden global entries when project memories take precedence (default: false)')
     },
-    async ({ entity_name, agent_id, scope = 'auto' }) => {
+    async ({ entity_name, agent_id, scope = 'auto', verbose = false }) => {
       try {
         const { modeInfo, effectiveScope } = resolveReadScope(scope, 'search global entities');
         const accessNs = getAccessNamespace(agent_id);
 
         const entities = [];
-        const memories = [];
+        const projectMems = [];
+        const globalMems = [];
 
         if (effectiveScope === 'project' || effectiveScope === 'auto') {
           const projEntity = getEntityByName(entity_name);
           if (projEntity) {
             entities.push({ ...projEntity, scope: 'project' });
-            const projMems = getMemoriesByEntity(projEntity.id, accessNs).map(m => decorateMemory(m, 'project'));
-            memories.push(...projMems);
+            projectMems.push(...getMemoriesByEntity(projEntity.id, accessNs).map(m => decorateMemory(m, 'project')));
           }
         }
 
@@ -1285,7 +1320,7 @@ export function registerTools(server, options = {}) {
             const globalEntity = globalStore.getEntityByName(entity_name);
             if (globalEntity) {
               entities.push(globalEntity);
-              memories.push(...globalStore.getMemoriesByEntity(globalEntity.id, accessNs));
+              globalMems.push(...globalStore.getMemoriesByEntity(globalEntity.id, accessNs));
             }
           }
         }
@@ -1294,12 +1329,29 @@ export function registerTools(server, options = {}) {
           return text({ error: `Entity "${entity_name}" not found` });
         }
 
+        let activeGlobal = globalMems;
+        let overriddenGlobal = [];
+        if (effectiveScope === 'auto' && globalMems.length > 0) {
+          const seenIds = new Set(projectMems.map(m => m.id));
+          const allProjectMems = [...projectMems];
+          for (const m of getRecentMemories(500, accessNs)) {
+            if (!seenIds.has(m.id)) {
+              seenIds.add(m.id);
+              allProjectMems.push(decorateMemory(m, 'project'));
+            }
+          }
+          ({ activeGlobal, overriddenGlobal } = applyProjectOverGlobalPrecedence(allProjectMems, globalMems));
+        }
+
+        const memories = [...projectMems, ...activeGlobal];
+
         return text({
           entity: entities[0],
           ...(entities.length > 1 ? { entities } : {}),
           memories,
           count: memories.length,
-          mode: modeInfo.mode
+          mode: modeInfo.mode,
+          ...(verbose && overriddenGlobal.length > 0 ? { overridden_global: overriddenGlobal } : {})
         });
       } catch (err) {
         return text({ error: err.message });

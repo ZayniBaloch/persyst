@@ -165,7 +165,8 @@ if (subcommand === 'daemon') {
   await import('./bin/extract.js');
 } else if (subcommand === 'worker') {
   // Run the background extraction worker directly
-  await import('./bin/extract-worker.js');
+  const { runWorker } = await import('./bin/extract-worker.js');
+  await runWorker();
 } else if (subcommand === 'export') {
   // Export memories to a JSONL file
   process.argv.splice(2, 1);

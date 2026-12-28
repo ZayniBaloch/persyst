@@ -26,7 +26,7 @@ import { homedir } from 'os';
 import { join, dirname, resolve } from 'path';
 import {
   readdirSync, readFileSync, writeFileSync, unlinkSync,
-  mkdirSync, existsSync, statSync, renameSync
+  mkdirSync, existsSync, statSync, renameSync, realpathSync
 } from 'fs';
 import { fileURLToPath } from 'url';
 import http from 'http';
@@ -703,12 +703,27 @@ async function main() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === __filename) {
+export async function runWorker() {
   mkdirSync(QUEUE_DIR, { recursive: true });
   mkdirSync(FAILED_DIR, { recursive: true });
-  main().catch(err => {
+  try {
+    await main();
+  } catch (err) {
     log('ERROR', `Worker crashed: ${err.message}`);
     releaseLock();
     process.exit(1);
-  });
+  }
+}
+
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(__filename);
+  } catch {
+    return resolve(process.argv[1]) === __filename;
+  }
+}
+
+if (isExecutedDirectly()) {
+  runWorker();
 }

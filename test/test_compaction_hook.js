@@ -369,3 +369,101 @@ test('#27/#41 scopekeep setup, symlinked scopekeep-setup bin, and standalone cop
     cleanupDir(workspace);
   }
 });
+
+test('#42 SessionStart compact and startup inject stored decision cleanly without spurious critical/security CAUTION or mismatched banner', () => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'scopekeep-q42-home-'));
+  const workspace = mkdtempSync(join(tmpdir(), 'scopekeep-q42-ws-'));
+  const emptyWorkspace = mkdtempSync(join(tmpdir(), 'scopekeep-q42-empty-'));
+  const dbPath = join(tempHome, 'q42-test.db');
+  const emptyDbPath = join(tempHome, 'q42-empty.db');
+  const decision = 'Decision: ZEBRA-7731 all invoices must be rounded half-even in the billing service';
+  const dbUrl = pathToFileURL(join(REPO, 'src', 'database.js')).href;
+  const embUrl = pathToFileURL(join(REPO, 'src', 'embeddings.js')).href;
+
+  try {
+    const seed = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { insertMemory, insertVector, closeDatabase } from ${JSON.stringify(dbUrl)};
+         import { generateEmbedding } from ${JSON.stringify(embUrl)};
+         const content = ${JSON.stringify(decision)};
+         const id = insertMemory(content, 1.0, { source_type: 'agent', source_id: 'claude-code' }, 'shared');
+         insertVector(id, await generateEmbedding(content));
+         closeDatabase();`
+      ],
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        timeout: 30000,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          HOME: tempHome,
+          USERPROFILE: tempHome,
+          SCOPEKEEP_DIR: join(tempHome, '.scopekeep'),
+          SCOPEKEEP_DB: dbPath,
+          SCOPEKEEP_WORKSPACE_ROOT: workspace,
+          SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1'
+        }
+      }
+    );
+    assert.equal(seed.status, 0, `seed failed: ${seed.stderr}`);
+
+    const runSessionStart = (source, targetWs = workspace, targetDb = dbPath) => {
+      const res = spawnSync(process.execPath, [HOOK_SCRIPT], {
+        cwd: targetWs,
+        input: JSON.stringify({
+          hook_event_name: 'SessionStart',
+          source,
+          cwd: targetWs,
+          session_id: `q42-${source}`
+        }),
+        encoding: 'utf8',
+        timeout: 30000,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          HOME: tempHome,
+          USERPROFILE: tempHome,
+          SCOPEKEEP_DIR: join(tempHome, '.scopekeep'),
+          SCOPEKEEP_DB: targetDb,
+          SCOPEKEEP_WORKSPACE_ROOT: targetWs,
+          SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
+          SCOPEKEEP_HOOK_DISABLE_HTTP: '1'
+        }
+      });
+      assert.equal(res.status, 0, `SessionStart (${source}) failed: ${res.stderr}`);
+      return JSON.parse(res.stdout.trim());
+    };
+
+    // 1. Compact: injects decision, neutral urgency/intent, no spurious security CAUTION, accurate banner count
+    const compactOut = runSessionStart('compact');
+    const compactCtx = compactOut.hookSpecificOutput?.additionalContext || '';
+    assert.equal(compactOut.hookSpecificOutput?.hookEventName, 'SessionStart');
+    assert.match(compactCtx, /1 memory loaded/);
+    assert.match(compactCtx, /ZEBRA-7731/);
+    assert.doesNotMatch(compactCtx, /Urgency:\s*critical/i, 'compact must not tag non-security memories critical');
+    assert.doesNotMatch(compactCtx, /Intent:\s*deployment/i, 'compact must not misclassify decisions as deployment');
+    assert.doesNotMatch(compactCtx, /CAUTION:.*security/i, 'compact must not inject spurious security CAUTION');
+    assert.doesNotMatch(compactCtx, /No relevant memories retrieved/i);
+
+    // 2. Startup: also injects the stored decision, no contradictory banner, no security CAUTION
+    const startupOut = runSessionStart('startup');
+    const startupCtx = startupOut.hookSpecificOutput?.additionalContext || '';
+    assert.equal(startupOut.hookSpecificOutput?.hookEventName, 'SessionStart');
+    assert.match(startupCtx, /1 memory loaded/);
+    assert.match(startupCtx, /ZEBRA-7731/, 'startup must inject the stored Decision memory');
+    assert.doesNotMatch(startupCtx, /CAUTION:.*security/i);
+    assert.doesNotMatch(startupCtx, /No relevant memories retrieved/i);
+
+    // 3. Empty workspace: returns {} rather than a contradictory "0 memories loaded" banner
+    const emptyOut = runSessionStart('startup', emptyWorkspace, emptyDbPath);
+    assert.deepEqual(emptyOut, {}, 'empty workspace should return {} instead of empty memory banner');
+  } finally {
+    cleanupDir(tempHome);
+    cleanupDir(workspace);
+    cleanupDir(emptyWorkspace);
+  }
+});

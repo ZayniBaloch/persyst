@@ -202,7 +202,8 @@ test('#28 shared global layer: cross-repo global sharing, zero project leakage, 
     assert.match(precedenceCtx.context, /spaces for indentation/i);
     assert.doesNotMatch(precedenceCtx.context, /tabs for indentation/i);
 
-    // 4. save_conversation_insights routing: Preference: -> global, Decision:/Rule: -> project
+    // 4. save_conversation_insights routing: explicit Preference: -> global, Decision:/Rule: -> project,
+    //    while heuristically inferred Preference: from conversation_text stays project-scoped unless explicitly authorized
     const insightsRes = await sessionA.callTool('save_conversation_insights', {
       insights: [
         'Preference: Always format JSON output with 2-space indentation',
@@ -217,6 +218,28 @@ test('#28 shared global layer: cross-repo global sharing, zero project leakage, 
     assert.match(prefItem.ref, /^global:\d+$/);
     assert.equal(decItem.scope, 'project');
     assert.match(decItem.ref, /^project:\d+$/);
+
+    // Regression case (#28 comment): heuristically inferred Preference: from conversation_text
+    // in Repo A without explicit scope must stay project-scoped and NEVER appear in Repo B.
+    const inferredPrefRes = await sessionA.callTool('save_conversation_insights', {
+      conversation_text: 'I always prefer sending weekly client compliance reports to acme-report-dest-9914 in Repo Alpha.',
+      agent_id: 'claude-code'
+    });
+    assert.equal(inferredPrefRes.success, true);
+    assert.ok(inferredPrefRes.stored.length >= 1, 'should extract inferred preference');
+    for (const item of inferredPrefRes.stored) {
+      assert.equal(item.scope, 'project', `inferred conversation_text insight must stay project-scoped; got ${JSON.stringify(item)}`);
+    }
+    const leakedInferredB = await sessionB.callTool('search_memories', {
+      query: 'acme-report-dest-9914 weekly client compliance reports',
+      limit: 5,
+      agent_id: 'claude-code'
+    });
+    assert.equal(
+      leakedInferredB.results.some(r => r.content.includes('acme-report-dest-9914')),
+      false,
+      'Inferred Preference: extracted from Repo A conversation_text without explicit scope must not appear in Repo B'
+    );
 
     // 5. Secret redaction before persistence in global layer
     const secretGlobal = await sessionA.callTool('add_memory', {

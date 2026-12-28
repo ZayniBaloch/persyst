@@ -258,7 +258,7 @@ export function parseMemoryRef(ref, id, scope) {
   throw new Error('Provide either ref ("project:<id>" or "global:<id>") or numeric id.');
 }
 
-export function detectInsightScope(content, explicitScope = null, sealed = false) {
+export function detectInsightScope(content, explicitScope = null, sealed = false, { inferred = false } = {}) {
   if (explicitScope) {
     const normalized = String(explicitScope).trim().toLowerCase();
     if (normalized !== 'project' && normalized !== 'global') {
@@ -271,6 +271,10 @@ export function detectInsightScope(content, explicitScope = null, sealed = false
   }
 
   if (sealed) return 'project';
+  // Heuristic extractions from raw conversation_text describe memory kind, not
+  // cross-repo sharing authority: keep inferred preferences project-scoped
+  // unless explicitly authorized with scope: "global".
+  if (inferred) return 'project';
   if (/^\s*preference\s*:/i.test(String(content || ''))) {
     return 'global';
   }

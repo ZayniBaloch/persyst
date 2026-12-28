@@ -649,17 +649,17 @@ export function registerTools(server, options = {}) {
         if (Array.isArray(insights)) {
           for (const item of insights) {
             if (typeof item === 'string' && item.trim()) {
-              candidateInsights.push({ content: item.trim(), importance: 0.9 });
+              candidateInsights.push({ content: item.trim(), importance: 0.9, inferred: false });
             }
           }
         }
         if (conversation_text && typeof conversation_text === 'string' && conversation_text.trim()) {
           const extracted = extractHeuristic(conversation_text);
           for (const fact of extracted) {
-            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85 });
+            candidateInsights.push({ content: fact.content, importance: fact.confidence || 0.85, inferred: true });
           }
           if (candidateInsights.length === 0 && conversation_text.trim().length <= 500) {
-            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8 });
+            candidateInsights.push({ content: `Note: ${conversation_text.trim()}`, importance: 0.8, inferred: true });
           }
         }
 
@@ -671,7 +671,7 @@ export function registerTools(server, options = {}) {
         const superseded = [];
         const review_proposals = [];
         for (const item of candidateInsights) {
-          const targetScope = detectInsightScope(item.content, scope || null, modeInfo.sealed);
+          const targetScope = detectInsightScope(item.content, scope || null, modeInfo.sealed, { inferred: item.inferred });
           const res = await addMemoryInternal({
             content: item.content,
             importance: item.importance,

@@ -6,11 +6,11 @@
  * Allows developers to test and run extraction on demand.
  * 
  * Usage:
- *   npx scopekeep extract "I prefer TypeScript over JavaScript"
- *   npx scopekeep extract --file conversation.txt
- *   npx scopekeep extract --tier heuristic "we decided to use PostgreSQL"
- *   npx scopekeep extract --provider gemini "our stack uses Next.js"
- *   npx scopekeep extract --dry-run "always use camelCase"
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract "I prefer TypeScript over JavaScript"
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --file conversation.txt
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --tier heuristic "we decided to use PostgreSQL"
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --provider gemini "our stack uses Next.js"
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --dry-run "always use camelCase"
  */
 
 import { argv, stdin, stdout } from 'process';
@@ -48,9 +48,9 @@ if (flags.help || args.length === 0) {
   ScopeKeep Extract — Manual Fact Extraction CLI
 
   USAGE:
-    npx scopekeep extract <text>           Extract from text
-    npx scopekeep extract --file <path>    Extract from file
-    echo "text" | npx scopekeep extract -  Extract from stdin
+    npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract <text>           Extract from text
+    npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --file <path>    Extract from file
+    echo "text" | npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract -  Extract from stdin
 
   OPTIONS:
     --dry-run              Show extracted facts without storing to database
@@ -59,8 +59,8 @@ if (flags.help || args.length === 0) {
     --help                 Show this help message
 
   EXAMPLES:
-    npx scopekeep extract "I prefer Postgres over SQLite"
-    npx scopekeep extract --dry-run --file ./conversation.log
+    npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract "I prefer Postgres over SQLite"
+    npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 extract --dry-run --file ./conversation.log
   `);
   process.exit(0);
 }

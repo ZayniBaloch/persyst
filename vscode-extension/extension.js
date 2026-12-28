@@ -79,7 +79,7 @@ async function startService() {
 
   const config = vscode.workspace.getConfiguration("scopekeep");
   const port = config.get("port", 43219);
-  const packageSpec = config.get("package", "scopekeep@latest");
+  const packageSpec = config.get("package", "@zainbaluch/scopekeep@alpha");
   const token = crypto.randomBytes(32).toString("hex");
   const command = process.platform === "win32" ? "npx.cmd" : "npx";
 

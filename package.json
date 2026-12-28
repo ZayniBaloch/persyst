@@ -1,6 +1,9 @@
 {
-  "name": "scopekeep",
-  "version": "3.0.0-alpha.2",
+  "name": "@zainbaluch/scopekeep",
+  "version": "3.0.0-alpha.3",
+  "publishConfig": {
+    "access": "public"
+  },
   "description": "Governed, project-scoped memory and context for AI coding teams",
   "type": "module",
   "main": "index.js",

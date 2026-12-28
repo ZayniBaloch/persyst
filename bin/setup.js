@@ -18,7 +18,7 @@
  *   - Idempotent: safe to run multiple times
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync, copyFileSync } from 'fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, realpathSync } from 'fs';
 import { join, resolve, dirname } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
@@ -207,10 +207,18 @@ export function runSetup({ homeDir = homedir(), quiet = false } = {}) {
   ensureDir(scopekeepHooksDir);
   const INDEX_PATH = resolve(__dirname, '..', 'index.js');
   const WORKER_PATH = resolve(__dirname, '..', 'bin', 'extract-worker.js');
+  let packageSpec = '@zainbaluch/scopekeep@alpha';
+  try {
+    const pkg = JSON.parse(readFileSync(resolve(__dirname, '..', 'package.json'), 'utf8'));
+    if (pkg?.name && pkg?.version) packageSpec = `${pkg.name}@${pkg.version}`;
+  } catch { /* fallback to @alpha */ }
+
   let hookContent = readFileSync(HOOK_SOURCE, 'utf8');
-  hookContent = hookContent.replace('{{PERSYST_INDEX_PATH}}', INDEX_PATH.replace(/\\/g, '/'));
-  hookContent = hookContent.replace('{{PERSYST_WORKER_PATH}}', WORKER_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_INDEX_PATH}}', INDEX_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_WORKER_PATH}}', WORKER_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_PACKAGE_SPEC}}', packageSpec);
   writeFileSync(hookDest, hookContent, 'utf8');
+  writeFileSync(join(scopekeepHooksDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n', 'utf8');
   log(`        [OK] Copied & templated to ${hookDest}`);
 
   // Step 3: Merge into ~/.claude/settings.json
@@ -245,7 +253,15 @@ export function runSetup({ homeDir = homedir(), quiet = false } = {}) {
   return { hookDest, claudeSettings, mergedSettings };
 }
 
-const isMain = process.argv[1] && resolve(process.argv[1]) === __filename;
-if (isMain) {
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(__filename);
+  } catch {
+    return resolve(process.argv[1]) === __filename;
+  }
+}
+
+if (isExecutedDirectly()) {
   runSetup();
 }

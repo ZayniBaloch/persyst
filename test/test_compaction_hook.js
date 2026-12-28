@@ -1,14 +1,21 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
+const INDEX_JS = join(REPO, 'index.js');
 const HOOK_SCRIPT = join(REPO, 'hooks', 'persyst-hook.js');
 const SETUP_SCRIPT = join(REPO, 'bin', 'setup.js');
+
+function cleanupDir(dir) {
+  try {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  } catch { /* best-effort Windows temp cleanup */ }
+}
 
 test('#27 SessionStart with source="compact" re-injects stored decision via additionalContext', () => {
   const tempHome = mkdtempSync(join(tmpdir(), 'scopekeep-compact-home-'));
@@ -80,8 +87,8 @@ test('#27 SessionStart with source="compact" re-injects stored decision via addi
   assert.match(parsed.hookSpecificOutput.additionalContext, /re-injected after compaction/i);
   assert.match(parsed.hookSpecificOutput.additionalContext, /idempotency keys in PostgreSQL/i);
   } finally {
-    rmSync(tempHome, { recursive: true, force: true });
-    rmSync(workspace, { recursive: true, force: true });
+    cleanupDir(tempHome);
+    cleanupDir(workspace);
   }
 });
 
@@ -223,4 +230,142 @@ test('#27 doctor inspectClaudeHooks reports compaction readiness accurately', as
   assert.equal(ready.configured, true);
   assert.equal(ready.compaction_ready, true);
   assert.equal(ready.has_legacy_post_compact, false);
+
+  cleanupDir(emptyHome);
+  cleanupDir(legacyHome);
+  cleanupDir(readyHome);
+});
+
+test('#27/#41 scopekeep setup, symlinked scopekeep-setup bin, and standalone copied hook work without node_modules', () => {
+  const tempHome = mkdtempSync(join(tmpdir(), 'scopekeep-install-hook-home-'));
+  const symlinkHome = mkdtempSync(join(tmpdir(), 'scopekeep-symlink-home-'));
+  const binDir = mkdtempSync(join(tmpdir(), 'scopekeep-symlink-bin-'));
+  const workspace = mkdtempSync(join(tmpdir(), 'scopekeep-install-hook-ws-'));
+  const dbPath = join(tempHome, 'installed-hook.db');
+  const decision = 'Decision: Installed standalone hook must re-inject memories without @modelcontextprotocol/sdk';
+  const dbUrl = pathToFileURL(join(REPO, 'src', 'database.js')).href;
+  const embUrl = pathToFileURL(join(REPO, 'src', 'embeddings.js')).href;
+
+  try {
+    // 1. `node index.js setup` (same path as `npx -y @zainbaluch/scopekeep@... setup`) must actually write files
+    const cliSetup = spawnSync(process.execPath, [INDEX_JS, 'setup'], {
+      cwd: workspace,
+      encoding: 'utf8',
+      timeout: 15000,
+      env: {
+        ...process.env,
+        HOME: tempHome,
+        USERPROFILE: tempHome,
+        SCOPEKEEP_DIR: join(tempHome, '.scopekeep')
+      }
+    });
+    assert.equal(cliSetup.status, 0, cliSetup.stderr);
+    const installedHook = join(tempHome, '.scopekeep', 'hooks', 'persyst-hook.js');
+    const installedPkg = join(tempHome, '.scopekeep', 'hooks', 'package.json');
+    const claudeSettings = join(tempHome, '.claude', 'settings.json');
+    assert.equal(existsSync(installedHook), true, 'scopekeep setup must copy persyst-hook.js');
+    assert.equal(existsSync(installedPkg), true, 'scopekeep setup must write hooks/package.json with type: module');
+    assert.equal(existsSync(claudeSettings), true, 'scopekeep setup must write ~/.claude/settings.json');
+    assert.doesNotMatch(
+      readFileSync(installedHook, 'utf8'),
+      /@modelcontextprotocol\/sdk/,
+      'installed standalone hook must not depend on @modelcontextprotocol/sdk'
+    );
+
+    // 2. Symlinked bin invocation (`scopekeep-setup` -> bin/setup.js) must also run setup (skip symlink creation only if OS forbids symlinks)
+    const symlinkBin = join(binDir, 'scopekeep-setup');
+    let symlinkCreated = false;
+    try {
+      symlinkSync(SETUP_SCRIPT, symlinkBin);
+      symlinkCreated = true;
+    } catch { /* Windows without developer mode may disallow file symlinks */ }
+    if (symlinkCreated) {
+      const symRun = spawnSync(process.execPath, [symlinkBin], {
+        cwd: workspace,
+        encoding: 'utf8',
+        timeout: 15000,
+        env: {
+          ...process.env,
+          HOME: symlinkHome,
+          USERPROFILE: symlinkHome,
+          SCOPEKEEP_DIR: join(symlinkHome, '.scopekeep')
+        }
+      });
+      assert.equal(symRun.status, 0, symRun.stderr);
+      assert.equal(
+        existsSync(join(symlinkHome, '.scopekeep', 'hooks', 'persyst-hook.js')),
+        true,
+        'symlinked scopekeep-setup bin must install persyst-hook.js'
+      );
+      assert.equal(
+        existsSync(join(symlinkHome, '.claude', 'settings.json')),
+        true,
+        'symlinked scopekeep-setup bin must write ~/.claude/settings.json'
+      );
+    }
+
+    // 3. Seed DB and execute the COPIED standalone hook from outside the repo (zero node_modules in ancestor dirs)
+    const seed = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import { insertMemory, insertVector, closeDatabase } from ${JSON.stringify(dbUrl)};
+         import { generateEmbedding } from ${JSON.stringify(embUrl)};
+         const content = ${JSON.stringify(decision)};
+         const id = insertMemory(content, 1.0, { source_type: 'agent', source_id: 'claude-code' }, 'shared');
+         insertVector(id, await generateEmbedding(content));
+         closeDatabase();`
+      ],
+      {
+        cwd: workspace,
+        encoding: 'utf8',
+        timeout: 30000,
+        env: {
+          ...process.env,
+          NODE_ENV: 'production',
+          HOME: tempHome,
+          USERPROFILE: tempHome,
+          SCOPEKEEP_DIR: join(tempHome, '.scopekeep'),
+          SCOPEKEEP_DB: dbPath,
+          SCOPEKEEP_WORKSPACE_ROOT: workspace,
+          SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1'
+        }
+      }
+    );
+    assert.equal(seed.status, 0, `seed failed: ${seed.stderr}`);
+
+    const installedHookRun = spawnSync(process.execPath, [installedHook], {
+      cwd: workspace,
+      input: JSON.stringify({
+        hook_event_name: 'SessionStart',
+        source: 'compact',
+        cwd: workspace,
+        session_id: 'installed-hook-session'
+      }),
+      encoding: 'utf8',
+      timeout: 30000,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        HOME: tempHome,
+        USERPROFILE: tempHome,
+        SCOPEKEEP_DIR: join(tempHome, '.scopekeep'),
+        SCOPEKEEP_DB: dbPath,
+        SCOPEKEEP_WORKSPACE_ROOT: workspace,
+        SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
+        SCOPEKEEP_HOOK_DISABLE_HTTP: '1'
+      }
+    });
+    assert.equal(installedHookRun.status, 0, `installed hook failed: ${installedHookRun.stderr}`);
+    const parsed = JSON.parse(installedHookRun.stdout.trim());
+    assert.equal(parsed.hookSpecificOutput?.hookEventName, 'SessionStart');
+    assert.match(parsed.hookSpecificOutput?.additionalContext || '', /re-injected after compaction/i);
+    assert.match(parsed.hookSpecificOutput?.additionalContext || '', /without @modelcontextprotocol\/sdk/i);
+  } finally {
+    cleanupDir(tempHome);
+    cleanupDir(symlinkHome);
+    cleanupDir(binDir);
+    cleanupDir(workspace);
+  }
 });

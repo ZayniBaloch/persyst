@@ -4,8 +4,16 @@
  * persyst-hook.js — Claude Code Hook for ScopeKeep Memory (PAMP-Enhanced)
  * 
  * Automatically injects relevant memories into Claude Code's context
- * on SessionStart and UserPromptSubmit events, and queues conversation
- * turns for async background extraction on Stop events.
+ * on SessionStart (including post-compaction re-injection when source === "compact")
+ * and UserPromptSubmit events, and queues conversation turns for async
+ * background extraction on Stop events.
+ * 
+ * Compaction survival:
+ *   - Claude Code's PostCompact hook cannot deliver additionalContext to Claude.
+ *   - Instead, Claude Code fires SessionStart with source: "compact" after
+ *     auto or manual compaction, which supports hookSpecificOutput.additionalContext.
+ *   - PostCompact is handled as a harmless side-effect-only no-op ({}) so older
+ *     installations never throw or cause duplicate injection.
  * 
  * PAMP Integration (ScopeKeep Auto-Memory Pipeline):
  *   - Tier 1: Agent-explicit add_memory calls (existing, unchanged)
@@ -107,12 +115,13 @@ function readStdin() {
 // MCP CLIENT CONNECTION
 // ============================================================
 
-let isHttpAvailable = true;
+let isHttpAvailable = process.env.SCOPEKEEP_HOOK_DISABLE_HTTP !== '1';
 let stdioClient = null;
+let activeWorkspaceCwd = null;
 
-async function getStdioClient() {
+async function getStdioClient(cwd = activeWorkspaceCwd) {
   if (stdioClient) return stdioClient;
-  stdioClient = await connectToScopeKeep();
+  stdioClient = await connectToScopeKeep(cwd);
   return stdioClient;
 }
 
@@ -167,16 +176,23 @@ function callToolViaHttp(toolName, args, timeoutMs = 150) {
  * Connect to the ScopeKeep MCP server as a client.
  * Uses StdioClientTransport to spawn and communicate with the server.
  */
-async function connectToScopeKeep() {
+async function connectToScopeKeep(cwd) {
   // Resolve the path to ScopeKeep's index.js
   let persystPath = '{{PERSYST_INDEX_PATH}}';
   if (persystPath.startsWith('{{')) {
     persystPath = resolve(__dirname, '..', 'index.js');
   }
 
+  const workspaceRoot = cwd || process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.cwd();
+  const childEnv = {
+    ...process.env,
+    SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot
+  };
+
   const transport = new StdioClientTransport({
     command: 'node',
-    args: [persystPath]
+    args: [persystPath],
+    env: childEnv
   });
 
   const client = new Client({
@@ -304,26 +320,34 @@ function spawnWorker() {
 
 /**
  * Handle SessionStart: load project-wide context and ingest git history.
+ * When input.source === "compact", re-injects governed context after Claude Code
+ * compaction without re-running git commit ingestion.
  */
-async function handleSessionStart(input, eventName = 'SessionStart') {
+async function handleSessionStart(input) {
   const cwd = input.cwd || process.cwd();
+  activeWorkspaceCwd = cwd;
   const repoName = cwd.replace(/\\/g, '/').split('/').pop();
+  const isPostCompaction = input.source === 'compact';
 
   const contextResult = await callTool(null, 'get_optimized_context', {
-    query: `Project ${repoName} conventions, architecture, user preferences, coding rules`,
+    query: isPostCompaction
+      ? `Project ${repoName} critical architectural decisions, rules, constraints, conventions, user preferences`
+      : `Project ${repoName} conventions, architecture, user preferences, coding rules`,
     max_tokens: 2000,
     agent_id: 'claude-code',
     session_id: input.session_id || undefined
   });
 
-  // 2. Ingest recent git commits (best-effort, don't fail if not a git repo)
-  try {
-    await callTool(null, 'ingest_git_commits', {
-      repo_path: cwd,
-      count: 15
-    });
-  } catch (_) {
-    // Not a git repo or git not available — that's fine
+  // 2. Ingest recent git commits on fresh session start (skip on post-compaction for speed)
+  if (!isPostCompaction) {
+    try {
+      await callTool(null, 'ingest_git_commits', {
+        repo_path: cwd,
+        count: 15
+      });
+    } catch (_) {
+      // Not a git repo or git not available — that's fine
+    }
   }
 
   // 3. Build the additional context string
@@ -347,15 +371,29 @@ async function handleSessionStart(input, eventName = 'SessionStart') {
   }
 
   if (additionalContext) {
-    additionalContext = `[ScopeKeep Memory: ${memoryCount} memories loaded for project "${repoName}"]\n${additionalContext}`;
+    const banner = isPostCompaction
+      ? `[ScopeKeep Memory (re-injected after compaction): ${memoryCount} memories loaded for project "${repoName}"]`
+      : `[ScopeKeep Memory: ${memoryCount} memories loaded for project "${repoName}"]`;
+    additionalContext = `${banner}\n${additionalContext}`;
   }
 
   return {
     hookSpecificOutput: {
-      hookEventName: eventName,
+      hookEventName: 'SessionStart',
       additionalContext: additionalContext || undefined
     }
   };
+}
+
+/**
+ * Handle PostCompact: harmless side-effect-only no-op.
+ * Claude Code's PostCompact event cannot inject additionalContext into Claude;
+ * compaction re-injection is handled via SessionStart (source === "compact").
+ */
+function handlePostCompact(input) {
+  const sessionLabel = input?.session_id ? ` session=${input.session_id}` : '';
+  process.stderr.write(`[scopekeep-hook] PostCompact observed${sessionLabel} (context re-injection is handled by SessionStart source="compact").\n`);
+  return {};
 }
 
 /**
@@ -363,6 +401,7 @@ async function handleSessionStart(input, eventName = 'SessionStart') {
  * Also runs Tier 2 heuristic extraction inline (zero-cost).
  */
 async function handleUserPromptSubmit(input) {
+  activeWorkspaceCwd = input.cwd || process.cwd();
   const prompt = input.prompt || '';
 
   // Skip trivial prompts (commands, confirmations, short inputs)
@@ -454,15 +493,21 @@ async function main() {
     const input = await readStdin();
     const eventName = input.hook_event_name;
 
-    // Handle Stop event without MCP connection (just queue + spawn)
+    // Handle Stop and PostCompact events without MCP connection
     if (eventName === 'Stop') {
       const response = await handleStop(input);
       console.log(JSON.stringify(response));
       return;
     }
 
+    if (eventName === 'PostCompact') {
+      const response = handlePostCompact(input);
+      console.log(JSON.stringify(response));
+      return;
+    }
+
     // Only handle events we care about
-    if (eventName !== 'SessionStart' && eventName !== 'PostCompact' && eventName !== 'UserPromptSubmit') {
+    if (eventName !== 'SessionStart' && eventName !== 'UserPromptSubmit') {
       console.log(JSON.stringify({}));
       return;
     }
@@ -470,8 +515,8 @@ async function main() {
     const hookStart = Date.now();
 
     let response;
-    if (eventName === 'SessionStart' || eventName === 'PostCompact') {
-      response = await handleSessionStart(input, eventName);
+    if (eventName === 'SessionStart') {
+      response = await handleSessionStart(input);
     } else if (eventName === 'UserPromptSubmit') {
       // Apply hard timeout for prompt-time hook execution
       response = await Promise.race([

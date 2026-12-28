@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { accessSync, constants, existsSync, readFileSync } from 'fs';
+import { homedir } from 'os';
 import { join, resolve } from 'path';
 import db, {
   ACTIVE_DATABASE_PATH,
@@ -10,6 +11,7 @@ import db, {
   closeDatabase
 } from '../src/database.js';
 import { computeWorkspaceSavings } from '../src/metrics.js';
+import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
 import { createRequire } from 'module';
 
 function nodeVersionSupported() {
@@ -68,6 +70,89 @@ export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
   }
 }
 
+export function inspectClaudeHooks(homeDir = homedir()) {
+  const settingsPath = join(homeDir, '.claude', 'settings.json');
+  if (!existsSync(settingsPath)) {
+    return {
+      configured: false,
+      compaction_ready: false,
+      has_legacy_post_compact: false,
+      path: settingsPath,
+      reason: 'not found (run `scopekeep setup` if you use Claude Code)'
+    };
+  }
+
+  try {
+    const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    const sessionStartGroups = Array.isArray(settings?.hooks?.SessionStart)
+      ? settings.hooks.SessionStart
+      : [];
+    const postCompactGroups = Array.isArray(settings?.hooks?.PostCompact)
+      ? settings.hooks.PostCompact
+      : [];
+
+    const hasSessionStart = sessionStartGroups.some(group =>
+      Array.isArray(group?.hooks) && group.hooks.some(h => isScopeKeepHookCommand(h?.command))
+    );
+    const compactionReady = sessionStartGroups.some(group =>
+      matcherAllowsCompact(group?.matcher) &&
+      Array.isArray(group?.hooks) &&
+      group.hooks.some(h => isScopeKeepHookCommand(h?.command))
+    );
+    const hasLegacyPostCompact = postCompactGroups.some(group =>
+      Array.isArray(group?.hooks) && group.hooks.some(h => isScopeKeepHookCommand(h?.command))
+    );
+
+    if (compactionReady) {
+      return {
+        configured: true,
+        compaction_ready: true,
+        has_legacy_post_compact: hasLegacyPostCompact,
+        path: settingsPath,
+        reason: hasLegacyPostCompact
+          ? 'SessionStart registered for compaction (legacy PostCompact entry present; re-run `scopekeep setup` to clean up)'
+          : 'SessionStart registered (covers startup and source="compact")'
+      };
+    }
+
+    if (hasSessionStart) {
+      return {
+        configured: true,
+        compaction_ready: false,
+        has_legacy_post_compact: hasLegacyPostCompact,
+        path: settingsPath,
+        reason: 'SessionStart matcher excludes "compact"; re-run `scopekeep setup` for compaction re-injection'
+      };
+    }
+
+    if (hasLegacyPostCompact) {
+      return {
+        configured: true,
+        compaction_ready: false,
+        has_legacy_post_compact: true,
+        path: settingsPath,
+        reason: 'only legacy PostCompact is registered (cannot inject context); re-run `scopekeep setup`'
+      };
+    }
+
+    return {
+      configured: false,
+      compaction_ready: false,
+      has_legacy_post_compact: false,
+      path: settingsPath,
+      reason: 'ScopeKeep SessionStart hook not registered; run `scopekeep setup`'
+    };
+  } catch (error) {
+    return {
+      configured: false,
+      compaction_ready: false,
+      has_legacy_post_compact: false,
+      path: settingsPath,
+      reason: `invalid JSON: ${error.message}`
+    };
+  }
+}
+
 export function collectStatus() {
   const memoryCounts = db.prepare(`
     SELECT
@@ -94,7 +179,8 @@ export function collectStatus() {
     embeddings: (() => { try { createRequire(import.meta.url).resolve('@huggingface/transformers'); return 'semantic (optional package installed)'; } catch { return 'lightweight (default; opt in: npm install @huggingface/transformers)'; } })(),
     capture: process.env.PERSYST_CAPTURE_ENABLED === '1' ? 'enabled' : 'off',
     http_gateway: process.env.PERSYST_HTTP_ENABLED === '1' ? 'enabled' : 'off',
-    vscode: inspectVSCodeConfig()
+    vscode: inspectVSCodeConfig(),
+    claude_hooks: inspectClaudeHooks()
   };
 }
 
@@ -116,6 +202,7 @@ export function runStatus() {
     console.log(`Capture:      ${status.capture}`);
     console.log(`HTTP gateway: ${status.http_gateway}`);
     console.log(`VS Code MCP:  ${status.vscode.configured && status.vscode.valid ? 'configured' : status.vscode.configured ? `broken (${status.vscode.reason})` : `not configured (${status.vscode.reason})`}`);
+    console.log(`Claude hooks: ${status.claude_hooks.compaction_ready ? 'configured (SessionStart + compaction)' : status.claude_hooks.configured ? `incomplete (${status.claude_hooks.reason})` : `not configured (${status.claude_hooks.reason})`}`);
     console.log('');
     return status;
   } finally {
@@ -172,6 +259,16 @@ export function runDoctor() {
         'warning'
       );
     }
+
+    const claudeHooks = inspectClaudeHooks();
+    check(
+      'Claude compaction',
+      claudeHooks.compaction_ready,
+      claudeHooks.compaction_ready
+        ? `${claudeHooks.path} (${claudeHooks.reason})`
+        : `${claudeHooks.path}: ${claudeHooks.reason}`,
+      'warning'
+    );
 
     check(
       'Transcript capture',

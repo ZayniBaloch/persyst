@@ -17,6 +17,7 @@ import db, {
 } from './database.js';
 import { getKeysDir } from './paths.js';
 import { formatMemoryRef, resolveWorkspaceMode } from './scopes.js';
+import { isEnvEnabled } from './env.js';
 
 const KEYS_DIR = getKeysDir();
 
@@ -87,7 +88,7 @@ export function createAttestation(query, memories, agentId = null, sessionId = n
   });
 
   const redactedQuery = redactSecrets(String(query || '')).slice(0, 2000);
-  const storedQuery = (process.env.SCOPEKEEP_ATTEST_QUERY_TEXT === '1' || process.env.PERSYST_ATTEST_QUERY_TEXT === '1')
+  const storedQuery = isEnvEnabled('SCOPEKEEP_ATTEST_QUERY_TEXT')
     ? redactedQuery
     : `sha256:${crypto.createHash('sha256').update(redactedQuery).digest('hex')}`;
 

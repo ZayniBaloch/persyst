@@ -23,15 +23,15 @@
  */
 
 import { homedir } from 'os';
-import { join } from 'path';
+import { join, dirname, resolve } from 'path';
 import {
   readdirSync, readFileSync, writeFileSync, unlinkSync,
   mkdirSync, existsSync, statSync, renameSync
 } from 'fs';
 import { fileURLToPath } from 'url';
-import { dirname } from 'path';
 import http from 'http';
 import https from 'https';
+import { getEnv, isEnvEnabled } from '../src/env.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -40,14 +40,11 @@ const __dirname = dirname(__filename);
 // PATHS
 // ============================================================
 
-const SCOPEKEEP_DIR = process.env.SCOPEKEEP_DIR || process.env.PERSYST_DIR || join(homedir(), '.scopekeep');
+const SCOPEKEEP_DIR = getEnv('SCOPEKEEP_DIR', join(homedir(), '.scopekeep'));
 const QUEUE_DIR = join(SCOPEKEEP_DIR, 'queue');
 const FAILED_DIR = join(SCOPEKEEP_DIR, 'queue', 'failed');
 const LOCK_FILE = join(QUEUE_DIR, '.worker.lock');
 const LOG_FILE = join(SCOPEKEEP_DIR, 'worker.log');
-
-mkdirSync(QUEUE_DIR, { recursive: true });
-mkdirSync(FAILED_DIR, { recursive: true });
 
 // ============================================================
 // CONSTANTS
@@ -119,8 +116,8 @@ function parseJsonArray(text) {
   }
 }
 
-function isCloudEgressAllowed() {
-  return process.env.SCOPEKEEP_ALLOW_CLOUD_EGRESS === '1' || process.env.PERSYST_ALLOW_CLOUD_EGRESS === '1';
+export function isCloudEgressAllowed(env = process.env) {
+  return isEnvEnabled('SCOPEKEEP_ALLOW_CLOUD_EGRESS', env);
 }
 
 function extractAnthropic(text, apiKey) {
@@ -376,7 +373,7 @@ async function extractFacts(text) {
         log('INFO', `Attempting Ollama extraction using model: ${targetModel}...`);
         const facts = await extractOllama(text, targetModel);
         log('INFO', `Ollama extraction succeeded: extracted ${facts.length} facts.`);
-        return { facts, tier: \`ollama:\${targetModel}\` };
+        return { facts, tier: `ollama:${targetModel}` };
       }
     }
   } catch (err) {
@@ -706,8 +703,12 @@ async function main() {
   }
 }
 
-main().catch(err => {
-  log('ERROR', `Worker crashed: ${err.message}`);
-  releaseLock();
-  process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === __filename) {
+  mkdirSync(QUEUE_DIR, { recursive: true });
+  mkdirSync(FAILED_DIR, { recursive: true });
+  main().catch(err => {
+    log('ERROR', `Worker crashed: ${err.message}`);
+    releaseLock();
+    process.exit(1);
+  });
+}

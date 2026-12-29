@@ -39,6 +39,7 @@
     "test": "cross-env NODE_ENV=test node test/run_sequentially.js",
     "test:smoke": "cross-env NODE_ENV=test node test/smoke.js",
     "test:e2e": "node test/e2e_pack_smoke.js",
+    "test:e2e:editors": "node test/e2e_editor_launch.js",
     "test:stress": "cross-env NODE_ENV=test node test/production_stress_suite.js",
     "test:heavy": "npm test",
     "monitor": "node bin/monitor.js",

@@ -235,26 +235,33 @@ npm run test:smoke</code></pre>
         </section>
 
         <!-- SECTION 3: CLIENT INTEGRATIONS -->
-        <section class="doc-section" id="clients" data-keywords="claude desktop vscode cursor antigravity gemini opencode claude code aider continue mcp json config">
+        <section class="doc-section" id="clients" data-keywords="claude desktop vscode cursor codex windsurf antigravity gemini opencode claude code aider continue zed cline roo mcp json yaml toml config">
           <div class="doc-section-head">
             <div>
               <div class="mono">03 / INTEGRATIONS</div>
               <h2>Connecting Every MCP Client</h2>
             </div>
-            <span class="badge blue">7 Clients</span>
+            <span class="badge blue">13 --mcp Clients</span>
           </div>
 
-          <p>Select your client below for the exact setup command, config path, and raw JSON/YAML configuration. When run inside a cloned repo (dev mode), <code>node index.js init</code> automatically points the config at your local <code>node .../index.js</code> entry point.</p>
+          <p>Select your client below for the exact setup command, config path, approval step, and raw configuration. <code>scopekeep init --mcp=&lt;editor&gt;</code> supports 13 targets (<code>vscode</code>, <code>cursor</code>, <code>claude-code</code>, <code>claude-desktop</code>, <code>codex</code>, <code>windsurf</code>, <code>gemini-cli</code>, <code>antigravity</code>, <code>continue</code>, <code>zed</code>, <code>cline</code>, <code>roo</code>, <code>aider</code>) plus manual OpenCode setup, writing absolute Node paths automatically.</p>
 
           <div data-tab-group="clients">
             <div class="tab-bar" role="tablist">
               <button class="tab-btn active" data-tab="c-claude">Claude Desktop</button>
               <button class="tab-btn" data-tab="c-vscode">VS Code</button>
               <button class="tab-btn" data-tab="c-cursor">Cursor</button>
-              <button class="tab-btn" data-tab="c-antigravity">Antigravity</button>
-              <button class="tab-btn" data-tab="c-opencode">OpenCode</button>
               <button class="tab-btn" data-tab="c-claudecode">Claude Code</button>
-              <button class="tab-btn" data-tab="c-other">Aider &amp; Continue</button>
+              <button class="tab-btn" data-tab="c-codex">Codex CLI</button>
+              <button class="tab-btn" data-tab="c-windsurf">Windsurf</button>
+              <button class="tab-btn" data-tab="c-gemini">Gemini CLI</button>
+              <button class="tab-btn" data-tab="c-antigravity">Antigravity</button>
+              <button class="tab-btn" data-tab="c-continue">Continue</button>
+              <button class="tab-btn" data-tab="c-zed">Zed</button>
+              <button class="tab-btn" data-tab="c-cline">Cline</button>
+              <button class="tab-btn" data-tab="c-roo">Roo Code</button>
+              <button class="tab-btn" data-tab="c-aider">Aider</button>
+              <button class="tab-btn" data-tab="c-opencode">OpenCode</button>
             </div>
 
             <!-- Claude Desktop -->
@@ -265,13 +272,14 @@ npm run test:smoke</code></pre>
                 macOS: <code>~/Library/Application Support/Claude/claude_desktop_config.json</code><br>
                 Windows: <code>%APPDATA%\Claude\claude_desktop_config.json</code>
               </p>
+              <p><strong>Approval step:</strong> Fully quit and reopen Claude Desktop, then confirm <code>scopekeep</code> is listed.</p>
               <div class="code-panel">
                 <div class="code-head"><span>claude_desktop_config.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
   "mcpServers": {
     "scopekeep": {
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/npx-cli.js", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project",
@@ -293,15 +301,15 @@ npm run test:smoke</code></pre>
             <!-- VS Code -->
             <div class="tab-panel" data-tab-panel="c-vscode">
               <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode</code></p>
-              <p><strong>Config file:</strong> <code>.vscode/mcp.json</code> inside your workspace root (portable via <code>${workspaceFolder}</code>).</p>
+              <p><strong>Config files:</strong> Workspace <code>.mcp.json</code> (Copilot native <code>mcpServers</code>) and legacy <code>.vscode/mcp.json</code> (<code>servers</code>), both portable via <code>${workspaceFolder}</code>.</p>
               <div class="code-panel">
-                <div class="code-head"><span>.vscode/mcp.json</span><button class="copy-button">Copy</button></div>
+                <div class="code-head"><span>.mcp.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
-  "servers": {
+  "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/npx-cli.js", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
@@ -310,21 +318,22 @@ npm run test:smoke</code></pre>
   }
 }</code></pre>
               </div>
-              <p>After writing the file, open the VS Code Command Palette (<code>Ctrl+Shift+P</code> / <code>Cmd+Shift+P</code>), run <strong>MCP: List Servers</strong>, start <code>scopekeep</code>, and approve the first-run trust prompt.</p>
+              <p><strong>Approval step:</strong> Trust the local MCP server when prompted, or run <strong>MCP: List Servers</strong> from the Command Palette (<code>Ctrl+Shift+P</code> / <code>Cmd+Shift+P</code>) and start <code>scopekeep</code>.</p>
             </div>
 
             <!-- Cursor -->
             <div class="tab-panel" data-tab-panel="c-cursor">
               <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cursor</code></p>
               <p><strong>Config file:</strong> <code>~/.cursor/mcp.json</code> (plus project rule <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>).</p>
+              <p><strong>Approval step:</strong> In Cursor CLI run <code>cursor-agent mcp enable scopekeep</code> then <code>cursor-agent mcp list</code>. In Cursor desktop, enable <strong>scopekeep</strong> under MCP settings.</p>
               <div class="code-panel">
                 <div class="code-head"><span>~/.cursor/mcp.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
   "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/scopekeep/index.js"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
@@ -335,18 +344,19 @@ npm run test:smoke</code></pre>
               </div>
             </div>
 
-            <!-- Antigravity / Gemini -->
-            <div class="tab-panel" data-tab-panel="c-antigravity">
-              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=antigravity</code></p>
-              <p><strong>Config file:</strong> <code>~/.gemini/config/mcp_config.json</code> (and workspace instructions in <code>.agents/AGENTS.md</code>).</p>
+            <!-- Claude Code -->
+            <div class="tab-panel" data-tab-panel="c-claudecode">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code</code> and hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup</code>.</p>
+              <p><strong>Config file:</strong> <code>~/.claude.json</code></p>
+              <p><strong>Approval step:</strong> Restart Claude Code and approve the <strong>scopekeep</strong> server when prompted.</p>
               <div class="code-panel">
-                <div class="code-head"><span>~/.gemini/config/mcp_config.json</span><button class="copy-button">Copy</button></div>
+                <div class="code-head"><span>~/.claude.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
   "mcpServers": {
     "scopekeep": {
       "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
+      "command": "/absolute/path/to/node",
+      "args": ["/absolute/path/to/scopekeep/index.js"],
       "env": {
         "SCOPEKEEP_PROJECT": "my-project",
         "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
@@ -357,9 +367,82 @@ npm run test:smoke</code></pre>
               </div>
             </div>
 
+            <!-- Codex CLI -->
+            <div class="tab-panel" data-tab-panel="c-codex">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=codex</code></p>
+              <p><strong>Config file:</strong> <code>~/.codex/config.toml</code> (adds or updates only <code>[mcp_servers.scopekeep]</code> while preserving existing TOML and comments).</p>
+              <p><strong>Approval step:</strong> Restart Codex CLI and mark this project as trusted when prompted.</p>
+              <div class="code-panel">
+                <div class="code-head"><span>~/.codex/config.toml</span><button class="copy-button">Copy</button></div>
+                <pre><code>[mcp_servers.scopekeep]
+command = "/absolute/path/to/node"
+args = ["/absolute/path/to/scopekeep/index.js"]
+
+[mcp_servers.scopekeep.env]
+SCOPEKEEP_PROJECT = "my-project"
+SCOPEKEEP_WORKSPACE_ROOT = "/absolute/path/to/my-project"</code></pre>
+              </div>
+            </div>
+
+            <!-- Windsurf -->
+            <div class="tab-panel" data-tab-panel="c-windsurf">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=windsurf</code></p>
+              <p><strong>Config file:</strong> <code>~/.codeium/windsurf/mcp_config.json</code> (<code>mcpServers.scopekeep</code>).</p>
+              <p><strong>Approval step:</strong> Open Cascade MCP settings and refresh/enable <strong>scopekeep</strong>.</p>
+            </div>
+
+            <!-- Gemini CLI -->
+            <div class="tab-panel" data-tab-panel="c-gemini">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini-cli</code> (alias: <code>--mcp=gemini</code>)</p>
+              <p><strong>Config file:</strong> <code>~/.gemini/settings.json</code> (<code>mcpServers.scopekeep</code>).</p>
+              <p><strong>Approval step:</strong> In Gemini CLI run <code>/mcp</code> to confirm the server, or set <code>"trust": true</code> for its tools.</p>
+            </div>
+
+            <!-- Antigravity -->
+            <div class="tab-panel" data-tab-panel="c-antigravity">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=antigravity</code></p>
+              <p><strong>Config file:</strong> <code>~/.gemini/config/mcp_config.json</code> (plus workspace instructions in <code>.agents/AGENTS.md</code>).</p>
+              <p><strong>Approval step:</strong> If Antigravity is in Restricted Mode, trust this workspace or allow MCP servers before starting <strong>scopekeep</strong>.</p>
+            </div>
+
+            <!-- Continue -->
+            <div class="tab-panel" data-tab-panel="c-continue">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=continue</code></p>
+              <p><strong>Config file:</strong> Workspace <code>.continue/mcpServers/scopekeep.yaml</code> (YAML); legacy <code>~/.continue/config.json</code> is also updated when present.</p>
+              <p><strong>Approval step:</strong> In Continue Agent mode, approve <strong>scopekeep</strong> under MCP settings if prompted.</p>
+            </div>
+
+            <!-- Zed -->
+            <div class="tab-panel" data-tab-panel="c-zed">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=zed</code></p>
+              <p><strong>Config file:</strong> <code>~/.config/zed/settings.json</code> (<code>context_servers.scopekeep</code>, preserving existing JSONC comments).</p>
+              <p><strong>Approval step:</strong> Open <strong>Settings &rarr; AI &rarr; MCP Servers</strong> and confirm <strong>scopekeep</strong> is active.</p>
+            </div>
+
+            <!-- Cline -->
+            <div class="tab-panel" data-tab-panel="c-cline">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cline</code></p>
+              <p><strong>Config file:</strong> <code>~/.cline/data/settings/cline_mcp_settings.json</code> (or <code>CLINE_MCP_SETTINGS_PATH</code>, or VS Code <code>globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json</code>).</p>
+              <p><strong>Approval step:</strong> Reload VS Code, start a new Cline task, and approve <strong>scopekeep</strong> if prompted.</p>
+            </div>
+
+            <!-- Roo Code -->
+            <div class="tab-panel" data-tab-panel="c-roo">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=roo</code></p>
+              <p><strong>Config file:</strong> VS Code <code>globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json</code> (or <code>ROO_MCP_SETTINGS_PATH</code>).</p>
+              <p><strong>Approval step:</strong> Reload VS Code, start a new Roo Code task, and approve <strong>scopekeep</strong> if prompted.</p>
+            </div>
+
+            <!-- Aider -->
+            <div class="tab-panel" data-tab-panel="c-aider">
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=aider</code></p>
+              <p><strong>Config file:</strong> <code>~/.aider.conf.yml</code> (<code>mcp:</code> entry). You can also run Aider directly with injected memory context via <code>scopekeep aider</code>.</p>
+              <p><strong>Approval step:</strong> Restart Aider and confirm the <strong>scopekeep</strong> MCP server is connected.</p>
+            </div>
+
             <!-- OpenCode -->
             <div class="tab-panel" data-tab-panel="c-opencode">
-              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root.</p>
+              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root (manual setup).</p>
               <div class="code-panel">
                 <div class="code-head"><span>opencode.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{
@@ -367,40 +450,12 @@ npm run test:smoke</code></pre>
   "mcp": {
     "scopekeep": {
       "type": "local",
-      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]
+      "command": ["/absolute/path/to/node", "/absolute/path/to/npx-cli.js", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]
     }
   }
 }</code></pre>
               </div>
-              <p>OpenCode launches the pinned local stdio process (<code>["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"]</code>) when started and closes it cleanly when you exit.</p>
-            </div>
-
-            <!-- Claude Code -->
-            <div class="tab-panel" data-tab-panel="c-claudecode">
-              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code</code> and hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup</code>.</p>
-              <p><strong>Config file:</strong> <code>~/.claude.json</code></p>
-              <div class="code-panel">
-                <div class="code-head"><span>~/.claude.json</span><button class="copy-button">Copy</button></div>
-                <pre><code>{
-  "mcpServers": {
-    "scopekeep": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
-      "env": {
-        "SCOPEKEEP_PROJECT": "my-project",
-        "SCOPEKEEP_WORKSPACE_ROOT": "/absolute/path/to/my-project"
-      }
-    }
-  }
-}</code></pre>
-              </div>
-            </div>
-
-            <!-- Aider & Continue -->
-            <div class="tab-panel" data-tab-panel="c-other">
-              <p><strong>Auto-configure:</strong> <code>node index.js init --mcp=aider,continue</code></p>
-              <p>Writes MCP entries to <code>~/.aider.conf.yml</code> (Aider) and <code>~/.continue/config.json</code> (Continue.dev). You can also run Aider directly with injected memory context via <code>node index.js aider</code>.</p>
+              <p>OpenCode launches the pinned local stdio process when started and closes it cleanly when you exit.</p>
             </div>
           </div>
         </section>

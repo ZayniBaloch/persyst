@@ -13,7 +13,7 @@ ScopeKeep is governed, local-first memory shared by default across your AI codin
 - **Shared by default (two-layer memory)**: shares your personal global preferences (`scope: "global"`, stored in `~/.scopekeep/global/scopekeep-global.db`) across non-sealed workspaces while keeping repo-specific decisions, rules, and architecture (`scope: "project"`) physically isolated in per-repo encrypted databases. Project memories always override conflicting global preferences, and cross-layer conflicts become review proposals rather than silent overwrites.
 - **Opt-in sealed mode per repo**: run `scopekeep init --sealed` (plus optional `--commit-config` to commit `.scopekeep.json`) or set `SCOPEKEEP_SEALED=1` for client/confidential repos. A sealed process never opens or creates the global database.
 - Separates project workspaces by a canonical repository-root hash and enforces that boundary in memory, search, graph, watcher, statistics, and evidence queries.
-- Supports MCP over stdio for VS Code, Cursor, Claude Code, Codex, and other MCP clients.
+- Supports MCP over stdio with built-in `init` and `doctor` coverage for 13 `--mcp` clients: `vscode`, `cursor`, `claude-code`, `claude-desktop`, `codex`, `windsurf`, `gemini-cli`, `antigravity`, `continue`, `zed`, `cline`, `roo`, and `aider` (see [docs/editors.md](docs/editors.md) for config paths and approval steps).
 - Re-injects governed context after Claude Code compaction via `SessionStart` (`source: "compact"`).
 - Keeps transcript capture off by default. Explicit capture directories and `SCOPEKEEP_CAPTURE_ENABLED=1` (alias `PERSYST_CAPTURE_ENABLED=1`) are required.
 - Redacts common credential patterns before memory persistence across both project and global layers.
@@ -57,7 +57,7 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --shared
 
 Mode precedence (highest first): `SCOPEKEEP_SEALED=1|0` env var > `<repo>/.scopekeep.json` > `~/.scopekeep/workspaces/<id>/settings.json` > default (`shared`). When an explicit `SCOPEKEEP_DB` / `PERSYST_DB` override or `SCOPEKEEP_USE_LEGACY_DB=1` is set, the global layer is disabled unless `SCOPEKEEP_GLOBAL_DB` is also set.
 
-For VS Code, the setup command creates `.vscode/mcp.json` with a local stdio server and a portable `${workspaceFolder}` boundary. VS Code will ask the user to trust the MCP server before it starts.
+For VS Code, the setup command creates both workspace `.mcp.json` (Copilot native `mcpServers`) and legacy `.vscode/mcp.json` (`servers`) with a local stdio server and a portable `${workspaceFolder}` boundary. VS Code will ask the user to trust the MCP server before it starts.
 
 To work from a source checkout instead:
 
@@ -68,7 +68,7 @@ node index.js
 
 ## Editor configuration
 
-`init --mcp=vscode` writes `.vscode/mcp.json` with a pinned stdio server and `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. Other editors are covered in [docs/editors.md](docs/editors.md).
+`init --mcp=vscode` writes both workspace `.mcp.json` (Copilot native `mcpServers`) and legacy `.vscode/mcp.json` (`servers`) with a pinned stdio server and `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. All 13 `--mcp` targets (`vscode`, `cursor`, `claude-code`, `claude-desktop`, `codex`, `windsurf`, `gemini-cli`, `antigravity`, `continue`, `zed`, `cline`, `roo`, `aider`) — with config paths and approval steps — are covered in [docs/editors.md](docs/editors.md).
 
 ## Local-first boundary
 

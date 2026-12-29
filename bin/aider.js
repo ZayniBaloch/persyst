@@ -47,7 +47,14 @@ async function connectToScopeKeep() {
 
   const transport = new StdioClientTransport({
     command: 'node',
-    args: [scopekeepPath]
+    args: [scopekeepPath, '--profile', 'full'],
+    env: {
+      ...process.env,
+      SCOPEKEEP_TOOL_PROFILE: 'full',
+      PERSYST_TOOL_PROFILE: 'full',
+      SCOPEKEEP_TOOLSET: 'full',
+      PERSYST_TOOLSET: 'full'
+    }
   });
 
   persystClient = new Client({

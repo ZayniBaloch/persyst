@@ -5,6 +5,9 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Hook child MCP profile isolation (#52)**:
+  - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
+  - The interactive MCP server default remains `core` (8 tools).
 - **CLI/SQLite startup hardening**:
   - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.
   - Native addon ABI mismatches (for example Node.js 26 with a Node 22 prebuild) produce a clean diagnostic that recommends Node.js 20/22/24 LTS or `npm rebuild better-sqlite3-multiple-ciphers`, instead of an uncaught stack trace and `rm -rf ~/.npm/_npx`.

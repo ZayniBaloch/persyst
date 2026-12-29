@@ -37,7 +37,7 @@
 import { fileURLToPath } from 'url';
 import { dirname, resolve, join } from 'path';
 import { spawn } from 'child_process';
-import { writeFileSync, readdirSync, mkdirSync, existsSync, readFileSync } from 'fs';
+import { writeFileSync, readdirSync, mkdirSync, existsSync, readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import http from 'http';
 
@@ -312,32 +312,52 @@ function createStdioMcpClient({ command, args, env, timeoutMs = CONNECTION_TIMEO
 }
 
 /**
- * Connect to the ScopeKeep MCP server as a client over stdio JSON-RPC.
+ * Build the child MCP launch for the hook.
+ * The hook is an internal non-LLM client and always needs the full tool
+ * surface (`ingest_git_commits`, `get_recent_memories`, `get_important_memories`).
+ * Never inherit the user's interactive SCOPEKEEP_TOOL_PROFILE / TOOLSET.
  */
-async function connectToScopeKeep(cwd) {
-  // Resolve the path to ScopeKeep's index.js
-  let persystPath = '{{PERSYST_INDEX_PATH}}';
-  if (persystPath.startsWith('{{')) {
+export function buildHookChildLaunch(cwd, {
+  persystPath: persystPathOverride,
+  packageSpec: packageSpecOverride,
+  env = process.env
+} = {}) {
+  let persystPath = persystPathOverride ?? '{{PERSYST_INDEX_PATH}}';
+  if (String(persystPath).startsWith('{{')) {
     persystPath = resolve(__dirname, '..', 'index.js');
   }
 
-  let packageSpec = '{{PERSYST_PACKAGE_SPEC}}';
-  if (packageSpec.startsWith('{{')) {
+  let packageSpec = packageSpecOverride ?? '{{PERSYST_PACKAGE_SPEC}}';
+  if (String(packageSpec).startsWith('{{')) {
     packageSpec = '@zainbaluch/scopekeep@alpha';
   }
 
-  const workspaceRoot = cwd || process.env.SCOPEKEEP_WORKSPACE_ROOT || process.env.PERSYST_WORKSPACE_ROOT || process.cwd();
+  const workspaceRoot = cwd || env.SCOPEKEEP_WORKSPACE_ROOT || env.PERSYST_WORKSPACE_ROOT || process.cwd();
   const childEnv = {
-    ...process.env,
+    ...env,
     SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,
-    SCOPEKEEP_TOOL_PROFILE: process.env.SCOPEKEEP_TOOL_PROFILE || 'full'
+    SCOPEKEEP_TOOL_PROFILE: 'full',
+    PERSYST_TOOL_PROFILE: 'full',
+    SCOPEKEEP_TOOLSET: 'full',
+    PERSYST_TOOLSET: 'full'
   };
 
   const hasLocalEntry = existsSync(persystPath);
   const command = hasLocalEntry
     ? process.execPath
     : (process.platform === 'win32' ? 'npx.cmd' : 'npx');
-  const args = hasLocalEntry ? [persystPath] : ['-y', packageSpec];
+  const args = hasLocalEntry
+    ? [persystPath, '--profile', 'full']
+    : ['-y', packageSpec, '--profile', 'full'];
+
+  return { command, args, env: childEnv, hasLocalEntry, persystPath, packageSpec };
+}
+
+/**
+ * Connect to the ScopeKeep MCP server as a client over stdio JSON-RPC.
+ */
+async function connectToScopeKeep(cwd) {
+  const { command, args, env: childEnv } = buildHookChildLaunch(cwd);
 
   const client = createStdioMcpClient({
     command,
@@ -680,4 +700,15 @@ async function main() {
   }
 }
 
-main();
+function isExecutedDirectly() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(resolve(process.argv[1])) === realpathSync(__filename);
+  } catch {
+    return resolve(process.argv[1]) === __filename;
+  }
+}
+
+if (isExecutedDirectly()) {
+  main();
+}

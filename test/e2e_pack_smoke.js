@@ -228,6 +228,15 @@ export async function main() {
     }
 
     const sharedEnv = { ...baseEnv, SCOPEKEEP_WORKSPACE_ROOT: sharedRepo };
+    const doctorOut = run(NPX, ['--no-install', 'scopekeep', 'doctor', '--json'], {
+      cwd: sharedRepo,
+      env: sharedEnv,
+      timeout: 180000
+    });
+    const doctorReport = JSON.parse(doctorOut.stdout);
+    if (!doctorReport.ok || doctorReport.failures !== 0) {
+      throw new Error(`doctor --json reported failures: ${doctorOut.stdout}`);
+    }
     const core = startMcp(sharedRepo, sharedEnv);
     await core.init();
     const coreTools = await core.send('tools/list', {});
@@ -256,7 +265,7 @@ export async function main() {
     await full.init();
     const fullTools = await full.send('tools/list', {});
     const fullCount = (fullTools.result?.tools || []).length;
-    if (fullCount < 20) throw new Error(`full profile expected many tools, got ${fullCount}`);
+    if (fullCount !== 23) throw new Error(`full profile expected 23 tools, got ${fullCount}`);
     await full.close();
 
     const exportPath = join(sharedRepo, 'export.jsonl');

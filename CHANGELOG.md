@@ -5,6 +5,9 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Blocking macOS CI & concurrency (#78)**:
+  - Added PR-only `concurrency` (`cancel-in-progress` for `pull_request`, never cancelling `master`/`v*` tags/`workflow_dispatch`), pinned Apple Silicon (`macos-15`) with a 2-version PR matrix (`20.19.0`, `24`) and full 5-version + Intel (`macos-15-intel`, replacing retired `macos-13`) matrix on `master`/tags, made `test-macos` blocking, added `timeout-minutes` to every job, and gated `publish` on the full matrix (`test`, `test-macos`, `npm-compat`, `docker`, `restricted-env`).
+  - Packed-tarball smoke (`test/e2e_pack_smoke.js`) now explicitly verifies `doctor --json` and exact tool counts (`8` core, `23` full).
 - **Zod 4 migration (#63)**:
   - Upgraded `zod` from `^3.23.0` to `^4.6.7`, resolving `GHSA-mrhx-c7xc-m3w5` (`npm audit` reports 0 vulnerabilities).
   - Migrated `scopekeep_advanced` router `args` schema to `z.record(z.string(), z.unknown())` and added regression coverage verifying all 23 MCP tool schemas, parameter names, defaults, validation errors, and stored memory format remain unchanged across `core`, `full`, and `compact` profiles.

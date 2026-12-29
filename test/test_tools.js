@@ -95,4 +95,54 @@ test('MCP Tools Handlers', async (t) => {
     const data = JSON.parse(res.content[0].text);
     assert.ok(data.contradictions_detected?.some(c => c.status === 'pending_review' && c.suggested_resolution === 'supersede'), JSON.stringify(data));
   });
+
+  await t.test('#104 same-agent Stripe to Paddle reversal is flagged in default mode and superseded with auto_supersede: true', async () => {
+    const handler = handlers['add_memory'];
+
+    // Default review mode (auto_supersede omitted/false) with same agent_id
+    const m1Res = await handler({
+      content: 'Use Stripe for subscription billing',
+      importance: 0.9,
+      agent_id: 'cursor'
+    });
+    const m1 = JSON.parse(m1Res.content[0].text);
+    const m2Res = await handler({
+      content: 'We switched from Stripe to Paddle for subscription billing',
+      importance: 0.9,
+      agent_id: 'cursor'
+    });
+    const m2 = JSON.parse(m2Res.content[0].text);
+    assert.ok(
+      m2.contradictions_detected?.some(
+        c => c.existing_memory_id === m1.id && c.status === 'pending_review' && c.suggested_resolution === 'supersede'
+      ),
+      `Expected pending_review/supersede for same-agent reversal, got: ${JSON.stringify(m2)}`
+    );
+    assert.equal(getMemoryById(m1.id).valid_until, null, 'review mode must not auto-close valid_until');
+
+    // Explicit auto_supersede: true with same agent_id
+    const a1Res = await handler({
+      content: 'Use Stripe for checkout processing',
+      importance: 0.9,
+      agent_id: 'cursor',
+      shared: false
+    });
+    const a1 = JSON.parse(a1Res.content[0].text);
+    const a2Res = await handler({
+      content: 'We switched from Stripe to Paddle for checkout processing',
+      importance: 0.9,
+      agent_id: 'cursor',
+      shared: false,
+      auto_supersede: true
+    });
+    const a2 = JSON.parse(a2Res.content[0].text);
+    assert.ok(
+      a2.contradictions_detected?.some(
+        c => c.existing_memory_id === a1.id && c.status === 'superseded' && c.suggested_resolution === 'superseded'
+      ),
+      `Expected superseded for same-agent reversal with auto_supersede: true, got: ${JSON.stringify(a2)}`
+    );
+    const closedRow = db.prepare('SELECT valid_until FROM memories WHERE id = ?').get(a1.id);
+    assert.ok(closedRow && closedRow.valid_until != null, 'auto_supersede: true must close valid_until');
+  });
 });

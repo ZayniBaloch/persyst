@@ -11,6 +11,8 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
 ```
 
+> **Note:** Expanded `doctor` checks (`npm.cmd`, `git`, all editor configs, MCP startup), `doctor --json`, and `--profile` require the next release (`3.0.0-alpha.4`) or a `master` checkout (`node index.js doctor`).
+
 Path notes from the current code:
 
 - User data defaults to `%USERPROFILE%\.scopekeep` (`os.homedir()`).

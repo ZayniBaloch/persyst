@@ -77,4 +77,6 @@ Appends a ScopeKeep MCP block to `~/.aider.conf.yml`.
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
 ```
 
+> **Note:** The expanded editor-config and MCP startup checks in `doctor` require the next release (`3.0.0-alpha.4`) or a `master` checkout (`git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install && node index.js doctor`).
+
 A missing editor config is a warning. A present but invalid config is a blocking failure.

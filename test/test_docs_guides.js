@@ -63,3 +63,31 @@ test('#53 public HTML docs describe core as the default profile', () => {
     assert.match(snippet, /full|opt-in|complete|profile/i, `bare 23-tool claim: ${snippet}`);
   }
 });
+
+test('#72 docs version pins match package.json, flag unreleased alpha.3 drift, and link rendered troubleshooting', () => {
+  const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
+  const filesToCheck = ['README.md', ...GUIDES];
+  for (const rel of filesToCheck) {
+    const content = readFileSync(join(REPO, rel), 'utf8');
+    const pins = [...content.matchAll(/@zainbaluch\/scopekeep@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/g)];
+    for (const [, pinnedVersion] of pins) {
+      assert.equal(pinnedVersion, pkg.version, `${rel} pins ${pinnedVersion} but package.json is ${pkg.version}`);
+    }
+  }
+
+  if (pkg.version === '3.0.0-alpha.3') {
+    for (const rel of ['README.md', 'docs/quickstart.md', 'docs/profiles.md', 'docs/troubleshooting.md']) {
+      const content = readFileSync(join(REPO, rel), 'utf8');
+      assert.match(content, /3\.0\.0-alpha\.4|next release/i, `${rel} must flag unreleased features while pinned to 3.0.0-alpha.3`);
+      assert.match(content, /node index\.js/, `${rel} must include the source-checkout command for unreleased master features`);
+    }
+  }
+
+  const docsHtml = readFileSync(join(REPO, 'docs/docs.html'), 'utf8');
+  assert.doesNotMatch(docsHtml, /href="troubleshooting\.md"/, 'docs/docs.html must not link raw relative troubleshooting.md under .nojekyll');
+  assert.match(
+    docsHtml,
+    /href="https:\/\/github\.com\/ZayniBaloch\/persyst\/blob\/master\/docs\/troubleshooting\.md"/,
+    'docs/docs.html should link to the rendered GitHub blob URL for docs/troubleshooting.md'
+  );
+});

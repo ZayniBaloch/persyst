@@ -115,6 +115,27 @@ Remove ScopeKeep's workspace integration without deleting memories:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
 ```
 
+## Importing existing project rules (`import-rules`)
+
+Bootstrap ScopeKeep from existing repo rule files without re-typing team conventions:
+
+```bash
+# Preview without creating or modifying any database or key files (read-only)
+scopekeep import-rules --dry-run
+
+# Import discovered rules into project memory (or use the alias)
+scopekeep import-rules
+scopekeep import --from=rules
+
+# Optional flags: import into global scope, or skip embedding generation
+scopekeep import-rules CLAUDE.md --scope=global
+scopekeep import-rules --skip-embeddings
+```
+
+- **Supported sources:** `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc` (and `.md`), and `.github/copilot-instructions.md` (plus `.agents/AGENTS.md`), or a single explicit path.
+- **Automatic code anchors & staleness:** Any rule referencing a repository file path automatically attaches a SHA-256 code anchor so recall flags the rule as stale when that file changes.
+- **Safe & idempotent:** Secrets are redacted with `redactSecrets()` before printing, deduplicating, or persisting; boilerplate sections (`License`, `Overview`, and the ScopeKeep-injected `# ScopeKeep Memory Integration` / `PERSYST_CONTEXT` block) are skipped; repeated runs and existing equivalent memories (with or without `Rule:` / `[Heading]` prefixes) are deduplicated; `--dry-run` is strictly read-only and leaves the filesystem and database untouched.
+
 ## MCP tool profiles (lean `core` default)
 
 ScopeKeep starts in the lean **`core` profile by default** (8 tools: `add_memory`, `save_conversation_insights`, `search_memories`, `get_memory`, `update_memory`, `delete_memory`, `get_memory_history`, `get_optimized_context`), cutting per-turn `tools/list` schema overhead by **68.2%** (`~1,666` tokens vs `~5,245` tokens for all 23 tools).

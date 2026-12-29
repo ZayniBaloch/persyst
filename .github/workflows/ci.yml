@@ -22,6 +22,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   test:
     name: Test (Node ${{ matrix.node-version }}, ${{ matrix.os }})
@@ -29,8 +33,6 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
-      # macOS coverage runs in the non-blocking test-macos job below so
-      # GitHub-hosted macOS runner queue cancellations cannot block PRs or publish (#48).
       matrix:
         os: [ubuntu-latest, windows-latest]
         node-version: ['20.19.0', '20', '22', '24', '26']
@@ -85,14 +87,17 @@ jobs:
         run: npm run test:e2e
 
   test-macos:
-    name: Test (Node ${{ matrix.node-version }}, macos-latest, non-blocking)
-    runs-on: macos-latest
-    continue-on-error: true
+    name: Test (Node ${{ matrix.node-version }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # Pull requests run the minimum supported (20.19.0) and current LTS (24)
+      # on Apple Silicon (macos-15) to avoid starving free-tier macOS runner slots.
+      # Pushes to master, v* tags, and workflow_dispatch run the full macOS
+      # matrix plus an Intel Mac (macos-15-intel, replacing retired macos-13) leg (#78).
       matrix:
-        node-version: ['20.19.0', '20', '22', '24', '26']
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"os":"macos-15","node-version":"20.19.0"},{"os":"macos-15","node-version":"24"}]' || '[{"os":"macos-15","node-version":"20.19.0"},{"os":"macos-15","node-version":"20"},{"os":"macos-15","node-version":"22"},{"os":"macos-15","node-version":"24"},{"os":"macos-15","node-version":"26"},{"os":"macos-15-intel","node-version":"24"}]') }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -226,8 +231,9 @@ jobs:
 
   publish:
     name: Publish to npm
-    needs: test
+    needs: [test, test-macos, npm-compat, docker, restricted-env]
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)
     permissions:
       contents: write

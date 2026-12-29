@@ -79,7 +79,7 @@
     "better-sqlite3-multiple-ciphers": "^12.11.1",
     "chokidar": "^5.0.0",
     "sqlite-vec": "^0.1.9",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "overrides": {
     "@hono/node-server": "2.1.6",

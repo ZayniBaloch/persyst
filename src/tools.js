@@ -1913,7 +1913,7 @@ export function registerTools(server, options = {}) {
 
     const routerSchemaShape = {
       action: z.enum(actionValues).describe('Advanced tool name to invoke, or "help" to list exact parameters'),
-      args: z.record(z.unknown()).optional().default({}).describe('Arguments object matching the chosen action')
+      args: z.record(z.string(), z.unknown()).optional().default({}).describe('Arguments object matching the chosen action')
     };
     toolHandlers.set('scopekeep_advanced', routerHandler);
     toolMetadata.set('scopekeep_advanced', {

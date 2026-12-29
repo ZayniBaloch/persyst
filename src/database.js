@@ -17,7 +17,9 @@ import {
   isPlaintextSqlite,
   isEncryptedSqliteFile,
   configureJournalMode,
-  ensureMemoriesVecTable
+  ensureMemoriesVecTable,
+  ensureKeyFileAtomic,
+  withDatabaseInitLock
 } from './sqlite-compat.js';
 import { compressFact } from './summarizer.js';
 import { dirname, join } from 'path';
@@ -135,16 +137,7 @@ function getDatabaseKey() {
   }
 
   const keyPath = process.env.SCOPEKEEP_DB_KEY_FILE || join(dirname(DB_PATH === ':memory:' ? join(DB_DIR, 'scopekeep.db') : DB_PATH), 'scopekeep.key');
-  if (!existsSync(keyPath)) {
-    ensurePrivateDir(dirname(keyPath));
-    writeFileSync(keyPath, `${randomBytes(32).toString('hex')}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-      flag: 'wx'
-    });
-  }
-  restrictPrivateFile(keyPath);
-  const material = readFileSync(keyPath, 'utf8').trim();
+  const material = ensureKeyFileAtomic(keyPath, ensurePrivateDir, restrictPrivateFile);
   if (material.length < 32) {
     throw new Error(`ScopeKeep database key file is invalid: ${keyPath}`);
   }
@@ -191,6 +184,7 @@ function openDatabase(path) {
   }
 
   connection.pragma(`key='${key}'`);
+  try { connection.pragma('busy_timeout = 10000'); } catch (_) {}
   connection.prepare('SELECT count(*) AS count FROM sqlite_master').get();
   return { connection, driver, encryptionEnabled: true, fallbackReason: null };
 }
@@ -265,7 +259,9 @@ function initializeDatabase() {
   }
   databaseInitializing = true;
   try {
-    initializeDatabaseUnsafe();
+    withDatabaseInitLock(DB_PATH, () => {
+      initializeDatabaseUnsafe();
+    });
   } catch (err) {
     try { dbInstance?.close(); } catch (_) {}
     dbInstance = null;

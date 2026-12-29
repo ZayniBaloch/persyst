@@ -48,7 +48,8 @@ Warnings do not fail doctor. Failures do.
 | Editors detected | Informational list of editors found on this machine | Run `scopekeep init --mcp=<editor>` for the editor you use. |
 | VS Code MCP | Config not found | Run `scopekeep init --mcp=vscode`. |
 | Cursor MCP | Config not found, or `cursor-agent` lists `scopekeep` as `needs approval` | Run `scopekeep init --mcp=cursor`, then `cursor-agent mcp enable scopekeep` (or enable it in Cursor MCP settings). |
-| Editor Node ABI | A configured editor launches a different Node.js binary whose ABI cannot load `better-sqlite3-multiple-ciphers` | Re-run `scopekeep init` with the desired Node.js (to pin its absolute path) or run `npm rebuild better-sqlite3-multiple-ciphers`. |
+| Editor Node ABI | A configured editor launches a Node.js binary that is missing or incompatible with the active SQLite driver | Re-run `scopekeep init` with the desired Node.js (to pin its absolute path). |
+| Editor launch config | A configured editor uses bare `npx`/`node`, a Windows `.cmd` wrapper, or an unexpanded `${workspaceFolder}` in a global config | Re-run `scopekeep init` so configs use an absolute Node.js binary and concrete workspace paths for global configs. |
 | Claude Code MCP | Config not found | Run `scopekeep init --mcp=claude-code` if you use Claude Code. |
 | Claude Desktop | Config not found | Run `scopekeep init --mcp=claude-desktop` if you use Claude Desktop. |
 | Continue MCP | Config not found | Run `scopekeep init --mcp=continue` if you use Continue. |

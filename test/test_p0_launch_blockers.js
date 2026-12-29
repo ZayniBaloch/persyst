@@ -33,13 +33,14 @@ test('#4 --help, help, --version exit 0; unknown command exits 2', () => {
   assert.match(bad.stderr, /Unknown command/);
 });
 
-test('#3 generated VS Code config launches the scoped pinned package', async () => {
+test('#3 generated VS Code config launches the scoped pinned package without bare npx', async () => {
   const { writeVSCodeConfig, PINNED_PACKAGE } = await import('../bin/init.js');
   const ws = mkdtempSync(join(tmpdir(), 'scopekeep-p0-vscode-'));
   assert.equal(writeVSCodeConfig('fixture', ws), true);
   const config = JSON.parse(readFileSync(join(ws, '.vscode', 'mcp.json'), 'utf8'));
-  assert.match(config.servers.scopekeep.command, /(^|[\\/])npx(\.cmd|\.exe)?$/i);
-  assert.deepEqual(config.servers.scopekeep.args, ['-y', PINNED_PACKAGE]);
+  assert.match(config.servers.scopekeep.command, /(^|[\\/])(node|npx)(\.cmd|\.exe)?$/i);
+  assert.notEqual(config.servers.scopekeep.command, 'npx');
+  assert.deepEqual(config.servers.scopekeep.args.slice(-2), ['-y', PINNED_PACKAGE]);
   assert.equal(PINNED_PACKAGE, `${pkg.name}@${pkg.version}`);
   assert.equal(PINNED_PACKAGE, '@zainbaluch/scopekeep@3.0.0-alpha.3');
 });
@@ -127,7 +128,12 @@ test('#7 post-commit hook: existing hook preserved + backed up, husky dir respec
   const hook = readFileSync(join(hooksDir, 'post-commit'), 'utf8');
   assert.match(hook, /my-own-hook/, 'existing hook content preserved');
   assert.match(hook, /ScopeKeep Git Commit Ingestion Hook/);
-  assert.match(hook, new RegExp(`${pkg.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@${pkg.version.replaceAll('.', '\\.')}`));
+  const pinnedRe = new RegExp(`${pkg.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}@${pkg.version.replaceAll('.', '\\.')}`);
+  assert.ok(
+    pinnedRe.test(hook) || /index\.js['"]?\s+ingest\s+"\$PWD"\s+5/.test(hook),
+    `hook must invoke pinned package or absolute local index.js, got:\n${hook}`
+  );
+  assert.doesNotMatch(hook, /^\s*npx\s+/m, 'hook must not rely on bare npx on minimal GUI PATH');
   assert.ok(readdirSync(hooksDir).some(f => f.includes('.scopekeep-backup-')), 'hook backup exists');
 
   // Second run is a no-op (marker present).

@@ -23,10 +23,32 @@ export function computeWorkspaceId(workspaceRoot) {
   return `ws_${createHash('sha256').update(canonical).digest('hex').slice(0, 20)}`;
 }
 
+const UNEXPANDED_TEMPLATE_RE = /\$\{[^}]+\}/;
+
+export function hasUnexpandedTemplateToken(value) {
+  return typeof value === 'string' && UNEXPANDED_TEMPLATE_RE.test(value);
+}
+
 export function resolveWorkspaceRoot(env = process.env) {
-  return canonicalizeWorkspaceRoot(
-    getEnv('SCOPEKEEP_WORKSPACE_ROOT', undefined, env) || process.cwd()
-  );
+  const configuredRoot = getEnv('SCOPEKEEP_WORKSPACE_ROOT', undefined, env);
+  if (configuredRoot) {
+    if (!hasUnexpandedTemplateToken(configuredRoot)) {
+      return canonicalizeWorkspaceRoot(configuredRoot);
+    }
+    console.error(
+      `[scopekeep] Warning: SCOPEKEEP_WORKSPACE_ROOT="${configuredRoot}" contains an unexpanded template token; ` +
+      'falling back to CLAUDE_PROJECT_DIR or process.cwd(). Re-run `scopekeep init` to write a concrete path for global configs.'
+    );
+  }
+
+  const claudeProjectDir = env && typeof env.CLAUDE_PROJECT_DIR === 'string'
+    ? env.CLAUDE_PROJECT_DIR.trim()
+    : '';
+  if (claudeProjectDir && !hasUnexpandedTemplateToken(claudeProjectDir)) {
+    return canonicalizeWorkspaceRoot(claudeProjectDir);
+  }
+
+  return canonicalizeWorkspaceRoot(process.cwd());
 }
 
 export function resolveWorkspaceId(workspaceRoot = resolveWorkspaceRoot(), env = process.env) {

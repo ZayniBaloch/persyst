@@ -28,13 +28,19 @@ Warnings do not fail doctor. Failures do.
 | Memory mode | Workspace mode or global DB could not be read | Re-run with `SCOPEKEEP_DEBUG=1` and fix the reported database error. |
 | Workspace access | Workspace root is not readable and writable | Grant read/write access, or set `SCOPEKEEP_WORKSPACE_ROOT` to a writable path. |
 | SQLite integrity | Database could not be opened or `quick_check` failed | Fix the native addon / encryption error printed by doctor, then re-run. |
-| VS Code MCP | `.vscode/mcp.json` exists but is invalid, unpinned, or missing the server | Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken file. |
+| VS Code MCP | `.mcp.json` or `.vscode/mcp.json` exists but is invalid, unpinned, or missing the server | Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken file. |
 | Cursor MCP | `~/.cursor/mcp.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=cursor` after fixing the file. |
 | Claude Code MCP | `~/.claude.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=claude-code` after fixing the file. |
 | Claude Desktop | Claude Desktop config exists but is invalid JSON | Re-run `scopekeep init --mcp=claude-desktop` after fixing the file. |
-| Continue MCP | `~/.continue/config.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=continue` after fixing the file. |
-| Gemini MCP | Gemini MCP config exists but is invalid JSON | Re-run `scopekeep init --mcp=gemini` after fixing the file. |
-| Aider MCP | `~/.aider.conf.yml` exists but cannot be read | Re-run `scopekeep init --mcp=aider` after fixing the file. |
+| Continue MCP | `.continue/mcpServers/scopekeep.yaml` is invalid YAML, or legacy `~/.continue/config.json` is invalid JSON | Re-run `scopekeep init --mcp=continue` after fixing the file. |
+| Gemini MCP | `~/.gemini/settings.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=gemini-cli` after fixing the file. |
+| Antigravity MCP | `~/.gemini/config/mcp_config.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=antigravity` after fixing the file. |
+| Codex MCP | `~/.codex/config.toml` exists but is invalid TOML | Re-run `scopekeep init --mcp=codex` after fixing the file. |
+| Windsurf MCP | Windsurf `mcp_config.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=windsurf` after fixing the file. |
+| Zed MCP | `~/.config/zed/settings.json` exists but is invalid JSON/JSONC | Re-run `scopekeep init --mcp=zed` after fixing the file. |
+| Cline MCP | Cline `cline_mcp_settings.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=cline` after fixing the file. |
+| Roo MCP | Roo Code `mcp_settings.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=roo` after fixing the file. |
+| Aider MCP | `~/.aider.conf.yml` exists but is invalid YAML or cannot be read | Re-run `scopekeep init --mcp=aider` after fixing the file. |
 | MCP server startup | stdio `initialize` / `tools/list` failed or timed out | Run `scopekeep --help` and `node index.js` from the package, then fix Node/native SQLite errors shown on stderr. |
 | Doctor | Unexpected exception while collecting checks | Re-run with `SCOPEKEEP_DEBUG=1` or `--debug` for details. |
 
@@ -49,11 +55,17 @@ Warnings do not fail doctor. Failures do.
 | VS Code MCP | Config not found | Run `scopekeep init --mcp=vscode`. |
 | Cursor MCP | Config not found, or `cursor-agent` lists `scopekeep` as `needs approval` | Run `scopekeep init --mcp=cursor`, then `cursor-agent mcp enable scopekeep` (or enable it in Cursor MCP settings). |
 | Editor Node ABI | A configured editor launches a Node.js binary that is missing or incompatible with the active SQLite driver | Re-run `scopekeep init` with the desired Node.js (to pin its absolute path). |
-| Editor launch config | A configured editor uses bare `npx`/`node`, a Windows `.cmd` wrapper, or an unexpanded `${workspaceFolder}` in a global config | Re-run `scopekeep init` so configs use an absolute Node.js binary and concrete workspace paths for global configs. |
+| Editor launch config | A configured client (including Claude Desktop, Cursor, Windsurf, Zed, and Antigravity) uses bare `npx`/`node`, a Windows `.cmd` wrapper, or an unexpanded `${workspaceFolder}` in a global config | Re-run `scopekeep init` so configs use an absolute Node.js binary and concrete workspace paths for global configs. |
 | Claude Code MCP | Config not found | Run `scopekeep init --mcp=claude-code` if you use Claude Code. |
 | Claude Desktop | Config not found | Run `scopekeep init --mcp=claude-desktop` if you use Claude Desktop. |
 | Continue MCP | Config not found | Run `scopekeep init --mcp=continue` if you use Continue. |
-| Gemini MCP | Config not found | Run `scopekeep init --mcp=gemini` if you use Gemini. |
+| Gemini MCP | Config not found | Run `scopekeep init --mcp=gemini-cli` if you use Gemini CLI. |
+| Antigravity MCP | Config not found | Run `scopekeep init --mcp=antigravity` if you use Antigravity. |
+| Codex MCP | Config not found | Run `scopekeep init --mcp=codex` if you use Codex CLI. |
+| Windsurf MCP | Config not found | Run `scopekeep init --mcp=windsurf` if you use Windsurf. |
+| Zed MCP | Config not found | Run `scopekeep init --mcp=zed` if you use Zed. |
+| Cline MCP | Config not found | Run `scopekeep init --mcp=cline` if you use Cline. |
+| Roo MCP | Config not found | Run `scopekeep init --mcp=roo` if you use Roo Code. |
 | Aider MCP | Config not found | Run `scopekeep init --mcp=aider` if you use Aider. |
 | Portable boundary | VS Code config does not use `${workspaceFolder}` | Re-run `scopekeep init --mcp=vscode`. |
 | Claude compaction | SessionStart hook is missing or does not cover `compact` | Run `scopekeep setup`. |

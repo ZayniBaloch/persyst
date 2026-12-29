@@ -408,39 +408,41 @@ async function main() {
 
       const cdCfg = JSON.parse(readFileSync(cdPath, 'utf8')).mcpServers.scopekeep;
       const cursorCfg = JSON.parse(readFileSync(join(home, '.cursor', 'mcp.json'), 'utf8')).mcpServers.scopekeep;
+      const selfTestBareNpx = process.env.SCOPEKEEP_E2E_SELFTEST_BARE_NPX === '1';
+
+      const buildScenario34LaunchEnv = (skDir, cfgEnv) => (IS_WIN
+        ? {
+            SystemRoot: process.env.SystemRoot || 'C:\\Windows',
+            COMSPEC: process.env.COMSPEC || 'C:\\Windows\\System32\\cmd.exe',
+            TEMP: tmpdir(),
+            TMP: tmpdir(),
+            HOME: home,
+            USERPROFILE: home,
+            APPDATA: appData,
+            NODE_ENV: 'production',
+            SCOPEKEEP_DIR: skDir,
+            SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
+            SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
+            ...cfgEnv
+          }
+        : {
+            HOME: home,
+            PATH: '/usr/bin:/bin',
+            NODE_ENV: 'production',
+            SCOPEKEEP_DIR: skDir,
+            SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
+            SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
+            ...cfgEnv
+          });
+
+      if (selfTestBareNpx) {
+        cursorCfg.command = 'npx';
+        cursorCfg.args = ['-y', '--package', tarball, 'scopekeep'];
+      }
 
       for (const [clientName, cfg] of [['claude-desktop', cdCfg], ['cursor', cursorCfg]]) {
-        assert.notEqual(cfg.command, 'npx', `${clientName} must not write bare npx`);
-        assert.notEqual(cfg.command, 'node', `${clientName} must not write bare node`);
-        if (IS_WIN) {
-          assert.doesNotMatch(cfg.command, /\.(cmd|bat)$/i, `${clientName} must not point to .cmd/.bat on Windows`);
-        }
-
         const skDir = join(home, `.scopekeep-${clientName}`);
-        const launchEnv = IS_WIN
-          ? {
-              SystemRoot: process.env.SystemRoot || 'C:\\Windows',
-              COMSPEC: process.env.COMSPEC || 'C:\\Windows\\System32\\cmd.exe',
-              TEMP: tmpdir(),
-              TMP: tmpdir(),
-              HOME: home,
-              USERPROFILE: home,
-              APPDATA: appData,
-              NODE_ENV: 'production',
-              SCOPEKEEP_DIR: skDir,
-              SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
-              SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
-              ...cfg.env
-            }
-          : {
-              HOME: home,
-              PATH: '/usr/bin:/bin',
-              NODE_ENV: 'production',
-              SCOPEKEEP_DIR: skDir,
-              SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
-              SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
-              ...cfg.env
-            };
+        const launchEnv = buildScenario34LaunchEnv(skDir, cfg.env);
 
         await runMcpRoundTrip({
           label: `scenario-3-4-generated-${clientName}`,
@@ -451,25 +453,60 @@ async function main() {
           env: launchEnv,
           marker: `EditorLaunchS34_${clientName.replace('-', '_')}`
         });
+        assert.notEqual(cfg.command, 'npx', `${clientName} must not write bare npx`);
+        assert.notEqual(cfg.command, 'node', `${clientName} must not write bare node`);
+        if (IS_WIN) {
+          assert.doesNotMatch(cfg.command, /\.(cmd|bat)$/i, `${clientName} must not point to .cmd/.bat on Windows`);
+        }
         assertEncryptedWorkspaceDb(skDir, ws);
       }
 
-      // Negative regression assertion: intentionally pointing a config at bare
-      // `npx` fails when the PATH contains no npx. This proves the suite catches a
-      // regression back to GUI-minimal-PATH-incompatible launch commands.
-      const emptyPathDir = join(root, 'empty-bin');
-      mkdirSync(emptyPathDir, { recursive: true });
-      const bareProbe = spawnSync('npx', ['-v'], {
-        cwd: ws,
-        encoding: 'utf8',
-        shell: false,
-        windowsHide: true,
-        env: { HOME: home, USERPROFILE: home, PATH: emptyPathDir }
-      });
-      assert.ok(
-        bareProbe.error || bareProbe.status !== 0,
-        `Negative assertion failed: bare npx unexpectedly succeeded under minimal PATH=${emptyPathDir}`
-      );
+      // Negative regression assertion (#106): feed a synthetic bare-npx (and on
+      // Windows, npx.cmd) config through the exact same runMcpRoundTrip harness
+      // and Scenario 3 & 4 launchEnv so the suite proves it catches regressions.
+      const negativeArgs = ['-y', '--package', tarball, 'scopekeep'];
+      if (!IS_WIN) {
+        if (existsSync('/usr/bin/npx') || existsSync('/bin/npx')) {
+          console.log('  [SKIP] Scenario 3/4 bare-npx negative guard skipped: /usr/bin/npx or /bin/npx exists on this runner');
+        } else {
+          await assert.rejects(
+            () => runMcpRoundTrip({
+              label: 'scenario-3-4-negative-bare-npx',
+              command: 'npx',
+              args: negativeArgs,
+              cwd: tmpdir(),
+              shell: false,
+              timeoutMs: 10000,
+              env: buildScenario34LaunchEnv(join(home, '.scopekeep-neg-npx'), cursorCfg.env),
+              marker: 'EditorLaunchNegativeBareNpx'
+            }),
+            /spawn error|exited prematurely|RPC timeout/i,
+            'Negative assertion failed: bare npx unexpectedly succeeded under PATH=/usr/bin:/bin'
+          );
+        }
+      } else {
+        const winNegativeCommands = ['npx', 'npx.cmd'];
+        const siblingNpxCmd = join(dirname(NODE_B), 'npx.cmd');
+        if (existsSync(siblingNpxCmd)) {
+          winNegativeCommands.push(siblingNpxCmd);
+        }
+        for (const badCmd of winNegativeCommands) {
+          await assert.rejects(
+            () => runMcpRoundTrip({
+              label: `scenario-3-4-negative-${badCmd}`,
+              command: badCmd,
+              args: negativeArgs,
+              cwd: tmpdir(),
+              shell: false,
+              timeoutMs: 10000,
+              env: buildScenario34LaunchEnv(join(home, '.scopekeep-neg-win'), cursorCfg.env),
+              marker: 'EditorLaunchNegativeWinCmd'
+            }),
+            /spawn error|exited prematurely|RPC timeout|EINVAL|ENOENT/i,
+            `Negative assertion failed: ${badCmd} unexpectedly succeeded under Windows shell:false minimal env`
+          );
+        }
+      }
       console.log('  [PASS] Scenario 3 & 4: Minimal GUI PATH + direct shell:false spawn + bare-npx negative guard');
     }
 

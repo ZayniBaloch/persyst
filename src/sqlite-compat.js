@@ -121,13 +121,75 @@ export function probeSqliteDriver() {
   }
 }
 
+function extractLegacyVec0Embeddings(conn, embedDim) {
+  const byteLen = embedDim * 4;
+  const preserved = [];
+  try {
+    const hasRowids = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_rowids'"
+    ).get();
+    const hasChunks = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_vector_chunks00'"
+    ).get();
+    if (!hasRowids || !hasChunks) return preserved;
+
+    const validityByChunk = new Map();
+    const hasChunkMeta = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_chunks'"
+    ).get();
+    if (hasChunkMeta) {
+      for (const meta of conn.prepare('SELECT chunk_id, validity FROM memories_vec_chunks').all()) {
+        if (meta.validity) {
+          validityByChunk.set(Number(meta.chunk_id), Buffer.from(meta.validity));
+        }
+      }
+    }
+
+    const rows = conn.prepare(`
+      SELECT r.rowid AS rowid, r.id AS external_id, r.chunk_id AS chunk_id, r.chunk_offset AS chunk_offset, c.vectors AS vectors
+      FROM memories_vec_rowids r
+      JOIN memories_vec_vector_chunks00 c ON c.rowid = r.chunk_id
+      WHERE r.chunk_id IS NOT NULL AND r.chunk_offset IS NOT NULL
+    `).all();
+
+    for (const row of rows) {
+      const targetRowId = row.external_id !== null && row.external_id !== undefined
+        ? Number(row.external_id)
+        : Number(row.rowid);
+      const offset = Number(row.chunk_offset);
+      if (!Number.isFinite(targetRowId) || !Number.isInteger(offset) || offset < 0) continue;
+
+      const validity = validityByChunk.get(Number(row.chunk_id));
+      if (validity && validity.byteLength > (offset >> 3)) {
+        if ((validity[offset >> 3] & (1 << (offset & 7))) === 0) continue;
+      }
+
+      const rawBlob = row.vectors;
+      if (!rawBlob || rawBlob.byteLength < (offset + 1) * byteLen) continue;
+      const start = offset * byteLen;
+      const slice = Buffer.from(rawBlob.subarray(start, start + byteLen));
+      if (slice.byteLength === byteLen) {
+        preserved.push({ rowid: targetRowId, embedding: slice });
+      }
+    }
+  } catch (_) {
+    // Non-fatal: fall through cleanly if shadow tables differ from standard vec0 layout
+  }
+  return preserved;
+}
+
 export function ensureMemoriesVecTable(conn, vecBackend, embedDim) {
   const existing = conn.prepare(
     "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'"
   ).get();
   const isLegacyVec0 = Boolean(existing?.sql && /USING\s+vec0/i.test(existing.sql));
+  let preservedVectors = [];
 
   if (vecBackend !== 'sqlite-vec' && isLegacyVec0) {
+    // Preserve all existing vec0 embeddings bit-for-bit from shadow tables before
+    // dropping the legacy virtual table (#84).
+    preservedVectors = extractLegacyVec0Embeddings(conn, embedDim);
+
     // Drop legacy vec0 virtual table and its shadow tables + auto-indexes without
     // requiring the native sqlite-vec extension to be loaded (#84).
     conn.pragma('writable_schema = ON');
@@ -156,9 +218,18 @@ export function ensureMemoriesVecTable(conn, vecBackend, embedDim) {
       // Already cleaned via writable_schema above if vec0 module was absent
     }
     conn.exec(createSql);
+    if (preservedVectors.length > 0 && vecBackend !== 'sqlite-vec') {
+      const insertPreserved = conn.prepare('INSERT OR REPLACE INTO memories_vec (rowid, embedding) VALUES (?, ?)');
+      const restoreAll = conn.transaction((items) => {
+        for (const item of items) {
+          insertPreserved.run(item.rowid, item.embedding);
+        }
+      });
+      restoreAll(preservedVectors);
+    }
     conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(embedDim));
     conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
-    return { recreated: true, migratedFromVec0: isLegacyVec0 };
+    return { recreated: true, migratedFromVec0: isLegacyVec0, preservedVectors: preservedVectors.length };
   }
 
   try {
@@ -170,10 +241,10 @@ export function ensureMemoriesVecTable(conn, vecBackend, embedDim) {
     conn.exec('DROP TABLE IF EXISTS memories_vec');
     conn.exec(createSql);
     conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
-    return { recreated: true, migratedFromVec0: isLegacyVec0 };
+    return { recreated: true, migratedFromVec0: isLegacyVec0, preservedVectors: 0 };
   }
 
-  return { recreated: false, migratedFromVec0: isLegacyVec0 };
+  return { recreated: false, migratedFromVec0: isLegacyVec0, preservedVectors: 0 };
 }
 
 export function configureJournalMode(conn, driver, dbPath) {

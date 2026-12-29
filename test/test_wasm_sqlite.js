@@ -84,6 +84,18 @@ test('#84 upgrades real encrypted native better-sqlite3-multiple-ciphers WAL + v
       assert.equal(existing.length, 2, 'must preserve both pre-upgrade native rows');
       assert.match(existing.map(m => m.content).join('\\n'), /Legacy encrypted native SQLCipher WAL/);
 
+      // Must preserve both pre-upgrade vec0 embeddings bit-for-bit (zero vector loss!)
+      const preservedCount = Number(db.prepare('SELECT COUNT(*) AS c FROM memories_vec').get().c);
+      assert.equal(preservedCount, 2, 'must preserve both pre-upgrade vec0 embeddings during migration');
+      const emb1 = new Float32Array(384); emb1[0] = 1.0; emb1[1] = 0.25;
+      const emb2 = new Float32Array(384); emb2[0] = 0.1; emb2[1] = 0.95;
+      const hit1 = searchVector(emb1, 1);
+      const hit2 = searchVector(emb2, 1);
+      assert.equal(hit1[0]?.rowid, 1, 'preserved vec0 embedding #1 must match rowid 1');
+      assert.ok(hit1[0].distance < 1e-4, 'expected near-zero distance for preserved vec #1, got ' + hit1[0].distance);
+      assert.equal(hit2[0]?.rowid, 2, 'preserved vec0 embedding #2 must match rowid 2');
+      assert.ok(hit2[0].distance < 1e-4, 'expected near-zero distance for preserved vec #2, got ' + hit2[0].distance);
+
       // FTS5 search against migrated native rows
       const ftsHits = searchKeyword('SQLCipher WAL', 5);
       assert.ok(ftsHits.length >= 1, 'FTS5 search must find migrated native row');
@@ -243,6 +255,119 @@ test('#84 doctor --json reports sqlite-wasm-cipher and js-blob cleanly', () => {
     const vecCheck = payload.checks.find(c => c.label === 'Vector backend');
     assert.equal(vecCheck?.state, 'PASS', JSON.stringify(vecCheck));
     assert.match(vecCheck?.detail || '', /js-blob/);
+  } finally {
+    rmSync(base, TEMP_RM_OPTS);
+  }
+});
+
+test('#84 regression: upgraded legacy vec0 DB preserves embeddings for Stripe -> Paddle contradiction supersession and doctor warns on missing vectors', () => {
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-wasm-vec0-reversal-'));
+  const home = join(base, 'home');
+  const ws = join(base, 'ws');
+  const dbPath = join(base, 'legacy_reversal.db');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(ws, { recursive: true });
+  copyFileSync(FIXTURE_DB, dbPath);
+
+  const dbUrl = pathToFileURL(join(REPO, 'src', 'database.js')).href;
+  const embUrl = pathToFileURL(join(REPO, 'src', 'embeddings.js')).href;
+  const toolsUrl = pathToFileURL(join(REPO, 'src', 'tools.js')).href;
+  const compatUrl = pathToFileURL(join(REPO, 'src', 'sqlite-compat.js')).href;
+
+  try {
+    // 1. Replace row 1 in the legacy encrypted fixture with a Stripe decision and its real
+    //    embedding written directly into the vec0 shadow table chunk (before WASM migration runs!).
+    const seed = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import { createHash } from 'node:crypto';
+      import { openSqliteConnection } from ${JSON.stringify(compatUrl)};
+      import { generateEmbedding } from ${JSON.stringify(embUrl)};
+      const keyHex = createHash('sha256').update(${JSON.stringify(FIXTURE_KEY_MATERIAL)}).digest('hex');
+      const stripeText = 'Decision: Use Stripe Checkout for all one-time payments in billing';
+      const stripeVec = await generateEmbedding(stripeText);
+      const { connection: raw } = openSqliteConnection(${JSON.stringify(dbPath)});
+      raw.pragma("key='" + keyHex + "'");
+      raw.prepare('UPDATE memories SET content = ? WHERE id = 1').run(stripeText);
+      raw.prepare("INSERT INTO memories_fts(memories_fts) VALUES ('rebuild')").run();
+      const chunkRow = raw.prepare('SELECT rowid, vectors FROM memories_vec_vector_chunks00 WHERE rowid = 1').get();
+      const chunkBuf = Buffer.from(chunkRow.vectors);
+      Buffer.from(stripeVec.buffer, stripeVec.byteOffset, stripeVec.byteLength).copy(chunkBuf, 0);
+      raw.prepare('UPDATE memories_vec_vector_chunks00 SET vectors = ? WHERE rowid = 1').run(chunkBuf);
+      raw.close();
+    `], {
+      cwd: REPO,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: { ...process.env, SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1' }
+    });
+    assert.equal(seed.status, 0, `${seed.stdout}\n${seed.stderr}`);
+
+    // 2. Open under WASM, verify Stripe embedding survived migration, then add Paddle reversal.
+    const verify = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import db, { closeDatabase } from ${JSON.stringify(dbUrl)};
+      import { addMemoryInternal } from ${JSON.stringify(toolsUrl)};
+
+      const vecCountBefore = Number(db.prepare('SELECT COUNT(*) AS c FROM memories_vec').get().c);
+      assert.equal(vecCountBefore, 2, 'migrated legacy vec0 DB must retain both embeddings immediately');
+
+      const parsed = await addMemoryInternal({
+        content: 'Decision: Use Paddle instead of Stripe Checkout for all one-time payments in billing',
+        importance: 1.0,
+        auto_supersede: true,
+        scope: 'project'
+      });
+      assert.ok((parsed.contradictions_detected?.length || 0) >= 1, 'must detect Stripe -> Paddle contradiction on upgraded DB: ' + JSON.stringify(parsed));
+      const stripeRow = db.prepare('SELECT valid_until FROM memories WHERE id = 1').get();
+      assert.notEqual(stripeRow.valid_until, null, 'old Stripe decision must be auto-superseded after Paddle reversal');
+
+      // Also insert a memory without a vector so doctor verifies missing-vector warning.
+      db.prepare("INSERT INTO memories (content, workspace_id, namespace) VALUES (?, 'ws_fixture_84', 'shared')")
+        .run('Decision: Orphan memory intentionally missing vector for doctor warning check');
+      closeDatabase();
+      console.log(JSON.stringify({ ok: true, contradictions: parsed.contradictions_detected }));
+    `], {
+      cwd: ws,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        HOME: home,
+        USERPROFILE: home,
+        SCOPEKEEP_DIR: join(home, '.scopekeep'),
+        SCOPEKEEP_DB: dbPath,
+        SCOPEKEEP_DB_KEY: FIXTURE_KEY_MATERIAL,
+        SCOPEKEEP_WORKSPACE_ROOT: ws,
+        SCOPEKEEP_WORKSPACE_ID: 'ws_fixture_84',
+        SCOPEKEEP_AUTO_SUPERSEDE: '1',
+        SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1'
+      }
+    });
+    assert.equal(verify.status, 0, `${verify.stdout}\n${verify.stderr}`);
+
+    // 3. Doctor must WARN when active memories are missing from memories_vec.
+    const docRes = spawnSync(process.execPath, [INDEX_JS, 'doctor', '--json'], {
+      cwd: ws,
+      encoding: 'utf8',
+      timeout: 30000,
+      env: {
+        ...process.env,
+        NODE_ENV: 'production',
+        HOME: home,
+        USERPROFILE: home,
+        SCOPEKEEP_DIR: join(home, '.scopekeep'),
+        SCOPEKEEP_DB: dbPath,
+        SCOPEKEEP_DB_KEY: FIXTURE_KEY_MATERIAL,
+        SCOPEKEEP_WORKSPACE_ROOT: ws,
+        SCOPEKEEP_WORKSPACE_ID: 'ws_fixture_84',
+        SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1'
+      }
+    });
+    assert.equal(docRes.status, 0, `${docRes.stdout}\n${docRes.stderr}`);
+    const payload = JSON.parse(docRes.stdout);
+    const vecCheck = payload.checks.find(c => c.label === 'Vector backend');
+    assert.equal(vecCheck?.state, 'WARN', JSON.stringify(vecCheck));
+    assert.match(vecCheck?.detail || '', /1 active memory\(ies\) missing vector embeddings/);
   } finally {
     rmSync(base, TEMP_RM_OPTS);
   }

@@ -603,7 +603,7 @@ const vecMigration = ensureMemoriesVecTable(db, VECTOR_BACKEND, EMBED_DIM);
 if (vecMigration.recreated) {
   logInfo(
     `[scopekeep] Initialized vector table (${VECTOR_BACKEND}, dim=${EMBED_DIM}` +
-    `${vecMigration.migratedFromVec0 ? ', migrated from legacy vec0' : ''}).`
+    `${vecMigration.migratedFromVec0 ? `, migrated from legacy vec0 with ${vecMigration.preservedVectors} vector(s) preserved` : ''}).`
   );
 }
 

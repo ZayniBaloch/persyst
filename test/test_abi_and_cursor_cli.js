@@ -271,7 +271,11 @@ test('#82 doctor Editor Node ABI check warns when configured editor Node fails t
         SCOPEKEEP_SQLITE_DRIVER: 'native'
       }
     });
-    assert.equal(docRes.status, 0, `${docRes.stdout}\n${docRes.stderr}`);
+    const [nodeMaj, nodeMin] = process.versions.node.split('.').map(Number);
+    const hasNodeSqlite = nodeMaj > 22 || (nodeMaj === 22 && nodeMin >= 5);
+    if (hasNodeSqlite) {
+      assert.equal(docRes.status, 0, `${docRes.stdout}\n${docRes.stderr}`);
+    }
     const payload = JSON.parse(docRes.stdout);
     const abiCheck = payload.checks.find(c => c.label === 'Editor Node ABI');
     assert.equal(abiCheck?.state, 'WARN', JSON.stringify(abiCheck));

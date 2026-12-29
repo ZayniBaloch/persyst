@@ -648,13 +648,6 @@ export async function collectDoctorReport() {
     const activeVecBackend = activeDriver === 'sqlite-wasm-cipher'
       ? 'js-blob'
       : (VECTOR_BACKEND || (probeOptionalSqliteVec().ok ? 'sqlite-vec' : 'js-blob'));
-    check(
-      'Vector backend',
-      true,
-      activeVecBackend === 'js-blob'
-        ? 'js-blob (portable pure-JS vector search)'
-        : 'sqlite-vec'
-    );
 
     const modeInfo = resolveWorkspaceMode();
     let globalInfo = { disabled_by_db_override: false, path: null, active: 0 };
@@ -686,6 +679,30 @@ export async function collectDoctorReport() {
     try {
       const integrity = db.pragma('quick_check', { simple: true });
       check('SQLite integrity', integrity === 'ok', String(integrity));
+      let missingVectors = 0;
+      try {
+        const missingRow = db.prepare(
+          'SELECT COUNT(*) AS missing FROM memories WHERE valid_until IS NULL AND workspace_id = ? AND id NOT IN (SELECT rowid FROM memories_vec)'
+        ).get(WORKSPACE_ID);
+        missingVectors = Number(missingRow?.missing || 0);
+      } catch (_) {}
+      if (missingVectors > 0) {
+        check(
+          'Vector backend',
+          false,
+          `${activeVecBackend} (${missingVectors} active memory(ies) missing vector embeddings)`,
+          'warning',
+          'Start the ScopeKeep MCP server once so missing vector embeddings backfill automatically.'
+        );
+      } else {
+        check(
+          'Vector backend',
+          true,
+          activeVecBackend === 'js-blob'
+            ? 'js-blob (portable pure-JS vector search)'
+            : 'sqlite-vec'
+        );
+      }
       check(
         'Database encryption',
         DATABASE_ENCRYPTION_STATUS.enabled,
@@ -698,6 +715,13 @@ export async function collectDoctorReport() {
       );
     } catch (err) {
       check('SQLite integrity', false, formatCliDatabaseError(err));
+      check(
+        'Vector backend',
+        true,
+        activeVecBackend === 'js-blob'
+          ? 'js-blob (portable pure-JS vector search)'
+          : 'sqlite-vec'
+      );
       check('Database encryption', false, 'database could not be opened', 'warning');
     }
 

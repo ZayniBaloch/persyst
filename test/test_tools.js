@@ -87,4 +87,12 @@ test('MCP Tools Handlers', async (t) => {
     // Initial 0.5 + 0.1 boost = 0.6
     assert.equal(memory.importance_score, 0.6);
   });
+
+  await t.test('#90 default add_memory flags Stripe to Paddle reversal pending_review', async () => {
+    const handler = handlers['add_memory'];
+    await handler({ content: 'Use Stripe for payments', importance: 0.9 });
+    const res = await handler({ content: 'We switched from Stripe to Paddle for payments', importance: 0.9 });
+    const data = JSON.parse(res.content[0].text);
+    assert.ok(data.contradictions_detected?.some(c => c.status === 'pending_review' && c.suggested_resolution === 'supersede'), JSON.stringify(data));
+  });
 });

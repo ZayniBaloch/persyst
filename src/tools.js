@@ -325,17 +325,17 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
         if (hitId === id) continue;
 
         const sim = Math.max(0, 1 - (hit.distance * hit.distance) / 2);
-        if (sim > (autoMode ? 0.50 : 0.70)) {
+        if (sim > 0.50) {
           const existingMemory = targetScope === 'global'
             ? globalStore.getMemoryById(hitId, namespace)
             : getMemoryById(hitId, namespace);
           if (!existingMemory) continue;
 
           const jaccard = jaccardDistance(redactedContent, existingMemory.content);
-          const ruleEval = evaluateContradictionPair(existingMemory.content, redactedContent, sim, autoMode ? 0.50 : 0.70);
+          const ruleEval = evaluateContradictionPair(existingMemory.content, redactedContent, sim, 0.50);
           const shouldAutoSupersede = autoMode && ruleEval.contradicts;
 
-          if (shouldAutoSupersede || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
+          if (shouldAutoSupersede || ruleEval.contradicts || (sim > 0.70 && jaccard > 0 && jaccard < 0.65)) {
             const oldProv = targetScope === 'global' ? globalStore.getProvenance(hitId) : getProvenance(hitId);
             let oldReputation = 1.0;
             if (oldProv && oldProv.source_type === 'agent' && oldProv.source_id) {
@@ -394,8 +394,9 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
                 similarity: sim.toFixed(4),
                 content_difference: jaccard.toFixed(4),
                 rule: ruleEval.rule,
-                suggested_resolution: trustNew > trustOld ? 'prefer_new' : 'prefer_existing',
-                status: 'review_required'
+                reason: ruleEval.reason,
+                suggested_resolution: ruleEval.contradicts ? 'supersede' : (trustNew > trustOld ? 'prefer_new' : 'prefer_existing'),
+                status: ruleEval.contradicts ? 'pending_review' : 'review_required'
               });
             }
           }

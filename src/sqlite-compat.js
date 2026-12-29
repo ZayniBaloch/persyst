@@ -27,19 +27,30 @@ export function isNativeAddonAbiError(err) {
 export function nativeAddonRecoveryHint() {
   return [
     'This usually means better-sqlite3-multiple-ciphers was installed for a different Node.js ABI.',
-    'Recommended fix: run ScopeKeep with Node.js 20, 22, or 24 LTS, or rebuild the native addon for the current Node.js:',
+    'Recommended fix: rebuild the native addon for this Node.js, or re-run `scopekeep init` so your editor launches the same Node.js that installed ScopeKeep:',
     '  npm rebuild better-sqlite3-multiple-ciphers',
     '  npm rebuild better-sqlite3-multiple-ciphers --build-from-source',
-    'If you launched via npx, re-run with Node.js 22 or 24 LTS so a matching prebuild can be installed.',
+    '  scopekeep init',
+    'If you launched via npx, use Node.js 20, 22, or 24 LTS so a matching prebuild can be installed.',
     'Clearing the npx cache is unnecessary unless a previous install is actually corrupted.'
   ].join('\n');
+}
+
+export function extractCompiledAbiVersion(err) {
+  const text = String(err?.cause?.message || err?.message || err || '');
+  const match = text.match(/NODE_MODULE_VERSION\s+(\d+)/i);
+  return match ? match[1] : null;
 }
 
 export function formatNativeAddonError(err, reason = '') {
   const details = reason ? `${reason} ` : '';
   const original = err?.cause?.message || err?.message || err;
+  const compiledAbi = extractCompiledAbiVersion(err);
+  const builtFor = compiledAbi && compiledAbi !== String(process.versions.modules)
+    ? ` Native addon was built for NODE_MODULE_VERSION ${compiledAbi}.`
+    : '';
   const msg = [
-    `[scopekeep] Native SQLite addon failed to load for Node.js ${process.version} (NODE_MODULE_VERSION ${process.versions.modules}).`,
+    `[scopekeep] Native SQLite addon failed to load under ${process.execPath} (Node.js ${process.version}, NODE_MODULE_VERSION ${process.versions.modules}).${builtFor}`,
     `${details}Original error: ${original}`,
     nativeAddonRecoveryHint()
   ].join('\n');
@@ -71,6 +82,11 @@ export function isEncryptedSqliteFile(path) {
 
 export function probeNativeSqliteAddon() {
   try {
+    if (process.env.SCOPEKEEP_SIMULATE_ABI_MISMATCH === '1') {
+      const sim = new Error(`The module 'better_sqlite3.node' was compiled against a different Node.js version using NODE_MODULE_VERSION 999. This version of Node.js requires NODE_MODULE_VERSION ${process.versions.modules}.`);
+      sim.code = 'ERR_DLOPEN_FAILED';
+      throw sim;
+    }
     const BetterSqlite3 = require('better-sqlite3-multiple-ciphers');
     const conn = new BetterSqlite3(':memory:');
     conn.close();
@@ -292,6 +308,11 @@ export function openSqliteConnection(dbPath, options = {}) {
   }
 
   try {
+    if (process.env.SCOPEKEEP_SIMULATE_ABI_MISMATCH === '1') {
+      const sim = new Error(`The module 'better_sqlite3.node' was compiled against a different Node.js version using NODE_MODULE_VERSION 999. This version of Node.js requires NODE_MODULE_VERSION ${process.versions.modules}.`);
+      sim.code = 'ERR_DLOPEN_FAILED';
+      throw sim;
+    }
     const BetterSqlite3 = require('better-sqlite3-multiple-ciphers');
     const conn = readonly ? new BetterSqlite3(dbPath, { readonly: true }) : new BetterSqlite3(dbPath);
     return {

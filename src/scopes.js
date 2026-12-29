@@ -344,7 +344,7 @@ function createGlobalStoreInstance(dbPath) {
   );
 
   let { connection, driver } = openSqliteConnection(dbPath, {
-    requireEncryption: explicitEncryptionRequested || existingEncryptedFile,
+    requireEncryption: encryptionEnabled || explicitEncryptionRequested || existingEncryptedFile,
     onFallback() {
       logInfo('[scopekeep] Global store using built-in node:sqlite fallback.');
     }

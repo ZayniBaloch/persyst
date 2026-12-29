@@ -18,13 +18,23 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 
 Writes `.vscode/mcp.json` with `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. VS Code asks you to trust the server before the first start.
 
-## Cursor
+## Cursor (App and Cursor CLI `cursor-agent`)
 
 ```bash
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cursor
 ```
 
-Writes `~/.cursor/mcp.json` (`mcpServers.scopekeep`).
+Writes `~/.cursor/mcp.json` (`mcpServers.scopekeep`) using the absolute Node/`npx` path that ran `init` so Cursor's bundled Node runtime cannot cause a native SQLite ABI mismatch. `scopekeep init` auto-detects both the Cursor app and Cursor CLI (`cursor-agent` on `PATH`, `~/.local/share/cursor-agent`, `/opt/cursor-agent`, or `~/.cursor/agent-cli-state.json`).
+
+After `init`, approve the server once:
+
+```bash
+# Cursor CLI:
+cursor-agent mcp enable scopekeep
+cursor-agent mcp list
+```
+
+In the Cursor desktop app, enable `scopekeep` under MCP settings. `scopekeep doctor` checks `cursor-agent mcp list` when available and reports whether `scopekeep` is `ready` or `needs approval`.
 
 ## Claude Code
 

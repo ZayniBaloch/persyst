@@ -17,7 +17,7 @@ import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
 import { getScopeKeepDir } from '../src/paths.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
-import { getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
+import { detectCursorInstalled, getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
 import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
@@ -115,7 +115,7 @@ function inspectContinueConfig(configPath) {
     const servers = Array.isArray(config?.mcpServers) ? config.mcpServers : [];
     const server = servers.find(entry => entry?.name === 'scopekeep');
     if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
-    return { configured: true, valid: true, path: configPath };
+    return { configured: true, valid: true, path: configPath, command: server.command, args: server.args || [] };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
@@ -130,10 +130,96 @@ function inspectAiderConfig(configPath) {
     if (!content.includes('name: scopekeep')) {
       return { configured: false, valid: false, path: configPath, reason: 'scopekeep MCP entry missing' };
     }
-    return { configured: true, valid: true, path: configPath };
+    const cmdMatch = content.match(/name:\s*scopekeep[\s\S]*?cmd:\s*"?([^"\r\n]+)"?/);
+    return { configured: true, valid: true, path: configPath, command: cmdMatch ? cmdMatch[1].trim() : undefined };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: error.message };
   }
+}
+
+function resolveExecutableOnPath(cmd) {
+  if (!cmd) return null;
+  if (isAbsolute(cmd)) return existsSync(cmd) ? cmd : null;
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+  const res = spawnSync(finder, [cmd], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true
+  });
+  if (res.status !== 0) return null;
+  const first = String(res.stdout || '').trim().split(/\r?\n/).find(Boolean);
+  return first ? first.trim() : null;
+}
+
+export function resolveEditorLaunchNode(command) {
+  if (!command || typeof command !== 'string') return null;
+  const trimmed = command.trim();
+  if (/(^|[\\/])node(\.exe)?$/i.test(trimmed)) {
+    return isAbsolute(trimmed) ? trimmed : resolveExecutableOnPath(trimmed);
+  }
+  if (/(^|[\\/])npx(\.cmd|\.exe)?$/i.test(trimmed)) {
+    const npxPath = isAbsolute(trimmed) ? trimmed : resolveExecutableOnPath(trimmed);
+    if (npxPath) {
+      const sibling = join(dirname(npxPath), process.platform === 'win32' ? 'node.exe' : 'node');
+      if (existsSync(sibling)) return sibling;
+    }
+    return resolveExecutableOnPath(process.platform === 'win32' ? 'node.exe' : 'node');
+  }
+  return null;
+}
+
+function probeNodeBinaryLoadsNativeSqlite(nodeBin) {
+  if (!nodeBin || !existsSync(nodeBin)) {
+    return { ok: false, detail: `Node binary not found: ${nodeBin || '(unresolved)'}` };
+  }
+  let addonEntry;
+  try {
+    addonEntry = createRequire(import.meta.url).resolve('better-sqlite3-multiple-ciphers');
+  } catch (err) {
+    return { ok: false, detail: `better-sqlite3-multiple-ciphers not resolvable: ${err.message}` };
+  }
+  const script = `const D = require(${JSON.stringify(addonEntry)}); const db = new D(':memory:'); db.close(); console.log(JSON.stringify({ node: process.version, abi: process.versions.modules }));`;
+  const res = spawnSync(nodeBin, ['-e', script], {
+    encoding: 'utf8',
+    timeout: 10000,
+    windowsHide: true
+  });
+  if (res.status === 0) {
+    try {
+      const parsed = JSON.parse(String(res.stdout || '').trim().split(/\r?\n/).pop() || '{}');
+      return { ok: true, detail: `${nodeBin} (${parsed.node || 'node'}, ABI ${parsed.abi || '?'})` };
+    } catch (_) {
+      return { ok: true, detail: nodeBin };
+    }
+  }
+  const errLine = String(res.stderr || res.stdout || `exit ${res.status}`).trim().split(/\r?\n/).find(l => /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|Error:/i.test(l))
+    || String(res.stderr || res.stdout || `exit ${res.status}`).trim().split(/\r?\n/)[0];
+  return { ok: false, detail: `${nodeBin}: ${errLine}` };
+}
+
+function inspectCursorAgentStatus() {
+  const bin = process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent';
+  const res = spawnSync(bin, ['mcp', 'list'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+    shell: process.platform === 'win32'
+  });
+  if (res.error || res.status !== 0) {
+    return { available: false, status: 'unavailable', line: '' };
+  }
+  const lines = String(res.stdout || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const scopeLine = lines.find(l => /\bscopekeep\b/i.test(l));
+  if (!scopeLine) {
+    return { available: true, status: 'missing', line: '' };
+  }
+  if (/not loaded|needs approval|disabled|pending/i.test(scopeLine)) {
+    return { available: true, status: 'needs_approval', line: scopeLine };
+  }
+  if (/\bready\b|\bconnected\b|\benabled\b|\bloaded\b/i.test(scopeLine)) {
+    return { available: true, status: 'ready', line: scopeLine };
+  }
+  return { available: true, status: 'unknown', line: scopeLine };
 }
 
 function checkEditorConfig(check, label, inspection, initFlag, isDetected = false) {
@@ -238,7 +324,7 @@ function probeMcpStartup({ timeoutMs = 12000 } = {}) {
 
 function detectEditors(homeDir = homedir()) {
   const found = [];
-  if (existsSync(join(homeDir, '.cursor')) || existsSync(join(homeDir, 'AppData', 'Roaming', 'Cursor'))) found.push('cursor');
+  if (detectCursorInstalled(homeDir)) found.push('cursor');
   if (existsSync(join(homeDir, '.claude'))) found.push('claude-code');
   if (existsSync(dirname(getClaudeDesktopConfigPath()))) found.push('claude-desktop');
   if (existsSync(join(homeDir, '.continue')) || existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
@@ -639,12 +725,81 @@ export async function collectDoctorReport() {
       );
     }
 
-    checkEditorConfig(check, 'Cursor MCP', inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor'), 'cursor', detectedSet.has('cursor'));
-    checkEditorConfig(check, 'Claude Code MCP', inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code'), 'claude-code', detectedSet.has('claude-code'));
-    checkEditorConfig(check, 'Claude Desktop', inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop'), 'claude-desktop', detectedSet.has('claude-desktop'));
-    checkEditorConfig(check, 'Continue MCP', inspectContinueConfig(join(homedir(), '.continue', 'config.json')), 'continue', detectedSet.has('continue'));
-    checkEditorConfig(check, 'Gemini MCP', inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini'), 'gemini', detectedSet.has('gemini'));
-    checkEditorConfig(check, 'Aider MCP', inspectAiderConfig(join(homedir(), '.aider.conf.yml')), 'aider', detectedSet.has('aider'));
+    const cursorInspection = inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor');
+    if (cursorInspection.configured && cursorInspection.valid) {
+      const cursorAgent = inspectCursorAgentStatus();
+      if (cursorAgent.available && cursorAgent.status === 'needs_approval') {
+        check(
+          'Cursor MCP',
+          false,
+          `${cursorInspection.path} (cursor-agent: needs approval)`,
+          'warning',
+          'In Cursor CLI run `cursor-agent mcp enable scopekeep`. In the Cursor app, enable it under MCP settings.'
+        );
+      } else if (cursorAgent.available && cursorAgent.status === 'ready') {
+        check('Cursor MCP', true, `${cursorInspection.path} (cursor-agent: ready)`);
+      } else {
+        check('Cursor MCP', true, cursorInspection.path);
+      }
+    } else {
+      checkEditorConfig(check, 'Cursor MCP', cursorInspection, 'cursor', detectedSet.has('cursor'));
+    }
+
+    const claudeCodeInspection = inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code');
+    const claudeDesktopInspection = inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop');
+    const continueInspection = inspectContinueConfig(join(homedir(), '.continue', 'config.json'));
+    const geminiInspection = inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini');
+    const aiderInspection = inspectAiderConfig(join(homedir(), '.aider.conf.yml'));
+
+    checkEditorConfig(check, 'Claude Code MCP', claudeCodeInspection, 'claude-code', detectedSet.has('claude-code'));
+    checkEditorConfig(check, 'Claude Desktop', claudeDesktopInspection, 'claude-desktop', detectedSet.has('claude-desktop'));
+    checkEditorConfig(check, 'Continue MCP', continueInspection, 'continue', detectedSet.has('continue'));
+    checkEditorConfig(check, 'Gemini MCP', geminiInspection, 'gemini', detectedSet.has('gemini'));
+    checkEditorConfig(check, 'Aider MCP', aiderInspection, 'aider', detectedSet.has('aider'));
+
+    const configuredEditorEntries = [
+      ['VS Code', vscode],
+      ['Cursor', cursorInspection],
+      ['Claude Code', claudeCodeInspection],
+      ['Claude Desktop', claudeDesktopInspection],
+      ['Continue', continueInspection],
+      ['Gemini', geminiInspection],
+      ['Aider', aiderInspection]
+    ].filter(([, entry]) => entry.configured && entry.valid && entry.command);
+
+    if (configuredEditorEntries.length === 0) {
+      check('Editor Node ABI', false, 'no configured editors (skipped)', 'info');
+    } else {
+      const abiMismatches = [];
+      const probedCache = new Map();
+      for (const [editorName, entry] of configuredEditorEntries) {
+        const launchNode = resolveEditorLaunchNode(entry.command);
+        if (!launchNode) continue;
+        let probe = probedCache.get(launchNode);
+        if (!probe) {
+          probe = probeNodeBinaryLoadsNativeSqlite(launchNode);
+          probedCache.set(launchNode, probe);
+        }
+        if (!probe.ok) {
+          abiMismatches.push(`${editorName} (${probe.detail})`);
+        }
+      }
+      if (abiMismatches.length > 0) {
+        check(
+          'Editor Node ABI',
+          false,
+          abiMismatches.join('; '),
+          'warning',
+          'Re-run `scopekeep init` with the desired Node.js (so configs pin its absolute path) or run `npm rebuild better-sqlite3-multiple-ciphers`.'
+        );
+      } else {
+        check(
+          'Editor Node ABI',
+          true,
+          `${configuredEditorEntries.length} configured editor(s) verified against native SQLite addon`
+        );
+      }
+    }
     if (vscode.configured) {
       check(
         'Portable boundary',

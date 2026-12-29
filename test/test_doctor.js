@@ -201,11 +201,14 @@ test('#77 fresh HOME init + doctor has 0 warnings for undetected editors, agrees
   });
   assert.equal(directDoc.status, 0, `${directDoc.stdout}\n${directDoc.stderr}`);
   const directPayload = JSON.parse(directDoc.stdout);
-  for (const label of ['Cursor MCP', 'Claude Code MCP', 'Claude Desktop', 'Continue MCP', 'Gemini MCP', 'Aider MCP', 'Claude compaction']) {
+  for (const label of ['Claude Code MCP', 'Claude Desktop', 'Continue MCP', 'Gemini MCP', 'Aider MCP', 'Claude compaction']) {
     const check = directPayload.checks.find(c => c.label === label);
     assert.equal(check?.state, 'INFO', `${label} should be INFO when undetected, got: ${JSON.stringify(check)}`);
     assert.equal(check?.fix, '');
   }
+  const directCursor = directPayload.checks.find(c => c.label === 'Cursor MCP');
+  assert.ok(['INFO', 'WARN'].includes(directCursor?.state), JSON.stringify(directCursor));
+  assert.doesNotMatch(directCursor?.fix || '', /broken/i);
   const directVscode = directPayload.checks.find(c => c.label === 'VS Code MCP');
   assert.ok(['INFO', 'WARN'].includes(directVscode?.state), JSON.stringify(directVscode));
   assert.doesNotMatch(directVscode?.fix || '', /broken/i);

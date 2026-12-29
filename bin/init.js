@@ -20,7 +20,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, copyFile
 import { join, resolve, dirname, basename } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
-import { execSync } from 'child_process';
+import { execSync, spawnSync } from 'child_process';
 import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
@@ -160,6 +160,46 @@ function setupRuleFile(filePath, fileName) {
 // GLOBAL CONFIG WRITERS
 // ============================================================
 
+export function resolveAbsoluteNpxPath(nodeExecPath = process.execPath) {
+  const binDir = dirname(nodeExecPath);
+  const candidates = process.platform === 'win32'
+    ? [join(binDir, 'npx.cmd'), join(binDir, 'npx.exe'), join(binDir, 'npx')]
+    : [join(binDir, 'npx')];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  return 'npx';
+}
+
+export function detectCursorCli(home = homedir()) {
+  if (
+    existsSync(join(home, '.local', 'share', 'cursor-agent')) ||
+    existsSync('/opt/cursor-agent') ||
+    existsSync(join(home, '.cursor', 'agent-cli-state.json'))
+  ) {
+    return true;
+  }
+  const probe = spawnSync(process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent', ['--version'], {
+    stdio: 'ignore',
+    timeout: 5000,
+    windowsHide: true,
+    shell: process.platform === 'win32'
+  });
+  return probe.status === 0;
+}
+
+export function detectCursorInstalled(home = homedir()) {
+  const cursorDir = join(home, '.cursor');
+  const winCursorDir = join(home, 'AppData', 'Roaming', 'Cursor');
+  return (
+    existsSync(cursorDir) ||
+    existsSync(winCursorDir) ||
+    existsSync('/Applications/Cursor.app') ||
+    existsSync(join(home, 'AppData', 'Local', 'Programs', 'cursor')) ||
+    detectCursorCli(home)
+  );
+}
+
 function detectEditors() {
   const editors = [];
   const home = homedir();
@@ -177,10 +217,8 @@ function detectEditors() {
     if (vscodePaths.some(path => existsSync(path))) editors.push('vscode');
   }
   
-  // Cursor
-  const cursorDir = join(home, '.cursor');
-  const winCursorDir = join(home, 'AppData', 'Roaming', 'Cursor');
-  if (existsSync(cursorDir) || existsSync(winCursorDir) || existsSync('/Applications/Cursor.app') || existsSync(join(home, 'AppData', 'Local', 'Programs', 'cursor'))) {
+  // Cursor (app + Cursor CLI cursor-agent)
+  if (detectCursorInstalled(home)) {
     editors.push('cursor');
   }
   
@@ -223,13 +261,12 @@ export function getServerConfig(projectName, workspaceRoot, portable = false) {
     SCOPEKEEP_WORKSPACE_ROOT: portable ? '${workspaceFolder}' : workspaceRoot,
   };
 
-  // Developers testing a local checkout can opt in explicitly. The entry is
-  // an absolute path to this checkout -- never ${workspaceFolder}/index.js,
-  // which only exists if the ScopeKeep source lives inside the user's project.
+  // Use the absolute path of the Node (or sibling npx) that ran init so editors
+  // with their own bundled Node never launch ScopeKeep under a mismatched ABI (#82).
   if (process.env.SCOPEKEEP_USE_LOCAL_ENTRY === '1') {
     return {
       type: 'stdio',
-      command: 'node',
+      command: process.execPath,
       args: [resolve(dirname(__dirname), 'index.js').replace(/\\/g, '/')],
       env,
     };
@@ -237,7 +274,7 @@ export function getServerConfig(projectName, workspaceRoot, portable = false) {
 
   return {
     type: 'stdio',
-    command: 'npx',
+    command: resolveAbsoluteNpxPath(),
     args: ['-y', PINNED_PACKAGE],
     env,
   };
@@ -293,6 +330,7 @@ function writeCursorConfig(projectName, workspaceRoot) {
     config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
     writeFileWithBackup(cursorMcp, JSON.stringify(config, null, 2) + '\n', 'utf8');
     console.log('     [OK] Cursor MCP config written to ~/.cursor/mcp.json');
+    console.log('     [Note] In Cursor CLI run `cursor-agent mcp enable scopekeep`. In the Cursor app, enable it under MCP settings.');
     return true;
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Cursor: ${err.message}`);
@@ -309,7 +347,9 @@ function writeAiderConfig(projectName, workspaceRoot) {
       content = readFileSync(aiderYml, 'utf8');
     }
     if (!content.includes('name: scopekeep')) {
-      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: npx\n    args: ["-y", "${PINNED_PACKAGE}"]\n    env:\n      SCOPEKEEP_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
+      const serverCfg = getServerConfig(projectName, workspaceRoot);
+      const argsYaml = JSON.stringify(serverCfg.args);
+      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: ${JSON.stringify(serverCfg.command)}\n    args: ${argsYaml}\n    env:\n      SCOPEKEEP_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
       writeFileWithBackup(aiderYml, content, 'utf8');
       console.log('     [OK] Aider MCP config appended to ~/.aider.conf.yml');
     } else {
@@ -342,9 +382,10 @@ export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath 
     config.mcpServers = config.mcpServers || {};
     // Canonical key is "scopekeep"; a legacy "persyst" entry is left untouched
     // so existing users can remove it manually after verifying the new entry.
+    const baseServer = getServerConfig(projectName, workspaceRoot);
     config.mcpServers.scopekeep = {
-      command: 'npx',
-      args: ['-y', PINNED_PACKAGE],
+      command: baseServer.command,
+      args: baseServer.args,
       env: {
         SCOPEKEEP_PROJECT: projectName,
         SCOPEKEEP_WORKSPACE_ROOT: workspaceRoot,

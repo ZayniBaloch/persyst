@@ -229,9 +229,106 @@ jobs:
           mkdir -p "$npm_config_cache"
           npm run test:e2e
 
+  abi-mismatch:
+    name: Cross-Node ABI mismatch (install Node 24, launch Node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js 24 (install ABI)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies under Node 24
+        run: npm ci
+
+      - name: Set up Node.js 26 (mismatched runtime ABI)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Verify startup fail-fast (encrypted) and node:sqlite fallback (unencrypted) under Node 26
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { spawn } from "node:child_process";
+            import { mkdtempSync, mkdirSync } from "node:fs";
+            import { tmpdir } from "node:os";
+            import { join } from "node:path";
+
+            const base = mkdtempSync(join(tmpdir(), "scopekeep-ci-abi-"));
+            const home = join(base, "home");
+            const ws = join(base, "ws");
+            mkdirSync(home, { recursive: true });
+            mkdirSync(ws, { recursive: true });
+
+            const baseEnv = {
+              ...process.env,
+              NODE_ENV: "production",
+              HOME: home,
+              USERPROFILE: home,
+              SCOPEKEEP_DIR: join(home, ".scopekeep"),
+              SCOPEKEEP_WORKSPACE_ROOT: ws,
+              SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: "1"
+            };
+
+            // 1. Default encrypted mode must fail fast at startup (never advertise broken tools)
+            const enc = spawn(process.execPath, ["index.js"], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "0" }, stdio: ["pipe", "pipe", "pipe"] });
+            let encOut = "", encErr = "";
+            enc.stdout.on("data", d => { encOut += d.toString("utf8"); });
+            enc.stderr.on("data", d => { encErr += d.toString("utf8"); });
+            enc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "abi-ci", version: "1.0" } } }) + "\n");
+            const encCode = await new Promise((resolve, reject) => {
+              const t = setTimeout(() => { enc.kill("SIGKILL"); reject(new Error("encrypted ABI server did not fail fast")); }, 15000);
+              enc.once("exit", c => { clearTimeout(t); resolve(c); });
+            });
+            assert.notEqual(encCode, 0, "expected non-zero exit on Node 24 -> 26 ABI mismatch");
+            assert.equal(encOut.trim(), "", "must not advertise tools on stdout when native addon fails");
+            assert.match(encErr, /Native SQLite addon failed to load/);
+            assert.match(encErr, /npm rebuild better-sqlite3-multiple-ciphers/);
+
+            // 2. Unencrypted mode falls back to node:sqlite and search_memories works end-to-end
+            const unenc = spawn(process.execPath, ["index.js"], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+            let buf = "";
+            const pending = new Map();
+            let nextId = 1;
+            unenc.stdout.on("data", d => {
+              buf += d.toString("utf8");
+              let i;
+              while ((i = buf.indexOf("\n")) >= 0) {
+                const line = buf.slice(0, i).trim();
+                buf = buf.slice(i + 1);
+                if (!line) continue;
+                try {
+                  const m = JSON.parse(line);
+                  if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+                } catch {}
+              }
+            });
+            const rpc = (method, params) => new Promise((resolve, reject) => {
+              const id = nextId++;
+              const t = setTimeout(() => reject(new Error("timeout " + method)), 15000);
+              pending.set(id, m => { clearTimeout(t); resolve(m); });
+              unenc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+            });
+            await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "abi-ci", version: "1.0" } });
+            unenc.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+            const added = await rpc("tools/call", { name: "add_memory", arguments: { content: "Decision: CrossNodeAbi82 node:sqlite fallback verified" } });
+            assert.equal(added.result?.isError, undefined, JSON.stringify(added));
+            const found = await rpc("tools/call", { name: "search_memories", arguments: { query: "CrossNodeAbi82" } });
+            assert.equal(found.result?.isError, undefined, JSON.stringify(found));
+            assert.match(found.result.content[0].text, /CrossNodeAbi82/);
+            unenc.kill();
+            console.log("Cross-Node ABI mismatch CI check passed (Node 24 install -> Node 26 runtime).");
+          '
+
   publish:
     name: Publish to npm
-    needs: [test, test-macos, npm-compat, docker, restricted-env]
+    needs: [test, test-macos, npm-compat, docker, restricted-env, abi-mismatch]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)

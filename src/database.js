@@ -152,7 +152,7 @@ function openDatabase(path) {
     forceEncryptedTestDatabase
   );
   const existingEncryptedFile = isEncryptedSqliteFile(path);
-  const requireEncryption = explicitEncryptionRequested || existingEncryptedFile;
+  const requireEncryption = DATABASE_ENCRYPTION_ENABLED || explicitEncryptionRequested || existingEncryptedFile;
 
   let fallbackReason = null;
   let { connection, driver } = openSqliteConnection(path, {
@@ -225,6 +225,14 @@ function ensureDatabaseOpen() {
   databaseClosed = false;
   initializeDatabase();
   return dbInstance;
+}
+
+/**
+ * Eagerly open and verify the project SQLite database during MCP server startup
+ * so native-addon ABI mismatches fail fast before advertising MCP tools (#82).
+ */
+export function verifyDatabaseStartup() {
+  return ensureDatabaseOpen();
 }
 
 const db = new Proxy({}, {

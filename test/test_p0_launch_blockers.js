@@ -38,7 +38,7 @@ test('#3 generated VS Code config launches the scoped pinned package', async () 
   const ws = mkdtempSync(join(tmpdir(), 'scopekeep-p0-vscode-'));
   assert.equal(writeVSCodeConfig('fixture', ws), true);
   const config = JSON.parse(readFileSync(join(ws, '.vscode', 'mcp.json'), 'utf8'));
-  assert.equal(config.servers.scopekeep.command, 'npx');
+  assert.match(config.servers.scopekeep.command, /(^|[\\/])npx(\.cmd|\.exe)?$/i);
   assert.deepEqual(config.servers.scopekeep.args, ['-y', PINNED_PACKAGE]);
   assert.equal(PINNED_PACKAGE, `${pkg.name}@${pkg.version}`);
   assert.equal(PINNED_PACKAGE, '@zainbaluch/scopekeep@3.0.0-alpha.3');

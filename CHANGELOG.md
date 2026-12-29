@@ -5,6 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Node ABI mismatch protection & Cursor CLI (`cursor-agent`) support (#82)**:
+  - `scopekeep init` and `scopekeep setup` now write the absolute Node (`process.execPath`) or sibling `npx` path into editor and hook configs so editors with bundled Node runtimes never launch ScopeKeep under a mismatched native SQLite ABI.
+  - MCP server startup now eagerly verifies the project SQLite connection before connecting stdio (`verifyDatabaseStartup()`), failing fast with running Node path/version/ABI, built-for ABI, and exact fix commands instead of advertising tools that crash on every call.
+  - `scopekeep init` and `doctor` now detect Cursor CLI (`cursor-agent` on `PATH`, `~/.local/share/cursor-agent`, `/opt/cursor-agent`, `~/.cursor/agent-cli-state.json`), auto-configure `~/.cursor/mcp.json`, print the `cursor-agent mcp enable scopekeep` approval step, and report `cursor-agent` readiness (`ready` vs `needs approval`) plus a new `Editor Node ABI` check.
+  - Added `test/test_abi_and_cursor_cli.js`, a cross-Node (Node 24 install → Node 26 runtime) CI job (`abi-mismatch`), and Cursor CLI / ABI mismatch troubleshooting docs.
 - **First-run UX polish (#77)**:
   - `scopekeep doctor` now marks undetected editors and undetected Claude Code hooks as `INFO` (`not detected (skipped)`) instead of counting them as warnings, and uses `not configured` wording (never `broken`) for missing editor configs.
   - `scopekeep init` and `doctor` now share `resolveHooksDir` (including `git rev-parse --git-path hooks`), and `init` verifies the written post-commit hook exists on disk before reporting `[OK]`.

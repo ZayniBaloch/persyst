@@ -13,7 +13,7 @@ writeVSCodeConfig('fixture-project', workspace);
 
 const config = JSON.parse(readFileSync(join(workspace, '.vscode', 'mcp.json'), 'utf8'));
 assert.equal(config.servers.scopekeep.type, 'stdio');
-assert.equal(config.servers.scopekeep.command, 'npx');
+assert.match(config.servers.scopekeep.command, /(^|[\\/])npx(\.cmd|\.exe)?$/i);
 assert.deepEqual(config.servers.scopekeep.args, ['-y', PINNED_PACKAGE]);
 assert.equal(config.servers.scopekeep.env.SCOPEKEEP_PROJECT, 'fixture-project');
 assert.equal(config.servers.scopekeep.env.SCOPEKEEP_WORKSPACE_ROOT, '${workspaceFolder}');

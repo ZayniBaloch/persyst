@@ -32,6 +32,7 @@ import { registerTools, cleanupWatchers, addMemoryInternal, executeToolInternal,
 import {
   applyTemporalDecay,
   closeDatabase,
+  verifyDatabaseStartup,
   getActiveMemoryCount,
   getNamespaceStats,
   getContentStats,
@@ -771,6 +772,10 @@ async function handlePostRequest(req, res, payload) {
 
 export async function startServer() {
   const toolsetMode = resolveToolsetMode();
+
+  // Fail fast before connecting stdio if the native SQLite addon cannot load
+  // under this Node.js ABI, so we never advertise tools that crash on every call (#82).
+  verifyDatabaseStartup();
 
   // --- Create MCP server ---
   const server = new McpServer(

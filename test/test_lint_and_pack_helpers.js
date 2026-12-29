@@ -47,7 +47,7 @@ test('#78 CI workflow cancels stale PR runs, blocks on macOS, pins runners, and 
   assert.doesNotMatch(ci, /continue-on-error:\s*true/, 'macOS CI must be blocking, not continue-on-error');
   assert.match(ci, /macos-15/);
   assert.match(ci, /macos-15-intel/);
-  assert.match(ci, /needs:\s*\[test,\s*test-macos,\s*npm-compat,\s*docker,\s*restricted-env\]/);
+  assert.match(ci, /needs:\s*\[test,\s*test-macos,\s*npm-compat,\s*docker,\s*restricted-env,\s*abi-mismatch\]/);
 
   // Every job must declare timeout-minutes.
   const jobsSection = ci.split(/\r?\njobs:\r?\n/)[1] || '';

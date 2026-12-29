@@ -47,7 +47,8 @@ Warnings do not fail doctor. Failures do.
 | Database encryption | Encryption is disabled by configuration or native-addon fallback | Enable the native SQLCipher addon, or leave encryption off only if you set `SCOPEKEEP_DISABLE_DB_ENCRYPTION=1` on purpose. |
 | Editors detected | Informational list of editors found on this machine | Run `scopekeep init --mcp=<editor>` for the editor you use. |
 | VS Code MCP | Config not found | Run `scopekeep init --mcp=vscode`. |
-| Cursor MCP | Config not found | Run `scopekeep init --mcp=cursor` if you use Cursor. |
+| Cursor MCP | Config not found, or `cursor-agent` lists `scopekeep` as `needs approval` | Run `scopekeep init --mcp=cursor`, then `cursor-agent mcp enable scopekeep` (or enable it in Cursor MCP settings). |
+| Editor Node ABI | A configured editor launches a different Node.js binary whose ABI cannot load `better-sqlite3-multiple-ciphers` | Re-run `scopekeep init` with the desired Node.js (to pin its absolute path) or run `npm rebuild better-sqlite3-multiple-ciphers`. |
 | Claude Code MCP | Config not found | Run `scopekeep init --mcp=claude-code` if you use Claude Code. |
 | Claude Desktop | Config not found | Run `scopekeep init --mcp=claude-desktop` if you use Claude Desktop. |
 | Continue MCP | Config not found | Run `scopekeep init --mcp=continue` if you use Continue. |
@@ -57,6 +58,18 @@ Warnings do not fail doctor. Failures do.
 | Claude compaction | SessionStart hook is missing or does not cover `compact` | Run `scopekeep setup`. |
 | Git post-commit hook | Git repo has no ScopeKeep `post-commit` hook | Re-run `scopekeep init` without `--no-hook`. |
 | Transcript capture | Capture is explicitly enabled | Leave capture off unless you opted in with `SCOPEKEEP_CAPTURE_ENABLED=1`. |
+
+## Tools show up in editor, but every memory call fails (Node ABI mismatch)
+
+Some editors (such as Cursor / `cursor-agent` or VS Code) ship their own bundled Node.js binary. If ScopeKeep was installed with your system Node (e.g. Node 26, ABI 147) and the editor launches bare `node` or `npx` using its bundled Node (e.g. Node 24, ABI 137), `better-sqlite3-multiple-ciphers` will fail to load with `NODE_MODULE_VERSION` / `ERR_DLOPEN_FAILED`.
+
+ScopeKeep prevents silent broken connections by failing at MCP server startup with the running Node path, ABI versions, and fix commands, and `scopekeep init` pins the absolute Node / `npx` path in editor configs. To fix an existing setup:
+
+1. Run `scopekeep doctor` and check the `Editor Node ABI` row.
+2. Re-run `scopekeep init` with the Node.js version you want editors to use, or rebuild the native addon for the editor's Node:
+   ```bash
+   npm rebuild better-sqlite3-multiple-ciphers
+   ```
 
 ## JSON mode
 

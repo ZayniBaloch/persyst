@@ -45,6 +45,6 @@ On a Linux checkout with Node.js 22.24.0, `init --mcp=vscode --minimal` plus `do
 
 ## 4. Start the MCP server from your editor
 
-Restart the editor and start the ScopeKeep MCP server. The default tool profile is `core` (8 tools). See [profiles.md](profiles.md) to opt into `full`.
+Restart the editor and start the ScopeKeep MCP server. In Cursor CLI, run `cursor-agent mcp enable scopekeep` to approve the server. The default tool profile is `core` (8 tools). See [profiles.md](profiles.md) to opt into `full`.
 
 If a client cannot see the server, run `doctor` and follow the printed `fix:` line. Every doctor failure is listed in [troubleshooting.md](troubleshooting.md).

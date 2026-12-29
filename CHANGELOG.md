@@ -5,6 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **CLI UX**:
+  - Every command supports `--help` with examples. Root help documents zero-flag `scopekeep init`.
+  - CLI errors print a message without a stack trace unless `--debug` or `SCOPEKEEP_DEBUG=1`.
+  - ANSI color is disabled for `NO_COLOR`, `CI`, non-TTY, `--no-color`, and `--json`.
+  - Successful `init` prints a short next-steps list.
 - **Hook child MCP profile isolation (#52)**:
   - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
   - The interactive MCP server default remains `core` (8 tools).

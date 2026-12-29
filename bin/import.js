@@ -40,7 +40,8 @@ const skipEmbeddings = args.includes('--skip-embeddings');
 const DEDUP_THRESHOLD = 0.85;
 
 if (!inputFile) {
-  console.error('[ERROR] Usage: persyst-import <file.jsonl> [--dry-run] [--namespace=<ns>] [--skip-embeddings]');
+  console.error('[ERROR] Usage: scopekeep import <file.jsonl> [--dry-run] [--namespace=<ns>] [--skip-embeddings]');
+  console.error('Example: scopekeep import memories.jsonl');
   process.exit(1);
 }
 

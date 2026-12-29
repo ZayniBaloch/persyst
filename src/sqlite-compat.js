@@ -96,7 +96,11 @@ export function formatCliDatabaseError(err) {
       ? err.message
       : formatNativeAddonError(err).message;
   }
-  return err.message || String(err);
+  const message = err.message || String(err);
+  if ((process.argv.includes('--debug') || process.env.SCOPEKEEP_DEBUG === '1') && err.stack) {
+    return err.stack;
+  }
+  return message;
 }
 
 function normalizeBindValue(value) {

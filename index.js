@@ -102,7 +102,8 @@ const COMMANDS = {
   ingest: 'Ingest recent git commits into memory',
   extract: 'Extract memories from text',
   export: 'Export memories to a JSONL file',
-  import: 'Import memories from a JSONL file',
+  import: 'Import memories from a JSONL file (or --from=rules)',
+  'import-rules': 'Import rules from CLAUDE.md, AGENTS.md, .cursorrules, and .cursor/rules/*',
   'privacy-export': 'Export all records owned by the active workspace (add --include-global in shared mode)',
   'purge-workspace': 'Purge the active workspace (requires --confirm=<workspace-id>; preserves global layer)',
   'purge-global': 'Purge the global user preference layer (requires --confirm=global)',
@@ -204,9 +205,17 @@ try {
     process.argv.splice(2, 1);
     await import('./bin/export.js');
   } else if (subcommand === 'import') {
-    // Import memories from a JSONL file
+    // Import memories from a JSONL file (or delegate --from=rules to import-rules)
     process.argv.splice(2, 1);
-    await import('./bin/import.js');
+    if (process.argv.some(a => a === '--from=rules')) {
+      const { runImportRules } = await import('./bin/import-rules.js');
+      await runImportRules(process.argv.slice(2).filter(a => a !== '--from=rules'));
+    } else {
+      await import('./bin/import.js');
+    }
+  } else if (subcommand === 'import-rules') {
+    const { runImportRules } = await import('./bin/import-rules.js');
+    await runImportRules(process.argv.slice(3));
   } else if (subcommand === 'privacy-export' || subcommand === 'purge-workspace' || subcommand === 'purge-global') {
     const { runPrivacyCommand } = await import('./bin/privacy.js');
     await runPrivacyCommand(subcommand);

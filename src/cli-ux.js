@@ -100,12 +100,24 @@ Examples:
   scopekeep export memories.jsonl --all`,
 
   import: `Usage: scopekeep import <file.jsonl> [--dry-run] [--namespace=<ns>] [--skip-embeddings]
+       scopekeep import --from=rules [path] [--dry-run] [--scope=project|global]
 
-  Import memories from a JSONL export.
+  Import memories from a JSONL export, or project rules when --from=rules is passed.
 
 Examples:
   scopekeep import memories.jsonl
-  scopekeep import memories.jsonl --dry-run`,
+  scopekeep import memories.jsonl --dry-run
+  scopekeep import --from=rules --dry-run`,
+
+  'import-rules': `Usage: scopekeep import-rules [path] [--dry-run] [--scope=project|global] [--namespace=<ns>] [--skip-embeddings]
+
+  Import atomic project rules & decisions from CLAUDE.md, AGENTS.md, .cursorrules,
+  .cursor/rules/*.mdc, and .github/copilot-instructions.md with code anchors.
+
+Examples:
+  scopekeep import-rules
+  scopekeep import-rules --dry-run
+  scopekeep import-rules CLAUDE.md --scope=project`,
 
   'privacy-export': `Usage: scopekeep privacy-export [output.json] [--include-global]
 

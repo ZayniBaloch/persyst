@@ -23,7 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # PR runs share a per-branch group and cancel superseded runs. Dispatch/tag
+  # publishes use a unique run_id group so a later master push can never cancel them.
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -92,6 +94,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 3
       # Pull requests run the minimum supported (20.19.0) and current LTS (24)
       # on Apple Silicon (macos-15) to avoid starving free-tier macOS runner slots.
       # Pushes to master, v* tags, and workflow_dispatch run the full macOS
@@ -350,9 +353,48 @@ jobs:
             console.log("Cross-Node WASM ABI & shared npx cache CI check passed (Node 24 -> Node 26, encrypted).");
           '
 
+  editor-launch-matrix:
+    name: Editor launch matrix (${{ matrix.os }}, Node 20.19.0 -> Node 24)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js 20.19.0 (NODE_A)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '20.19.0'
+
+      - name: Record NODE_A path
+        shell: bash
+        run: |
+          NODE_A_PATH="$(node -p 'process.execPath')"
+          echo "SCOPEKEEP_TEST_NODE_A=$NODE_A_PATH" >> "$GITHUB_ENV"
+
+      - name: Set up Node.js 24 (NODE_B)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Record NODE_B path & install dependencies
+        shell: bash
+        run: |
+          NODE_B_PATH="$(node -p 'process.execPath')"
+          echo "SCOPEKEEP_TEST_NODE_B=$NODE_B_PATH" >> "$GITHUB_ENV"
+          npm ci
+
+      - name: Run "launch like the editor" E2E suite
+        run: npm run test:e2e:editors
+
   publish:
     name: Publish to npm
-    needs: [test, test-macos, npm-compat, docker, restricted-env, abi-mismatch]
+    needs: [test, test-macos, npm-compat, docker, restricted-env, abi-mismatch, editor-launch-matrix]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)

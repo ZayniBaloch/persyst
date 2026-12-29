@@ -39,15 +39,16 @@ test('Windows smoke quoting keeps spaces and non-ASCII path segments intact', as
   assert.equal(existsSync(dir), false);
 });
 
-test('#78 CI workflow cancels stale PR runs, blocks on macOS, pins runners, and gates publish on full matrix', async () => {
+test('#78/#83/#85 CI workflow isolates dispatch/tag concurrency, blocks on macOS, pins runners, and gates publish on full matrix', async () => {
   const { readFileSync } = await import('node:fs');
   const ci = readFileSync(join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8');
 
-  assert.match(ci, /^concurrency:\r?\n\s+group:\s+ci-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\r?\n\s+cancel-in-progress:\s+\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/m);
+  assert.match(ci, /^concurrency:\r?\n(?:\s*#.*\r?\n)*\s+group:\s+ci-\$\{\{\s*github\.workflow\s*\}\}-.*github\.run_id.*github\.ref.*\r?\n\s+cancel-in-progress:\s+\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/m);
   assert.doesNotMatch(ci, /continue-on-error:\s*true/, 'macOS CI must be blocking, not continue-on-error');
   assert.match(ci, /macos-15/);
   assert.match(ci, /macos-15-intel/);
-  assert.match(ci, /needs:\s*\[test,\s*test-macos,\s*npm-compat,\s*docker,\s*restricted-env,\s*abi-mismatch\]/);
+  assert.match(ci, /max-parallel:\s*\d+/);
+  assert.match(ci, /needs:\s*\[test,\s*test-macos,\s*npm-compat,\s*docker,\s*restricted-env,\s*abi-mismatch,\s*editor-launch-matrix\]/);
 
   // Every job must declare timeout-minutes.
   const jobsSection = ci.split(/\r?\njobs:\r?\n/)[1] || '';

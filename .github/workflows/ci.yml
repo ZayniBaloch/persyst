@@ -54,7 +54,23 @@ jobs:
           fi
 
       - name: Install dependencies
-        run: npm ci
+        shell: bash
+        run: |
+          node -v
+          npm -v
+          # Node 20's bundled npm ships node-gyp 10, which cannot detect
+          # Visual Studio 2026 on current windows-latest images. Rebuild the
+          # native addon with a node-gyp that understands VS 18.
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            major="$(node -p "process.versions.node.split('.')[0]")"
+            if [ "$major" = "20" ]; then
+              npm ci --ignore-scripts
+              cd node_modules/better-sqlite3-multiple-ciphers
+              npx --yes prebuild-install || npx --yes node-gyp@12.2.0 rebuild --release
+              exit 0
+            fi
+          fi
+          npm ci
 
       - name: Lint
         run: npm run lint
@@ -159,6 +175,9 @@ jobs:
           export CI=true
           export NO_COLOR=1
           export SCOPEKEEP_CAPTURE_ENABLED=0
+          export npm_config_cache="$DATA_DIR/npm-cache"
+          export npm_config_update_notifier=false
+          mkdir -p "$npm_config_cache"
           npm run test:e2e
 
   publish:

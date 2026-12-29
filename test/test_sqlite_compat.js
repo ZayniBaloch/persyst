@@ -1,11 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
 import * as sqliteVec from 'sqlite-vec';
 import {
   isNativeAddonAbiError,
   formatNativeAddonError,
   openSqliteConnection
 } from '../src/sqlite-compat.js';
+
+function isMuslLinux() {
+  if (process.platform !== 'linux') return false;
+  if (existsSync('/etc/alpine-release')) return true;
+  try {
+    const report = process.report?.getReport?.();
+    if (report?.header && report.header.glibcVersionRuntime) return false;
+  } catch (_) {}
+  try {
+    return readFileSync('/usr/bin/ldd', 'utf8').includes('musl');
+  } catch (_) {
+    return false;
+  }
+}
 
 test('isNativeAddonAbiError recognizes NODE_MODULE_VERSION and ERR_DLOPEN_FAILED', () => {
   const abiErr = Object.assign(
@@ -33,6 +48,14 @@ test('formatNativeAddonError preserves cause and includes recovery steps', () =>
   assert.match(formatted.message, /npm rebuild better-sqlite3-multiple-ciphers/);
   assert.match(formatted.message, /Node\.js 20, 22, or 24 LTS/);
   assert.doesNotMatch(formatted.message, /rm -rf ~\/\.npm\/_npx/);
+});
+
+test('musl detection is false on glibc Linux hosts used by the default CI image', { skip: process.platform !== 'linux' && 'Linux-only libc probe' }, () => {
+  if (existsSync('/etc/alpine-release')) {
+    assert.equal(isMuslLinux(), true);
+  } else {
+    assert.equal(isMuslLinux(), false);
+  }
 });
 
 const [maj,min]=process.versions.node.split('.').map(Number); const hasNodeSqlite=maj>22||(maj===22&&min>=5);
@@ -81,18 +104,29 @@ test('node:sqlite compatibility wrapper supports pragmas, transactions, pluck, a
     assert.throws(() => failingTx(), /boom/);
     assert.equal(connection.prepare('SELECT COUNT(*) AS c FROM items').get().c, 3);
 
-    // sqlite-vec extension loading & vector KNN
-    sqliteVec.load(connection);
-    connection.exec('CREATE VIRTUAL TABLE test_vec USING vec0(embedding float[4])');
-    const vec = new Float32Array([1, 0, 0, 0]);
-    const buf = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
-    connection.prepare('INSERT OR REPLACE INTO test_vec (rowid, embedding) VALUES (?, ?)').run(BigInt(1), buf);
-    const hits = connection
-      .prepare('SELECT rowid, distance FROM test_vec WHERE embedding MATCH ? AND k = ?')
-      .all(buf, 1);
-    assert.equal(hits.length, 1);
-    assert.equal(hits[0].rowid, 1);
-    assert.equal(hits[0].distance, 0);
+    // sqlite-vec extension loading & vector KNN.
+    // Official sqlite-vec Linux prebuilds are glibc-linked, so musl/Alpine
+    // cannot dlopen vec0.so. Production already falls back to the JS backend.
+    let sqliteVecLoaded = false;
+    try {
+      sqliteVec.load(connection);
+      sqliteVecLoaded = true;
+    } catch (err) {
+      if (!isMuslLinux()) throw err;
+      assert.match(String(err.message || err), /shared library|cannot open|ERR_LOAD_SQLITE_EXTENSION|Error loading/i);
+    }
+    if (sqliteVecLoaded) {
+      connection.exec('CREATE VIRTUAL TABLE test_vec USING vec0(embedding float[4])');
+      const vec = new Float32Array([1, 0, 0, 0]);
+      const buf = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
+      connection.prepare('INSERT OR REPLACE INTO test_vec (rowid, embedding) VALUES (?, ?)').run(BigInt(1), buf);
+      const hits = connection
+        .prepare('SELECT rowid, distance FROM test_vec WHERE embedding MATCH ? AND k = ?')
+        .all(buf, 1);
+      assert.equal(hits.length, 1);
+      assert.equal(hits[0].rowid, 1);
+      assert.equal(hits[0].distance, 0);
+    }
 
     // Fails closed if encryption is required on node:sqlite
     assert.throws(

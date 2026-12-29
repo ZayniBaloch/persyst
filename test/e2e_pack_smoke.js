@@ -14,37 +14,99 @@ import {
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join, dirname, resolve } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const isWin = process.platform === 'win32';
 const NPX = isWin ? 'npx.cmd' : 'npx';
 const NPM = isWin ? 'npm.cmd' : 'npm';
 
-function run(command, args, options = {}) {
-  const result = spawnSync(command, args, {
+export function quoteWinArg(value) {
+  const text = String(value);
+  if (text.length > 0 && !/[\s"&<>|^]/.test(text)) return text;
+  return `"${text.replace(/"/g, '\\"')}"`;
+}
+
+function spawnCommand(command, args, options = {}) {
+  if (isWin) {
+    return spawnSync([command, ...args].map(quoteWinArg).join(' '), {
+      encoding: 'utf8',
+      timeout: options.timeout ?? 120000,
+      cwd: options.cwd,
+      env: options.env,
+      shell: true,
+      windowsHide: true
+    });
+  }
+  return spawnSync(command, args, {
     encoding: 'utf8',
     timeout: options.timeout ?? 120000,
     cwd: options.cwd,
     env: options.env,
-    shell: isWin,
+    shell: false,
     windowsHide: true
   });
+}
+
+function run(command, args, options = {}) {
+  const result = spawnCommand(command, args, options);
   if (result.status !== 0) {
     throw new Error(`${command} ${args.join(' ')} failed (${result.status}): ${result.stderr || result.stdout}`);
   }
   return result;
 }
 
-function startMcp(cwd, env, extraArgs = []) {
-  const child = spawn(NPX, ['--no-install', 'scopekeep', ...extraArgs], {
-    cwd,
-    env,
-    stdio: ['pipe', 'pipe', 'pipe'],
-    shell: isWin,
-    windowsHide: true
+function forceKill(child) {
+  if (!child?.pid) return;
+  if (isWin) {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/t', '/f'], {
+      windowsHide: true,
+      stdio: 'ignore'
+    });
+    return;
+  }
+  try { child.kill('SIGKILL'); } catch (_) {}
+}
+
+function waitForExit(child, timeoutMs = 3000) {
+  return new Promise(resolve => {
+    if (!child || child.exitCode !== null || child.signalCode) {
+      resolve();
+      return;
+    }
+    const timer = setTimeout(() => {
+      forceKill(child);
+      resolve();
+    }, timeoutMs);
+    child.once('exit', () => {
+      clearTimeout(timer);
+      resolve();
+    });
   });
+}
+
+export function removeTree(path) {
+  rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+}
+
+function startMcp(cwd, env, extraArgs = []) {
+  const args = ['--no-install', 'scopekeep', ...extraArgs];
+  const child = isWin
+    ? spawn([NPX, ...args].map(quoteWinArg).join(' '), {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: true,
+        windowsHide: true
+      })
+    : spawn(NPX, args, {
+        cwd,
+        env,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        shell: false,
+        windowsHide: true
+      });
   let buf = '';
   let stderr = '';
   let nextId = 1;
@@ -95,7 +157,8 @@ function startMcp(cwd, env, extraArgs = []) {
     },
     async close() {
       try { child.stdin.end(); } catch (_) {}
-      child.kill('SIGTERM');
+      try { child.kill('SIGTERM'); } catch (_) {}
+      await waitForExit(child);
     }
   };
 }
@@ -106,18 +169,26 @@ function parseToolJson(msg) {
   try { return JSON.parse(text); } catch { return { text }; }
 }
 
-async function main() {
+export async function main() {
   const packDir = mkdtempSync(join(tmpdir(), 'scopekeep-pack-'));
   const workRoot = mkdtempSync(join(tmpdir(), 'scopekeep smoke 测试 '));
   const homeDir = join(workRoot, 'home dir');
   const sharedRepo = join(workRoot, 'shared repo');
   const sealedRepo = join(workRoot, 'sealed repo');
+  const npmCache = join(packDir, 'npm-cache');
   mkdirSync(homeDir, { recursive: true });
   mkdirSync(sharedRepo, { recursive: true });
   mkdirSync(sealedRepo, { recursive: true });
+  mkdirSync(npmCache, { recursive: true });
+
+  const npmEnv = {
+    ...process.env,
+    npm_config_cache: npmCache,
+    npm_config_update_notifier: 'false'
+  };
 
   try {
-    run(NPM, ['pack', '--pack-destination', packDir], { cwd: REPO });
+    run(NPM, ['pack', '--pack-destination', packDir], { cwd: REPO, env: npmEnv });
     const tarballName = readdirSync(packDir).find(name => name.endsWith('.tgz'));
     if (!tarballName) throw new Error('npm pack did not produce a tarball');
     const tarball = join(packDir, tarballName);
@@ -127,12 +198,12 @@ async function main() {
       run('git', ['config', 'user.email', 'smoke@example.com'], { cwd: repo });
       run('git', ['config', 'user.name', 'Smoke'], { cwd: repo });
       writeFileSync(join(repo, 'README.md'), '# smoke\n', 'utf8');
-      run(NPM, ['init', '-y'], { cwd: repo });
-      run(NPM, ['install', tarball], { cwd: repo, timeout: 180000 });
+      run(NPM, ['init', '-y'], { cwd: repo, env: npmEnv });
+      run(NPM, ['install', tarball], { cwd: repo, env: npmEnv, timeout: 180000 });
     }
 
     const baseEnv = {
-      ...process.env,
+      ...npmEnv,
       HOME: homeDir,
       USERPROFILE: homeDir,
       SCOPEKEEP_DIR: join(homeDir, '.scopekeep'),
@@ -233,12 +304,19 @@ async function main() {
 
     console.log('E2E packed-tarball smoke test passed.');
   } finally {
-    rmSync(packDir, { recursive: true, force: true });
-    rmSync(workRoot, { recursive: true, force: true });
+    try { removeTree(packDir); } catch (err) {
+      console.error(`cleanup warning for ${packDir}: ${err.message}`);
+    }
+    try { removeTree(workRoot); } catch (err) {
+      console.error(`cleanup warning for ${workRoot}: ${err.message}`);
+    }
   }
 }
 
-main().catch(err => {
-  console.error(err.stack || err.message);
-  process.exit(1);
-});
+const invokedDirectly = process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url;
+if (invokedDirectly) {
+  main().catch(err => {
+    console.error(err.stack || err.message);
+    process.exit(1);
+  });
+}

@@ -24,3 +24,17 @@ test('packed-tarball smoke script is present for CI', () => {
   });
   assert.equal(result.status, 0, result.stderr);
 });
+
+test('Windows smoke quoting keeps spaces and non-ASCII path segments intact', async () => {
+  const { quoteWinArg, removeTree } = await import('./e2e_pack_smoke.js');
+  assert.equal(quoteWinArg('npx.cmd'), 'npx.cmd');
+  assert.equal(quoteWinArg('scopekeep smoke 测试'), '"scopekeep smoke 测试"');
+  assert.equal(quoteWinArg('say "hello"'), '"say \\"hello\\""');
+
+  const { mkdtempSync, writeFileSync, existsSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'scopekeep cleanup 测试 '));
+  writeFileSync(join(dir, 'lock.txt'), 'ok');
+  removeTree(dir);
+  assert.equal(existsSync(dir), false);
+});

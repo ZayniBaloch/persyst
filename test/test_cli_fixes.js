@@ -88,7 +88,7 @@ test('CLI, Hook, Paths, Extension, and Docs Fixes', async (t) => {
   await t.test('2. bin/aider.js uses defined scopekeepPath without ReferenceError', () => {
     const aiderSource = readFileSync(join(REPO_ROOT, 'bin', 'aider.js'), 'utf8');
     assert.ok(aiderSource.includes('const scopekeepPath = resolve('), 'aider.js should define scopekeepPath');
-    assert.ok(aiderSource.includes('args: [scopekeepPath]'), 'aider.js should pass scopekeepPath');
+    assert.ok(aiderSource.includes('args: [scopekeepPath, \'--profile\', \'full\']'), 'aider.js should pass scopekeepPath with --profile full');
   });
 
   await t.test('3. index.js monitor subcommand forwards Bearer token to authenticated gateway', async () => {

@@ -466,6 +466,12 @@ function printInitHelp() {
   console.log('                   if --sealed/--shared); no rule files, git hook, or ingestion');
   console.log('  --no-ingest      Skip baseline repository ingestion');
   console.log('  --no-hook        Skip the git post-commit hook');
+  console.log('');
+  console.log('Examples:');
+  console.log('  scopekeep init');
+  console.log('  scopekeep init --mcp=vscode,cursor');
+  console.log('  scopekeep init --sealed --commit-config');
+  console.log('  scopekeep init --dry-run');
 }
 
 const HOOK_MARKER = '# ScopeKeep Git Commit Ingestion Hook';
@@ -684,9 +690,9 @@ async function runSetup(options) {
     console.log('  Setup complete: ScopeKeep is configured for this workspace.');
     console.log('');
     console.log('  Next steps:');
-    console.log('    1. In VS Code, run "MCP: List Servers" and start ScopeKeep.');
-    console.log('    2. Review the configuration and approve the first-run trust prompt.');
-    console.log('    3. Run `scopekeep doctor` if any editor cannot see the server.');
+    console.log('    1. Restart your editor and start the ScopeKeep MCP server.');
+    console.log('    2. Approve the first-run trust prompt if your editor asks.');
+    console.log('    3. Run `scopekeep doctor` if a client cannot see the server.');
   }
   console.log('');
 

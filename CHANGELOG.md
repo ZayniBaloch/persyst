@@ -5,6 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **CLI UX**:
+  - Every command supports `--help` with examples. Root help documents zero-flag `scopekeep init`.
+  - CLI errors print a message without a stack trace unless `--debug` or `SCOPEKEEP_DEBUG=1`.
+  - ANSI color is disabled for `NO_COLOR`, `CI`, non-TTY, `--no-color`, and `--json`.
+  - Successful `init` prints a short next-steps list.
 - **Docs and guides (#58, #53)**:
   - README now points to `docs/` for prerequisites, quickstart, editor setup, troubleshooting, Windows/WSL notes, and `--profile`.
   - Public HTML docs describe the default `core` profile (8 tools) and the `--profile full` opt-in.

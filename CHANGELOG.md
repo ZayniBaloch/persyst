@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Cross-platform CI**:
+  - GitHub Actions now tests Ubuntu, macOS, and Windows across Node 20.19.0, 20, 22, 24, and 26, plus npm 9/10, Docker Alpine/Debian, and a restricted-HOME job (with macOS in a non-blocking job so runner queue cancellations never block releases).
+  - Added `npm run lint` and a packed-tarball `npx` smoke test covering init, MCP profiles, memory add/search/export, sealed vs shared mode, and the compact hook.
+  - Windows smoke cleanup waits for MCP children and retries directory removal. Restricted-HOME runs keep the npm cache on a writable path. Node 20 on Windows upgrades to npm 11 (bundling node-gyp 12.4+) so both `npm ci` and nested tarball installs detect Visual Studio 2026. Alpine/musl accepts the documented sqlite-vec JS fallback when the glibc prebuild cannot load.
 - **CLI UX**:
   - Every command supports `--help` with examples. Root help documents zero-flag `scopekeep init`.
   - CLI errors print a message without a stack trace unless `--debug` or `SCOPEKEEP_DEBUG=1`.

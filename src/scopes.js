@@ -43,7 +43,9 @@ import {
   isPlaintextSqlite,
   isEncryptedSqliteFile,
   configureJournalMode,
-  ensureMemoriesVecTable
+  ensureMemoriesVecTable,
+  ensureKeyFileAtomic,
+  withDatabaseInitLock
 } from './sqlite-compat.js';
 import { getEnv } from './env.js';
 import { isTestRuntime } from './workspace.js';
@@ -315,16 +317,7 @@ function getGlobalDatabaseKey(dbPath, encryptionEnabled) {
   const keyPath = process.env.SCOPEKEEP_GLOBAL_KEY_FILE ||
     process.env.SCOPEKEEP_DB_KEY_FILE ||
     join(dirname(dbPath), 'scopekeep.key');
-  if (!existsSync(keyPath)) {
-    ensurePrivateDir(dirname(keyPath));
-    writeFileSync(keyPath, `${randomBytes(32).toString('hex')}\n`, {
-      encoding: 'utf8',
-      mode: 0o600,
-      flag: 'wx'
-    });
-  }
-  restrictPrivateFile(keyPath);
-  const material = readFileSync(keyPath, 'utf8').trim();
+  const material = ensureKeyFileAtomic(keyPath, ensurePrivateDir, restrictPrivateFile);
   if (material.length < 32) {
     throw new Error(`ScopeKeep global database key file is invalid: ${keyPath}`);
   }
@@ -332,6 +325,10 @@ function getGlobalDatabaseKey(dbPath, encryptionEnabled) {
 }
 
 function createGlobalStoreInstance(dbPath) {
+  return withDatabaseInitLock(dbPath, () => createGlobalStoreInstanceUnsafe(dbPath));
+}
+
+function createGlobalStoreInstanceUnsafe(dbPath) {
   if (dbPath !== ':memory:') {
     ensurePrivateDir(dirname(dbPath));
   }
@@ -369,6 +366,7 @@ function createGlobalStoreInstance(dbPath) {
         ({ connection } = openSqliteConnection(dbPath, { allowNodeFallback: false }));
       }
       connection.pragma(`key='${key}'`);
+      try { connection.pragma('busy_timeout = 10000'); } catch (_) {}
       connection.prepare('SELECT count(*) AS count FROM sqlite_master').get();
       actualEncryption = true;
     }

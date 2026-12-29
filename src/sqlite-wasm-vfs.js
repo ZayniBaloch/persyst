@@ -43,6 +43,7 @@ function syncSleepMs(ms) {
 const openFiles = new Map();
 const shmStateByPath = new Map();
 const lockStateByPath = new Map();
+const activeInitLocks = new Set();
 
 const STALE_LOCK_DEAD_PID_GRACE_MS = 50;
 const STALE_LOCK_MAX_AGE_MS = 60_000;
@@ -177,7 +178,53 @@ process.once('exit', () => {
       st.hasOsLock = false;
     }
   }
+  for (const initLockPath of activeInitLocks) {
+    releaseLockfile(initLockPath);
+  }
+  activeInitLocks.clear();
 });
+
+/**
+ * Serialize first-time database creation, key generation, `PRAGMA key`, and
+ * schema DDL across concurrent processes using an atomic `<dbPath>.init.lock`
+ * file (#98). Prevents SQLITE_NOTADB races when multiple MCP servers start
+ * simultaneously against a brand-new encrypted workspace or global DB.
+ */
+export function withDatabaseInitLock(dbPath, fn, { timeoutMs = 15000 } = {}) {
+  if (!dbPath || dbPath === ':memory:') {
+    return fn();
+  }
+  const resolvedPath = path.resolve(dbPath);
+  const lockPath = `${resolvedPath}.init.lock`;
+  try {
+    fs.mkdirSync(path.dirname(resolvedPath), { recursive: true });
+  } catch {
+    // Caller's ensurePrivateDir will surface permission errors if any
+  }
+
+  const deadline = Date.now() + timeoutMs;
+  let acquired = false;
+  let backoffMs = 5;
+  while (Date.now() < deadline) {
+    if (tryAcquireLockfile(lockPath)) {
+      acquired = true;
+      break;
+    }
+    syncSleepMs(backoffMs);
+    backoffMs = Math.min(50, Math.ceil(backoffMs * 1.5));
+  }
+  if (!acquired) {
+    throw new Error(`[scopekeep] Timed out waiting for database initialization lock: ${lockPath}`);
+  }
+
+  activeInitLocks.add(lockPath);
+  try {
+    return fn();
+  } finally {
+    activeInitLocks.delete(lockPath);
+    releaseLockfile(lockPath);
+  }
+}
 
 // ============================================================
 // REGISTER SYNCHRONOUS NODE `fs` VFS + SQLITE3MC WRAPPER
@@ -891,7 +938,7 @@ export function openWasmSqlite(dbPath, { readonly = false } = {}) {
   const connection = wrapWasmDatabase(rawDb);
   if (!isMemory) {
     try {
-      connection.pragma('busy_timeout = 5000');
+      connection.pragma('busy_timeout = 10000');
     } catch {
       // Encrypted DBs may require PRAGMA key before other pragmas; callers re-apply after key
     }

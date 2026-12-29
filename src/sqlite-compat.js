@@ -12,8 +12,42 @@
  */
 
 import { createRequire } from 'module';
-import { existsSync, readFileSync, statSync } from 'fs';
-import { openWasmSqlite, getWasmSqliteInfo } from './sqlite-wasm-vfs.js';
+import { existsSync, linkSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
+import { randomBytes } from 'crypto';
+import { dirname } from 'path';
+import { openWasmSqlite, getWasmSqliteInfo, withDatabaseInitLock } from './sqlite-wasm-vfs.js';
+
+export { withDatabaseInitLock };
+
+/**
+ * Create a key file atomically so concurrent processes starting on a fresh
+ * workspace never race on `flag: 'wx'` (EEXIST) or read a 0-byte file before
+ * the writer finishes flushing (#98).
+ */
+export function ensureKeyFileAtomic(keyPath, ensureDirFn, restrictFileFn) {
+  if (!existsSync(keyPath)) {
+    if (typeof ensureDirFn === 'function') ensureDirFn(dirname(keyPath));
+    const tmpPath = `${keyPath}.tmp-${process.pid}-${randomBytes(6).toString('hex')}`;
+    const payload = `${randomBytes(32).toString('hex')}\n`;
+    writeFileSync(tmpPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    try {
+      linkSync(tmpPath, keyPath);
+    } catch (err) {
+      if (!err || err.code !== 'EEXIST') {
+        // Filesystems without hard-link support (e.g. some Windows/FAT mounts): fall back to wx
+        try {
+          writeFileSync(keyPath, payload, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+        } catch (wxErr) {
+          if (!wxErr || wxErr.code !== 'EEXIST') throw wxErr;
+        }
+      }
+    } finally {
+      try { unlinkSync(tmpPath); } catch (_) {}
+    }
+  }
+  if (typeof restrictFileFn === 'function') restrictFileFn(keyPath);
+  return readFileSync(keyPath, 'utf8').trim();
+}
 
 const require = createRequire(import.meta.url);
 
@@ -251,7 +285,7 @@ export function configureJournalMode(conn, driver, dbPath) {
   const isMemory = !dbPath || dbPath === ':memory:';
   if (driver === 'sqlite-wasm-cipher') {
     if (!isMemory) {
-      conn.pragma('busy_timeout = 5000');
+      conn.pragma('busy_timeout = 10000');
       try {
         const currentMode = String(conn.pragma('journal_mode', { simple: true }) || '').toLowerCase();
         if (currentMode === 'wal') {

@@ -73,6 +73,7 @@ test('#82 MCP server fails fast at startup on native SQLite ABI mismatch instead
         SCOPEKEEP_WORKSPACE_ROOT: ws,
         SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
         SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
+        SCOPEKEEP_SQLITE_DRIVER: 'native',
         SCOPEKEEP_SIMULATE_ABI_MISMATCH: '1'
       },
       stdio: ['pipe', 'pipe', 'pipe']
@@ -266,7 +267,8 @@ test('#82 doctor Editor Node ABI check warns when configured editor Node fails t
         SCOPEKEEP_DIR: join(home, '.scopekeep'),
         SCOPEKEEP_WORKSPACE_ROOT: ws,
         SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
-        SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1'
+        SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1',
+        SCOPEKEEP_SQLITE_DRIVER: 'native'
       }
     });
     assert.equal(docRes.status, 0, `${docRes.stdout}\n${docRes.stderr}`);
@@ -274,7 +276,7 @@ test('#82 doctor Editor Node ABI check warns when configured editor Node fails t
     const abiCheck = payload.checks.find(c => c.label === 'Editor Node ABI');
     assert.equal(abiCheck?.state, 'WARN', JSON.stringify(abiCheck));
     assert.match(abiCheck?.detail || '', /Cursor/);
-    assert.match(abiCheck?.detail || '', /NODE_MODULE_VERSION 147/);
+    assert.match(abiCheck?.detail || '', /NODE_MODULE_VERSION 147|not resolvable/);
     assert.match(abiCheck?.fix || '', /npm rebuild better-sqlite3-multiple-ciphers/);
   } finally {
     rmSync(base, TEMP_RM_OPTS);

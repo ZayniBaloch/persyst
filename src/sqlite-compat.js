@@ -1,15 +1,19 @@
 /**
  * sqlite-compat.js — Resilient SQLite Driver Loader & Compatibility Shim
  *
- * Opens databases with `better-sqlite3-multiple-ciphers` (for full SQLCipher
- * encryption-at-rest support) and automatically falls back to Node.js's
- * built-in `node:sqlite` (`DatabaseSync`, Node >= 22.5) when the native
- * `.node` addon fails to load due to a `NODE_MODULE_VERSION` ABI mismatch
- * (for example, when `npx` reuses a cached binary after a Node.js upgrade).
+ * Defaults to `sqlite-wasm-cipher` (SQLite3MultipleCiphers compiled to WASM
+ * with a synchronous Node `fs` VFS), eliminating native-addon Node ABI
+ * crashes across Node 20/22/24/26, Linux (glibc/musl), macOS, and Windows (#84).
+ *
+ * Explicit opt-ins via `SCOPEKEEP_SQLITE_DRIVER`:
+ *   - `wasm` / `sqlite-wasm-cipher` (default): ABI-independent SQLCipher WASM
+ *   - `native` / `better-sqlite3-multiple-ciphers`: optional native rollback if installed
+ *   - `node` / `node:sqlite`: Node.js built-in unencrypted `node:sqlite` (test/debug)
  */
 
 import { createRequire } from 'module';
 import { existsSync, readFileSync, statSync } from 'fs';
+import { openWasmSqlite, getWasmSqliteInfo } from './sqlite-wasm-vfs.js';
 
 const require = createRequire(import.meta.url);
 
@@ -78,6 +82,116 @@ export function isEncryptedSqliteFile(path) {
   } catch {
     return false;
   }
+}
+
+export function probeSqliteDriver() {
+  const requestedDriver = (process.env.SCOPEKEEP_SQLITE_DRIVER || '').trim().toLowerCase();
+  if (requestedDriver === 'native' || requestedDriver === 'better-sqlite3-multiple-ciphers') {
+    return probeNativeSqliteAddon();
+  }
+  if (requestedDriver === 'node' || requestedDriver === 'node:sqlite') {
+    const nodeProbe = probeNodeSqlite();
+    return {
+      ok: nodeProbe.ok,
+      driver: nodeProbe.ok ? 'node:sqlite' : null,
+      abiIndependent: true,
+      error: nodeProbe.error || null
+    };
+  }
+  try {
+    const info = getWasmSqliteInfo();
+    const { connection } = openWasmSqlite(':memory:');
+    connection.prepare('SELECT 1 AS ok').get();
+    connection.close();
+    return {
+      ok: true,
+      driver: info.driver,
+      sqliteVersion: info.sqliteVersion,
+      vfs: info.vfs,
+      abiIndependent: true,
+      error: null
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      driver: null,
+      abiIndependent: true,
+      error: err
+    };
+  }
+}
+
+export function ensureMemoriesVecTable(conn, vecBackend, embedDim) {
+  const existing = conn.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'"
+  ).get();
+  const isLegacyVec0 = Boolean(existing?.sql && /USING\s+vec0/i.test(existing.sql));
+
+  if (vecBackend !== 'sqlite-vec' && isLegacyVec0) {
+    // Drop legacy vec0 virtual table and its shadow tables + auto-indexes without
+    // requiring the native sqlite-vec extension to be loaded (#84).
+    conn.pragma('writable_schema = ON');
+    conn.exec(
+      "DELETE FROM sqlite_master WHERE tbl_name = 'memories_vec' OR tbl_name LIKE 'memories_vec\\_%' ESCAPE '\\'"
+    );
+    conn.pragma('writable_schema = RESET');
+    // Reclaim orphaned vec0 shadow-table B-tree pages so integrity_check stays 'ok'.
+    try {
+      conn.exec('VACUUM');
+    } catch (_) {}
+  }
+
+  const createSql = vecBackend === 'sqlite-vec'
+    ? `CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(embedding float[${embedDim}])`
+    : 'CREATE TABLE IF NOT EXISTS memories_vec (rowid INTEGER PRIMARY KEY, embedding BLOB NOT NULL)';
+
+  const vecDim = conn.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
+  const prevVecBackend = conn.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
+  const needsRecreate = !vecDim || Number(vecDim.value) !== embedDim || (prevVecBackend && prevVecBackend.value !== vecBackend) || (vecBackend !== 'sqlite-vec' && isLegacyVec0);
+
+  if (needsRecreate) {
+    try {
+      conn.exec('DROP TABLE IF EXISTS memories_vec');
+    } catch (_) {
+      // Already cleaned via writable_schema above if vec0 module was absent
+    }
+    conn.exec(createSql);
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(embedDim));
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    return { recreated: true, migratedFromVec0: isLegacyVec0 };
+  }
+
+  try {
+    conn.exec(createSql);
+    if (!prevVecBackend) {
+      conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    }
+  } catch (_) {
+    conn.exec('DROP TABLE IF EXISTS memories_vec');
+    conn.exec(createSql);
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    return { recreated: true, migratedFromVec0: isLegacyVec0 };
+  }
+
+  return { recreated: false, migratedFromVec0: isLegacyVec0 };
+}
+
+export function configureJournalMode(conn, driver, dbPath) {
+  const isMemory = !dbPath || dbPath === ':memory:';
+  if (driver === 'sqlite-wasm-cipher') {
+    if (!isMemory) {
+      conn.pragma('busy_timeout = 5000');
+      try {
+        const currentMode = String(conn.pragma('journal_mode', { simple: true }) || '').toLowerCase();
+        if (currentMode === 'wal') {
+          try { conn.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
+        }
+        conn.pragma('journal_mode = DELETE');
+      } catch (_) {}
+    }
+    return;
+  }
+  conn.pragma('journal_mode = WAL');
 }
 
 export function probeNativeSqliteAddon() {
@@ -279,7 +393,11 @@ function openNodeSqlite(dbPath, { readonly = false } = {}) {
 }
 
 /**
- * Open a SQLite database connection with automatic ABI-mismatch fallback to `node:sqlite`.
+ * Open a SQLite database connection.
+ *
+ * Defaults to `sqlite-wasm-cipher` (SQLite3MultipleCiphers WASM, ABI-independent).
+ * Supports `SCOPEKEEP_SQLITE_DRIVER=native` (optional `better-sqlite3-multiple-ciphers`
+ * rollback if installed) and `SCOPEKEEP_SQLITE_DRIVER=node` (`node:sqlite` unencrypted).
  *
  * @param {string} dbPath
  * @param {object} [options]
@@ -287,7 +405,7 @@ function openNodeSqlite(dbPath, { readonly = false } = {}) {
  * @param {boolean} [options.allowNodeFallback=true]
  * @param {boolean} [options.requireEncryption=false]
  * @param {(err: Error) => void} [options.onFallback]
- * @returns {{ connection: object, driver: 'better-sqlite3-multiple-ciphers' | 'node:sqlite' }}
+ * @returns {{ connection: object, driver: 'sqlite-wasm-cipher' | 'better-sqlite3-multiple-ciphers' | 'node:sqlite' }}
  */
 export function openSqliteConnection(dbPath, options = {}) {
   const {
@@ -305,6 +423,10 @@ export function openSqliteConnection(dbPath, options = {}) {
       );
     }
     return openNodeSqlite(dbPath, { readonly });
+  }
+
+  if (requestedDriver !== 'native' && requestedDriver !== 'better-sqlite3-multiple-ciphers') {
+    return openWasmSqlite(dbPath, { readonly });
   }
 
   try {

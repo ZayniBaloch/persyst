@@ -12,7 +12,13 @@
  */
 
 import { createRequire } from 'module';
-import { openSqliteConnection, isPlaintextSqlite, isEncryptedSqliteFile } from './sqlite-compat.js';
+import {
+  openSqliteConnection,
+  isPlaintextSqlite,
+  isEncryptedSqliteFile,
+  configureJournalMode,
+  ensureMemoriesVecTable
+} from './sqlite-compat.js';
 import { compressFact } from './summarizer.js';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
@@ -295,19 +301,25 @@ DATABASE_ENCRYPTION_STATUS = Object.freeze({
 if (DB_PATH !== ':memory:' && existsSync(DB_PATH)) {
   restrictPrivateFile(DB_PATH);
 }
-db.pragma('journal_mode = WAL');   // Better performance for concurrent reads
+configureJournalMode(db, ACTIVE_SQLITE_DRIVER, DB_PATH);
 db.pragma('foreign_keys = ON');    // Enforce referential integrity
 db.pragma('secure_delete = ON');   // Overwrite deleted content before pages are reused
-db.pragma('mmap_size = 268435456'); // 256MB memory-mapped I/O for faster reads
-db.pragma('synchronous = NORMAL');  // Performance boost for WAL mode
+if (ACTIVE_SQLITE_DRIVER !== 'sqlite-wasm-cipher') {
+  db.pragma('mmap_size = 268435456'); // 256MB memory-mapped I/O for native builds
+}
+db.pragma('synchronous = NORMAL');  // Balanced durability & throughput
 db.pragma('temp_store = MEMORY');   // Keep temp tables in memory
 db.pragma('cache_size = -64000');   // 64MB cache size
 
-// Load sqlite-vec BEFORE creating any vec0 tables; fall back cleanly to pure-JS
-// BLOB vector search on ARM/Termux/musl environments where sqlite-vec cannot load.
+// Default to pure-JS BLOB vector search on sqlite-wasm-cipher (ABI-independent, <5ms
+// for 500x384d embeddings). Optional sqlite-vec is only attempted on native/node drivers.
 const requestedVecBackend = (process.env.SCOPEKEEP_VECTOR_BACKEND || '').trim().toLowerCase();
 let sqliteVecLoaded = false;
-if (requestedVecBackend !== 'js' && requestedVecBackend !== 'js-blob') {
+if (
+  ACTIVE_SQLITE_DRIVER !== 'sqlite-wasm-cipher' &&
+  requestedVecBackend !== 'js' &&
+  requestedVecBackend !== 'js-blob'
+) {
   try {
     const sqliteVec = require('sqlite-vec');
     sqliteVec.load(db);
@@ -587,34 +599,12 @@ if (!currentTokenizer || currentTokenizer.value !== 'porter_unicode61') {
 db.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('code_anchors_migrated', '1')").run();
 
 // --- Vector table for semantic search (384-dim embeddings) ---
-const vecDim = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
-const prevVecBackend = db.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
-const createVecTableSql = VECTOR_BACKEND === 'sqlite-vec'
-  ? `CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(embedding float[${EMBED_DIM}])`
-  : `CREATE TABLE IF NOT EXISTS memories_vec (rowid INTEGER PRIMARY KEY, embedding BLOB NOT NULL)`;
-
-if (!vecDim || Number(vecDim.value) !== EMBED_DIM || (prevVecBackend && prevVecBackend.value !== VECTOR_BACKEND)) {
-  logInfo(`[scopekeep] Initializing vector table (${VECTOR_BACKEND}, dim=${EMBED_DIM})...`);
-  try {
-    db.exec('DROP TABLE IF EXISTS memories_vec');
-  } catch (_) {
-    // If an existing vec0 virtual table cannot be dropped without sqlite-vec loaded,
-    // keep going cleanly by recreating with writable_schema or ignoring if already absent.
-  }
-  db.exec(createVecTableSql);
-  db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(EMBED_DIM));
-  db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
-} else {
-  try {
-    db.exec(createVecTableSql);
-    if (!prevVecBackend) {
-      db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
-    }
-  } catch (_) {
-    db.exec('DROP TABLE IF EXISTS memories_vec');
-    db.exec(createVecTableSql);
-    db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(VECTOR_BACKEND);
-  }
+const vecMigration = ensureMemoriesVecTable(db, VECTOR_BACKEND, EMBED_DIM);
+if (vecMigration.recreated) {
+  logInfo(
+    `[scopekeep] Initialized vector table (${VECTOR_BACKEND}, dim=${EMBED_DIM}` +
+    `${vecMigration.migratedFromVec0 ? ', migrated from legacy vec0' : ''}).`
+  );
 }
 
 // --- Knowledge Graph: entities + edges ---

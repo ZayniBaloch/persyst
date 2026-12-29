@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, writeFileSync, rmSync, existsSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
-import Database from 'better-sqlite3-multiple-ciphers';
+import { openSqliteConnection } from '../src/sqlite-compat.js';
 import db, { getMemoryById, closeDatabase } from '../src/database.js';
 import { handleFileChange } from '../src/watcher.js';
 
@@ -16,7 +16,7 @@ test('Real-World VS Code & Cursor SQLite state.vscdb Ingestion Test', async (t) 
   const dbPath = join(testDir, 'state.vscdb');
 
   // Create real-world VS Code state.vscdb SQLite schema and data
-  const vscDb = new Database(dbPath);
+  const { connection: vscDb } = openSqliteConnection(dbPath);
   vscDb.exec(`
     CREATE TABLE ItemTable (key TEXT PRIMARY KEY, value TEXT);
     INSERT INTO ItemTable (key, value) VALUES (

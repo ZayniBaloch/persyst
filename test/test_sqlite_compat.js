@@ -1,7 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import * as sqliteVec from 'sqlite-vec';
 import {
   isNativeAddonAbiError,
   formatNativeAddonError,
@@ -59,7 +58,7 @@ test('musl detection is false on glibc Linux hosts used by the default CI image'
 });
 
 const [maj,min]=process.versions.node.split('.').map(Number); const hasNodeSqlite=maj>22||(maj===22&&min>=5);
-test('node:sqlite compatibility wrapper supports pragmas, transactions, pluck, and sqlite-vec', { skip: !hasNodeSqlite && 'node:sqlite requires Node >= 22.5' }, () => {
+test('node:sqlite compatibility wrapper supports pragmas, transactions, and pluck', { skip: !hasNodeSqlite && 'node:sqlite requires Node >= 22.5' }, () => {
   const prevDriver = process.env.SCOPEKEEP_SQLITE_DRIVER;
   process.env.SCOPEKEEP_SQLITE_DRIVER = 'node';
   let connection;
@@ -103,30 +102,6 @@ test('node:sqlite compatibility wrapper supports pragmas, transactions, pluck, a
     });
     assert.throws(() => failingTx(), /boom/);
     assert.equal(connection.prepare('SELECT COUNT(*) AS c FROM items').get().c, 3);
-
-    // sqlite-vec extension loading & vector KNN.
-    // Official sqlite-vec Linux prebuilds are glibc-linked, so musl/Alpine
-    // cannot dlopen vec0.so. Production already falls back to the JS backend.
-    let sqliteVecLoaded = false;
-    try {
-      sqliteVec.load(connection);
-      sqliteVecLoaded = true;
-    } catch (err) {
-      if (!isMuslLinux()) throw err;
-      assert.match(String(err.message || err), /shared library|cannot open|ERR_LOAD_SQLITE_EXTENSION|Error loading/i);
-    }
-    if (sqliteVecLoaded) {
-      connection.exec('CREATE VIRTUAL TABLE test_vec USING vec0(embedding float[4])');
-      const vec = new Float32Array([1, 0, 0, 0]);
-      const buf = Buffer.from(vec.buffer, vec.byteOffset, vec.byteLength);
-      connection.prepare('INSERT OR REPLACE INTO test_vec (rowid, embedding) VALUES (?, ?)').run(BigInt(1), buf);
-      const hits = connection
-        .prepare('SELECT rowid, distance FROM test_vec WHERE embedding MATCH ? AND k = ?')
-        .all(buf, 1);
-      assert.equal(hits.length, 1);
-      assert.equal(hits[0].rowid, 1);
-      assert.equal(hits[0].distance, 0);
-    }
 
     // Fails closed if encryption is required on node:sqlite
     assert.throws(

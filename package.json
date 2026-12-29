@@ -76,9 +76,8 @@
   "homepage": "https://github.com/ZayniBaloch/persyst#readme",
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "better-sqlite3-multiple-ciphers": "^12.11.1",
     "chokidar": "^5.0.0",
-    "sqlite-vec": "^0.1.9",
+    "sqlite-wasm-cipher": "^2.2.4",
     "zod": "^4.6.7"
   },
   "overrides": {
@@ -99,7 +98,6 @@
     "cross-env": "^10.1.0"
   },
   "allowScripts": {
-    "better-sqlite3-multiple-ciphers@12.11.1": true,
     "protobufjs@7.6.5": true
   },
   "mcpName": "io.github.ZayniBaloch/scopekeep",

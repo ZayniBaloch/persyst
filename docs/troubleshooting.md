@@ -24,7 +24,7 @@ Warnings do not fail doctor. Failures do.
 | npm | `npm` is missing or not on `PATH` | Install npm with Node.js, ensure `npm` is on `PATH`, then re-run doctor. |
 | git | `git` is missing or not on `PATH` | Install Git from https://git-scm.com and ensure `git` is on `PATH`. |
 | Data dir write | `~/.scopekeep` (or `SCOPEKEEP_DIR`) is not writable | Fix permissions on the data directory or set `SCOPEKEEP_DIR` to a writable path. |
-| Native SQLite | `better-sqlite3-multiple-ciphers` failed to load and no fallback is available | Use Node.js 20/22/24 LTS or run `npm rebuild better-sqlite3-multiple-ciphers`. |
+| SQLite driver | Active SQLite driver (`sqlite-wasm-cipher` by default, or `better-sqlite3-multiple-ciphers` if `SCOPEKEEP_SQLITE_DRIVER=native`) failed to load | Unset `SCOPEKEEP_SQLITE_DRIVER` to use the default ABI-independent `sqlite-wasm-cipher` driver, or run `npm rebuild better-sqlite3-multiple-ciphers`. |
 | Memory mode | Workspace mode or global DB could not be read | Re-run with `SCOPEKEEP_DEBUG=1` and fix the reported database error. |
 | Workspace access | Workspace root is not readable and writable | Grant read/write access, or set `SCOPEKEEP_WORKSPACE_ROOT` to a writable path. |
 | SQLite integrity | Database could not be opened or `quick_check` failed | Fix the native addon / encryption error printed by doctor, then re-run. |
@@ -42,8 +42,8 @@ Warnings do not fail doctor. Failures do.
 
 | Check | Meaning | Fix |
 | --- | --- | --- |
-| Native SQLite | Native addon failed, but `node:sqlite` fallback is available for unencrypted databases | Prefer Node.js 20/22/24 LTS or rebuild the native addon if you need encryption. |
-| sqlite-vec | Optional `sqlite-vec` package is missing | Reinstall dependencies with `npm install`. Search still works with the JS fallback. |
+| SQLite driver | Native rollback driver (`SCOPEKEEP_SQLITE_DRIVER=native`) failed, but `node:sqlite` fallback is available for unencrypted databases | Unset `SCOPEKEEP_SQLITE_DRIVER` to use the default ABI-independent `sqlite-wasm-cipher` driver, or rebuild the native addon. |
+| Vector backend | Active vector search engine (`js-blob` by default on WASM; optional `sqlite-vec` on native rollback) | No action needed for `js-blob` (portable pure-JS vector search). |
 | Database encryption | Encryption is disabled by configuration or native-addon fallback | Enable the native SQLCipher addon, or leave encryption off only if you set `SCOPEKEEP_DISABLE_DB_ENCRYPTION=1` on purpose. |
 | Editors detected | Informational list of editors found on this machine | Run `scopekeep init --mcp=<editor>` for the editor you use. |
 | VS Code MCP | Config not found | Run `scopekeep init --mcp=vscode`. |

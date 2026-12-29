@@ -2,6 +2,7 @@ node_modules/
 __pycache__/
 *.pyc
 *.db
+!test/fixtures/*.db
 .env
 .DS_Store
 Thumbs.db

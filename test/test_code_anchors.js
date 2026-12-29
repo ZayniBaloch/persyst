@@ -167,10 +167,12 @@ test('#40 migration adds nullable code_anchors to a pre-upgrade project DB, pres
   mkdirSync(ws, { recursive: true });
   const dbUrl = pathToFileURL(join(REPO, 'src', 'database.js')).href;
 
+  const compatUrl = pathToFileURL(join(REPO, 'src', 'sqlite-compat.js')).href;
+
   try {
     const seed = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      import Database from 'better-sqlite3-multiple-ciphers';
-      const db = new Database(${JSON.stringify(dbPath)});
+      import { openSqliteConnection } from ${JSON.stringify(compatUrl)};
+      const { connection: db } = openSqliteConnection(${JSON.stringify(dbPath)});
       db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, content TEXT NOT NULL, importance_score REAL DEFAULT 1.0, created_at INTEGER DEFAULT (unixepoch()), last_accessed INTEGER DEFAULT (unixepoch()), access_count INTEGER DEFAULT 0)");
       db.prepare('INSERT INTO memories (content) VALUES (?)').run('Decision: LegacyRow7711 predates code anchors');
       db.close();
@@ -212,11 +214,12 @@ test('#40 migration adds nullable code_anchors to a pre-upgrade global DB, prese
   mkdirSync(globalDir, { recursive: true });
   mkdirSync(ws, { recursive: true });
   const scopesUrl = pathToFileURL(join(REPO, 'src', 'scopes.js')).href;
+  const compatUrl = pathToFileURL(join(REPO, 'src', 'sqlite-compat.js')).href;
 
   try {
     const seed = spawnSync(process.execPath, ['--input-type=module', '-e', `
-      import Database from 'better-sqlite3-multiple-ciphers';
-      const db = new Database(${JSON.stringify(globalDbPath)});
+      import { openSqliteConnection } from ${JSON.stringify(compatUrl)};
+      const { connection: db } = openSqliteConnection(${JSON.stringify(globalDbPath)});
       db.exec("CREATE TABLE memories (id INTEGER PRIMARY KEY, content TEXT NOT NULL, summary TEXT DEFAULT NULL, importance_score REAL DEFAULT 1.0, created_at INTEGER DEFAULT (unixepoch()), last_accessed INTEGER DEFAULT (unixepoch()), access_count INTEGER DEFAULT 0, valid_from INTEGER DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)), valid_until INTEGER DEFAULT NULL, assertion_time INTEGER DEFAULT (CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER)), namespace TEXT DEFAULT 'shared', parent_id INTEGER DEFAULT NULL, hierarchy_level INTEGER DEFAULT 3, workspace_id TEXT NOT NULL DEFAULT 'global')");
       db.prepare('INSERT INTO memories (content, workspace_id) VALUES (?, ?)').run('Preference: LegacyGlobalRow9944 prefers compact output', 'global');
       db.close();

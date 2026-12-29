@@ -6,7 +6,9 @@ import { dirname, isAbsolute, join, resolve } from 'path';
 import { spawn, spawnSync } from 'child_process';
 import db, {
   ACTIVE_DATABASE_PATH,
+  ACTIVE_SQLITE_DRIVER,
   DATABASE_ENCRYPTION_STATUS,
+  VECTOR_BACKEND,
   WORKSPACE_ID,
   WORKSPACE_ROOT,
   closeDatabase,
@@ -22,7 +24,8 @@ import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
   probeNativeSqliteAddon,
-  probeNodeSqlite
+  probeNodeSqlite,
+  probeSqliteDriver
 } from '../src/sqlite-compat.js';
 
 const ROOT_PACKAGE = JSON.parse(
@@ -622,29 +625,35 @@ export async function collectDoctorReport() {
       'Fix permissions on the ScopeKeep data directory (default ~/.scopekeep) or set SCOPEKEEP_DIR to a writable path.'
     );
 
-    const nativeProbe = probeNativeSqliteAddon();
+    const driverProbe = probeSqliteDriver();
     const nodeSqliteProbe = probeNodeSqlite();
-    if (nativeProbe.ok) {
-      check('Native SQLite', true, `better-sqlite3-multiple-ciphers loaded for ${process.version}`);
+    const activeDriver = driverProbe.driver || ACTIVE_SQLITE_DRIVER || 'sqlite-wasm-cipher';
+    if (driverProbe.ok) {
+      const driverDetail = driverProbe.driver === 'sqlite-wasm-cipher'
+        ? `sqlite-wasm-cipher (WASM, ABI-independent${driverProbe.sqliteVersion ? `, SQLite ${driverProbe.sqliteVersion}` : ''})`
+        : `${driverProbe.driver} loaded for ${process.version}`;
+      check('SQLite driver', true, driverDetail);
     } else {
       check(
-        'Native SQLite',
+        'SQLite driver',
         false,
-        nativeProbe.abiMismatch
-          ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Use Node.js 20/22/24 LTS or rebuild better-sqlite3-multiple-ciphers.`
-          : `native addon failed to load (${nativeProbe.error?.message || nativeProbe.error})`,
+        driverProbe.abiMismatch
+          ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Remove SCOPEKEEP_SQLITE_DRIVER=native to use WASM, or rebuild better-sqlite3-multiple-ciphers.`
+          : `SQLite driver failed to load (${driverProbe.error?.message || driverProbe.error})`,
         nodeSqliteProbe.ok ? 'warning' : 'error',
-        'Use Node.js 20/22/24 LTS or run `npm rebuild better-sqlite3-multiple-ciphers`.'
+        'Unset SCOPEKEEP_SQLITE_DRIVER to use the default ABI-independent sqlite-wasm-cipher driver, or run `npm rebuild better-sqlite3-multiple-ciphers`.'
       );
     }
 
-    const vecProbe = probeOptionalSqliteVec();
+    const activeVecBackend = activeDriver === 'sqlite-wasm-cipher'
+      ? 'js-blob'
+      : (VECTOR_BACKEND || (probeOptionalSqliteVec().ok ? 'sqlite-vec' : 'js-blob'));
     check(
-      'sqlite-vec',
-      vecProbe.ok,
-      vecProbe.detail,
-      'warning',
-      'Reinstall dependencies with `npm install` so the optional sqlite-vec package is present. Search still works with the JS fallback.'
+      'Vector backend',
+      true,
+      activeVecBackend === 'js-blob'
+        ? 'js-blob (portable pure-JS vector search)'
+        : 'sqlite-vec'
     );
 
     const modeInfo = resolveWorkspaceMode();
@@ -769,6 +778,29 @@ export async function collectDoctorReport() {
 
     if (configuredEditorEntries.length === 0) {
       check('Editor Node ABI', false, 'no configured editors (skipped)', 'info');
+    } else if (driverProbe.abiIndependent) {
+      const missingNodes = [];
+      for (const [editorName, entry] of configuredEditorEntries) {
+        const launchNode = resolveEditorLaunchNode(entry.command);
+        if (launchNode && !existsSync(launchNode)) {
+          missingNodes.push(`${editorName} (Node binary not found: ${launchNode})`);
+        }
+      }
+      if (missingNodes.length > 0) {
+        check(
+          'Editor Node ABI',
+          false,
+          missingNodes.join('; '),
+          'warning',
+          'Re-run `scopekeep init` so editor configs point to an existing Node.js binary.'
+        );
+      } else {
+        check(
+          'Editor Node ABI',
+          true,
+          `${configuredEditorEntries.length} configured editor(s) verified (ABI-independent via ${activeDriver})`
+        );
+      }
     } else {
       const abiMismatches = [];
       const probedCache = new Map();
@@ -856,7 +888,13 @@ export async function collectDoctorReport() {
       'warning'
     );
 
-    return { failures, warnings, report };
+    return {
+      failures,
+      warnings,
+      sqlite_driver: activeDriver,
+      vector_backend: activeVecBackend,
+      report
+    };
   } catch (err) {
     report.push({
       label: 'Doctor',
@@ -893,6 +931,8 @@ export async function runDoctor(argv = process.argv.slice(3)) {
       ok: result.failures === 0,
       failures: result.failures,
       warnings: result.warnings,
+      sqlite_driver: result.sqlite_driver || null,
+      vector_backend: result.vector_backend || null,
       checks: result.report
     }, null, 2));
   } else {

@@ -195,45 +195,24 @@ test('sealed mode status does not create a global database', () => {
   }
 });
 
-test('encrypted database ABI failure is reported cleanly by doctor, while init --minimal still runs', { timeout: 30000 }, () => {
-  if (!existsSync(NATIVE_ADDON)) {
-    return;
-  }
-  const nativeLoads = spawnSync(process.execPath, ['-e', 'const D=require("better-sqlite3-multiple-ciphers"); const db=new D(":memory:"); db.close();'], {
-    cwd: REPO,
-    encoding: 'utf8'
-  });
-  if (nativeLoads.status !== 0) {
-    // Current Node.js already cannot load the installed native addon.
-    return;
-  }
-
+test('native rollback driver ABI failure is reported cleanly by doctor, while init --minimal still runs', { timeout: 30000 }, () => {
   const tmp = mkdtempSync(join(tmpdir(), 'scopekeep-abi-'));
-  const backup = `${NATIVE_ADDON}.hardening-bak`;
   try {
-    const created = runCli(['status'], {
-      cwd: tmp,
-      env: {
-        NODE_ENV: 'production',
-        SCOPEKEEP_DIR: join(tmp, 'sk'),
-        SCOPEKEEP_WORKSPACE_ROOT: tmp
-      }
-    });
-    assert.equal(created.status, 0, created.stderr);
-
-    renameSync(NATIVE_ADDON, backup);
-
     const doctor = runCli(['doctor'], {
       cwd: tmp,
       env: {
         NODE_ENV: 'production',
+        HOME: tmp,
+        USERPROFILE: tmp,
         SCOPEKEEP_DIR: join(tmp, 'sk'),
-        SCOPEKEEP_WORKSPACE_ROOT: tmp
+        SCOPEKEEP_WORKSPACE_ROOT: tmp,
+        SCOPEKEEP_SQLITE_DRIVER: 'native',
+        SCOPEKEEP_SIMULATE_ABI_MISMATCH: '1'
       }
     });
     assert.notEqual(doctor.status, 0);
     const doctorText = `${doctor.stdout}\n${doctor.stderr}`;
-    assert.match(doctorText, /Native SQLite|SQLCipher|NODE_MODULE_VERSION|rebuild better-sqlite3-multiple-ciphers/i);
+    assert.match(doctorText, /SQLite driver|SQLCipher|NODE_MODULE_VERSION|rebuild better-sqlite3-multiple-ciphers/i);
     assert.doesNotMatch(doctorText, /rm -rf ~\/\.npm\/_npx/);
     assert.doesNotMatch(doctor.stderr, /at formatNativeAddonError/);
 
@@ -241,14 +220,17 @@ test('encrypted database ABI failure is reported cleanly by doctor, while init -
       cwd: tmp,
       env: {
         NODE_ENV: 'production',
+        HOME: tmp,
+        USERPROFILE: tmp,
         SCOPEKEEP_DIR: join(tmp, 'sk'),
-        SCOPEKEEP_WORKSPACE_ROOT: tmp
+        SCOPEKEEP_WORKSPACE_ROOT: tmp,
+        SCOPEKEEP_SQLITE_DRIVER: 'native',
+        SCOPEKEEP_SIMULATE_ABI_MISMATCH: '1'
       }
     });
     assert.equal(init.status, 0, `${init.stdout}\n${init.stderr}`);
     assert.match(init.stdout, /dry-run/);
   } finally {
-    if (existsSync(backup)) renameSync(backup, NATIVE_ADDON);
     rmSync(tmp, { recursive: true, force: true });
   }
 });

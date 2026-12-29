@@ -1,5 +1,11 @@
 # Quickstart
 
+> **Note (`master` vs. published `3.0.0-alpha.3`):** The 8-tool `core` default, `--profile`, expanded `doctor` (auto-run by `init`), and `doctor --json` require the next release (`3.0.0-alpha.4`) or a `master` checkout. Published `@zainbaluch/scopekeep@3.0.0-alpha.3` exposes all 23 tools by default and runs the 8-check `doctor`. To run `master` today:
+> ```bash
+> git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install
+> node index.js init && node index.js doctor --json
+> ```
+
 This path needs no global install and no extra flags beyond the editor you use.
 
 ## 1. Open a git repository

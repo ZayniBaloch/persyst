@@ -3,6 +3,7 @@
 ScopeKeep is governed, local-first memory shared by default across your AI coding tools (global preferences + project memory), with opt-in sealed mode per repository. It keeps project memories physically isolated per repo, proposes conflicting-memory changes for review, redacts secrets before persistence, and produces signed retrieval evidence.
 
 > **Release status:** ScopeKeep 3 is a public alpha, published under the npm `alpha` dist-tag — not `latest`. Pin the exact version in configs so an alpha never auto-upgrades under you.
+> **Unreleased on `master` (next release `3.0.0-alpha.4`):** Default `core` profile (8 tools), `--profile`, expanded `doctor`, and `doctor --json` are on `master` only. Published `@zainbaluch/scopekeep@3.0.0-alpha.3` exposes the full 23-tool profile by default and runs the 8-check `doctor`. To use `master` today: `git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install && node index.js doctor`.
 >
 > **Migrating from `persyst-mcp` or unscoped `scopekeep`:** `persyst-mcp` is the older pre-hardening package, and unscoped `scopekeep` is no longer updated. Move to `@zainbaluch/scopekeep` instead, re-run `init` for your editor (existing configs are backed up first), then remove the old `persyst` or legacy unscoped `scopekeep` MCP server entry from your editor config once the new `@zainbaluch/scopekeep` entry works. Your local memories are not migrated automatically; export from the old install and `import` if you need them.
 

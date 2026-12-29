@@ -5,6 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **First-run UX polish (#77)**:
+  - `scopekeep doctor` now marks undetected editors and undetected Claude Code hooks as `INFO` (`not detected (skipped)`) instead of counting them as warnings, and uses `not configured` wording (never `broken`) for missing editor configs.
+  - `scopekeep init` and `doctor` now share `resolveHooksDir` (including `git rev-parse --git-path hooks`), and `init` verifies the written post-commit hook exists on disk before reporting `[OK]`.
+  - `hooks/persyst-hook.js` now falls back from HTTP to stdio silently on `stderr` unless `SCOPEKEEP_DEBUG=1` (or `PERSYST_DEBUG=1`) is set.
+  - `scopekeep init` now prints `.agents/AGENTS.md` instead of bare `AGENTS.md`.
 - **Zod 4 migration (#63)**:
   - Upgraded `zod` from `^3.23.0` to `^4.6.7`, resolving `GHSA-mrhx-c7xc-m3w5` (`npm audit` reports 0 vulnerabilities).
   - Migrated `scopekeep_advanced` router `args` schema to `z.record(z.string(), z.unknown())` and added regression coverage verifying all 23 MCP tool schemas, parameter names, defaults, validation errors, and stored memory format remain unchanged across `core`, `full`, and `compact` profiles.

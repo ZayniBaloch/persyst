@@ -49,7 +49,25 @@ export const PACKAGE_NAME = PACKAGE_META.name;
 export const PACKAGE_VERSION = PACKAGE_META.version;
 export const PINNED_PACKAGE = `${PACKAGE_NAME}@${PACKAGE_VERSION}`;
 
-const VALID_EDITORS = ['vscode', 'vs-code', 'cursor', 'aider', 'claude-code', 'claude-desktop', 'claude', 'continue', 'gemini'];
+export const VALID_EDITORS = [
+  'vscode', 'vs-code', 'cursor', 'aider', 'claude-code', 'claude-desktop', 'claude',
+  'continue', 'gemini-cli', 'gemini', 'antigravity', 'codex', 'windsurf', 'zed', 'cline', 'roo'
+];
+
+const EDITOR_ALIASES = new Map([
+  ['vs-code', 'vscode'],
+  ['claude', 'claude-desktop'],
+  ['gemini', 'gemini-cli']
+]);
+
+export function normalizeEditorTargets(editors) {
+  const normalized = [];
+  for (const editor of editors) {
+    const target = EDITOR_ALIASES.get(editor) || editor;
+    if (!normalized.includes(target)) normalized.push(target);
+  }
+  return normalized;
+}
 
 // Back up an existing file before modifying it. Returns the backup path or null.
 export function backupFile(filePath) {
@@ -67,6 +85,721 @@ function writeFileWithBackup(filePath, content, options) {
   }
   mkdirSync(dirname(filePath), { recursive: true });
   writeFileSync(filePath, content, options);
+}
+
+// ============================================================
+// CLIENT CONFIG PATHS
+// ============================================================
+
+function getVsCodeUserDataDir(home = homedir()) {
+  if (process.platform === 'darwin') {
+    return join(home, 'Library', 'Application Support', 'Code', 'User');
+  }
+  if (process.platform === 'win32') {
+    const appData = process.env.APPDATA || join(home, 'AppData', 'Roaming');
+    return join(appData, 'Code', 'User');
+  }
+  return join(home, '.config', 'Code', 'User');
+}
+
+export function getCodexConfigPath(home = homedir()) {
+  if (process.env.CODEX_HOME) {
+    return join(resolve(process.env.CODEX_HOME), 'config.toml');
+  }
+  return join(home, '.codex', 'config.toml');
+}
+
+export function getWindsurfConfigPath(home = homedir()) {
+  return join(home, '.codeium', 'windsurf', 'mcp_config.json');
+}
+
+export function getGeminiCliConfigPath(home = homedir()) {
+  return join(home, '.gemini', 'settings.json');
+}
+
+export function getAntigravityConfigPath(home = homedir()) {
+  return join(home, '.gemini', 'config', 'mcp_config.json');
+}
+
+export function getAntigravityWorkspaceConfigPath(workspaceRoot) {
+  return join(workspaceRoot, '.agents', 'mcp_config.json');
+}
+
+export function getZedConfigPath(home = homedir()) {
+  return join(home, '.config', 'zed', 'settings.json');
+}
+
+export function getContinueYamlPath(workspaceRoot) {
+  return join(workspaceRoot, '.continue', 'mcpServers', 'scopekeep.yaml');
+}
+
+export function getContinueLegacyConfigPath(home = homedir()) {
+  return join(home, '.continue', 'config.json');
+}
+
+export function getClinePrimaryConfigPath(home = homedir()) {
+  if (process.env.CLINE_MCP_SETTINGS_PATH) {
+    return resolve(process.env.CLINE_MCP_SETTINGS_PATH);
+  }
+  return join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json');
+}
+
+export function getClineConfigPaths(home = homedir()) {
+  const paths = [];
+  if (process.env.CLINE_MCP_SETTINGS_PATH) {
+    paths.push(resolve(process.env.CLINE_MCP_SETTINGS_PATH));
+  }
+  paths.push(join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json'));
+  paths.push(join(
+    getVsCodeUserDataDir(home),
+    'globalStorage',
+    'saoudrizwan.claude-dev',
+    'settings',
+    'cline_mcp_settings.json'
+  ));
+  return [...new Set(paths)];
+}
+
+export function getRooConfigPaths(home = homedir()) {
+  const paths = [];
+  if (process.env.ROO_MCP_SETTINGS_PATH) {
+    paths.push(resolve(process.env.ROO_MCP_SETTINGS_PATH));
+  }
+  paths.push(join(
+    getVsCodeUserDataDir(home),
+    'globalStorage',
+    'rooveterinaryinc.roo-cline',
+    'settings',
+    'mcp_settings.json'
+  ));
+  return [...new Set(paths)];
+}
+
+export function getCopilotUserConfigPath(home = homedir()) {
+  const base = process.env.COPILOT_HOME ? resolve(process.env.COPILOT_HOME) : join(home, '.copilot');
+  return join(base, 'mcp-config.json');
+}
+
+// ============================================================
+// JSONC / TOML / YAML HELPERS
+// ============================================================
+
+export function hasJsonComments(text) {
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === '/' && (text[i + 1] === '/' || text[i + 1] === '*')) return true;
+  }
+  return false;
+}
+
+export function stripJsonComments(text) {
+  let out = '';
+  let inString = false;
+  let escape = false;
+  let i = 0;
+  while (i < text.length) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      i += 1;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '/') {
+      while (i < text.length && text[i] !== '\n') {
+        out += ' ';
+        i += 1;
+      }
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      out += '  ';
+      i += 2;
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) {
+        out += text[i] === '\n' ? '\n' : ' ';
+        i += 1;
+      }
+      if (i < text.length) {
+        out += '  ';
+        i += 2;
+      }
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
+function stripTrailingCommas(text) {
+  let out = '';
+  let inString = false;
+  let escape = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (inString) {
+      out += ch;
+      if (escape) escape = false;
+      else if (ch === '\\') escape = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+      continue;
+    }
+    if (ch === ',') {
+      let j = i + 1;
+      while (j < text.length && /\s/.test(text[j])) j += 1;
+      if (text[j] === '}' || text[j] === ']') continue;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+export function parseJsonc(text) {
+  return JSON.parse(stripTrailingCommas(stripJsonComments(text)));
+}
+
+// Minimal JSONC scanner used to edit settings files (e.g. Zed) without
+// discarding user comments or formatting.
+function skipJsoncTrivia(text, index) {
+  let i = index;
+  while (i < text.length) {
+    const ch = text[i];
+    if (/\s/.test(ch)) { i += 1; continue; }
+    if (ch === '/' && text[i + 1] === '/') {
+      i += 2;
+      while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i += 1;
+      continue;
+    }
+    if (ch === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2);
+      return end === -1 ? text.length : skipJsoncTrivia(text, end + 2);
+    }
+    break;
+  }
+  return i;
+}
+
+function scanJsoncString(text, index) {
+  let i = index + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === '\\') { i += 2; continue; }
+    if (ch === '"') return i + 1;
+    i += 1;
+  }
+  throw new Error('unterminated string');
+}
+
+function scanJsoncValue(text, index) {
+  const start = skipJsoncTrivia(text, index);
+  const ch = text[start];
+  if (ch === '{' || ch === '[') {
+    const open = ch;
+    const close = ch === '{' ? '}' : ']';
+    let depth = 0;
+    let i = start;
+    while (i < text.length) {
+      const c = text[i];
+      if (c === '"') { i = scanJsoncString(text, i); continue; }
+      if (c === '/' && text[i + 1] === '/') {
+        i += 2;
+        while (i < text.length && text[i] !== '\n' && text[i] !== '\r') i += 1;
+        continue;
+      }
+      if (c === '/' && text[i + 1] === '*') {
+        const end = text.indexOf('*/', i + 2);
+        i = end === -1 ? text.length : end + 2;
+        continue;
+      }
+      if (c === open) depth += 1;
+      else if (c === close) {
+        depth -= 1;
+        if (depth === 0) return i + 1;
+      }
+      i += 1;
+    }
+    throw new Error('unterminated JSONC collection');
+  }
+  if (ch === '"') return scanJsoncString(text, start);
+  let i = start;
+  while (i < text.length) {
+    const c = text[i];
+    if (c === ',' || c === '}' || c === ']' || /\s/.test(c)) break;
+    if (c === '/') break;
+    i += 1;
+  }
+  return i;
+}
+
+function parseJsoncObjectMembers(text, openIndex) {
+  if (text[openIndex] !== '{') throw new Error('expected JSON object');
+  const members = [];
+  let i = skipJsoncTrivia(text, openIndex + 1);
+  while (i < text.length && text[i] !== '}') {
+    if (text[i] !== '"') throw new Error(`expected property name at offset ${i}`);
+    const keyEnd = scanJsoncString(text, i);
+    const key = JSON.parse(text.slice(i, keyEnd));
+    i = skipJsoncTrivia(text, keyEnd);
+    if (text[i] !== ':') throw new Error(`expected ":" at offset ${i}`);
+    const valueStart = skipJsoncTrivia(text, i + 1);
+    const valueEnd = scanJsoncValue(text, valueStart);
+    i = skipJsoncTrivia(text, valueEnd);
+    let commaIndex = -1;
+    if (text[i] === ',') {
+      commaIndex = i;
+      i = skipJsoncTrivia(text, i + 1);
+    } else if (text[i] !== '}') {
+      throw new Error(`expected "," or "}" at offset ${i}`);
+    }
+    members.push({ key, keyStart: i, valueStart, valueEnd, commaIndex });
+  }
+  if (text[i] !== '}') throw new Error('unterminated JSON object');
+  return { openIndex, closeIndex: i, members };
+}
+
+function lineIndentAt(text, index) {
+  const lineStart = text.lastIndexOf('\n', Math.max(0, index - 1)) + 1;
+  const match = /^[ \t]*/.exec(text.slice(lineStart, index));
+  return match ? match[0] : '';
+}
+
+function indentJsonValue(value, baseIndent) {
+  const raw = JSON.stringify(value, null, 2);
+  const lines = raw.split('\n');
+  return lines.map((line, i) => (i === 0 ? line : `${baseIndent}${line}`)).join('\n');
+}
+
+function insertJsoncObjectProperty(text, objectRange, key, value) {
+  const { closeIndex, members } = objectRange;
+  const keyIndent = members.length > 0
+    ? lineIndentAt(text, members[members.length - 1].valueStart)
+    : `${lineIndentAt(text, objectRange.openIndex)}  `;
+  const hadTrailingComma = members.length > 0 && members[members.length - 1].commaIndex !== -1;
+  const valueText = indentJsonValue(value, `${keyIndent}  `);
+  const insertText = `${hadTrailingComma ? '' : ','}\n${keyIndent}${JSON.stringify(key)}: ${valueText}`;
+  return text.slice(0, closeIndex) + insertText + '\n' + lineIndentAt(text, closeIndex) + text.slice(closeIndex);
+}
+
+export function mergeJsoncProperty(text, topKey, itemKey, itemValue) {
+  // Validate/parse first so invalid JSONC is never modified.
+  parseJsonc(text);
+  const root = parseJsoncObjectMembers(text, skipJsoncTrivia(text, 0));
+  const topMember = root.members.find(m => m.key === topKey);
+  if (!topMember) {
+    const value = { [itemKey]: itemValue };
+    return insertJsoncObjectProperty(text, root, topKey, value);
+  }
+  if (text[topMember.valueStart] !== '{') {
+    throw new Error(`"${topKey}" must be an object`);
+  }
+  const nested = parseJsoncObjectMembers(text, topMember.valueStart);
+  const itemMember = nested.members.find(m => m.key === itemKey);
+  if (itemMember) {
+    const baseIndent = lineIndentAt(text, itemMember.valueStart);
+    const replacement = indentJsonValue(itemValue, `${baseIndent}  `);
+    return text.slice(0, itemMember.valueStart) + replacement + text.slice(itemMember.valueEnd);
+  }
+  return insertJsoncObjectProperty(text, nested, itemKey, itemValue);
+}
+
+export function validateToml(text) {
+  let buffer = '';
+  let i = 0;
+  let line = 1;
+  let state = 'normal';
+  let squareDepth = 0;
+  let braceDepth = 0;
+
+  const validateStatement = () => {
+    const statement = buffer.trim();
+    buffer = '';
+    if (!statement) return null;
+    if (statement.startsWith('[')) {
+      if (statement.startsWith('[[')) {
+        if (!statement.endsWith(']]')) return `line ${line}: unclosed array table header`;
+        if (!statement.slice(2, -2).trim()) return `line ${line}: empty table header`;
+      } else {
+        if (!statement.endsWith(']')) return `line ${line}: unclosed table header`;
+        if (!statement.slice(1, -1).trim()) return `line ${line}: empty table header`;
+      }
+      return null;
+    }
+    let eq = -1;
+    let quote = null;
+    let escaped = false;
+    for (let j = 0; j < statement.length; j++) {
+      const ch = statement[j];
+      if (quote) {
+        if (quote === '"') {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = null;
+        } else if (ch === "'") {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'") quote = ch;
+      else if (ch === '=') { eq = j; break; }
+    }
+    if (eq <= 0) return `line ${line}: expected key = value`;
+    const key = statement.slice(0, eq).trim();
+    const value = statement.slice(eq + 1).trim();
+    if (!key) return `line ${line}: missing key before =`;
+    if (!value) return `line ${line}: missing value after =`;
+    return null;
+  };
+
+  while (i < text.length) {
+    const ch = text[i];
+    if (state === 'ml-basic' || state === 'ml-literal') {
+      const delimiter = state === 'ml-basic' ? '"""' : "'''";
+      if (state === 'ml-basic' && ch === '\\') {
+        buffer += ch;
+        i += 1;
+        if (i < text.length) {
+          if (text[i] === '\n') line += 1;
+          buffer += text[i];
+          i += 1;
+        }
+        continue;
+      }
+      if (text.startsWith(delimiter, i)) {
+        buffer += delimiter;
+        i += 3;
+        state = 'normal';
+        continue;
+      }
+      if (ch === '\n') line += 1;
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    if (state === 'basic' || state === 'literal') {
+      const quote = state === 'basic' ? '"' : "'";
+      if (state === 'basic' && ch === '\\') {
+        buffer += ch;
+        i += 1;
+        if (i < text.length) {
+          buffer += text[i];
+          i += 1;
+        }
+        continue;
+      }
+      if (ch === quote) {
+        state = 'normal';
+        buffer += ch;
+        i += 1;
+        continue;
+      }
+      if (ch === '\n') return { valid: false, error: `line ${line}: unterminated string` };
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '\r') { i += 1; continue; }
+    if (ch === '\n') {
+      if (squareDepth > 0 || braceDepth > 0) {
+        buffer += '\n';
+        i += 1;
+        line += 1;
+        continue;
+      }
+      const error = validateStatement();
+      if (error) return { valid: false, error };
+      i += 1;
+      line += 1;
+      continue;
+    }
+    if (ch === '#') {
+      while (i < text.length && text[i] !== '\n') i += 1;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const triple = ch + ch + ch;
+      if (text.startsWith(triple, i)) {
+        buffer += triple;
+        i += 3;
+        state = ch === '"' ? 'ml-basic' : 'ml-literal';
+        continue;
+      }
+      buffer += ch;
+      i += 1;
+      state = ch === '"' ? 'basic' : 'literal';
+      continue;
+    }
+    if (ch === '[') {
+      squareDepth += 1;
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === ']') {
+      squareDepth -= 1;
+      if (squareDepth < 0) return { valid: false, error: `line ${line}: unexpected ]` };
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '{') {
+      braceDepth += 1;
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    if (ch === '}') {
+      braceDepth -= 1;
+      if (braceDepth < 0) return { valid: false, error: `line ${line}: unexpected }` };
+      buffer += ch;
+      i += 1;
+      continue;
+    }
+    buffer += ch;
+    i += 1;
+  }
+  if (state === 'basic' || state === 'literal') return { valid: false, error: `line ${line}: unterminated string` };
+  if (state === 'ml-basic' || state === 'ml-literal') return { valid: false, error: `line ${line}: unterminated multiline string` };
+  if (squareDepth !== 0 || braceDepth !== 0) return { valid: false, error: `line ${line}: unclosed array or inline table` };
+  if (buffer.trim()) {
+    const error = validateStatement();
+    if (error) return { valid: false, error };
+  }
+  return { valid: true };
+}
+
+function tomlString(value) {
+  return JSON.stringify(String(value));
+}
+
+function extractTomlValue(block, key) {
+  const match = new RegExp(`^\\s*${key}\\s*=\\s*`, 'm').exec(block);
+  if (!match) return null;
+  let i = match.index + match[0].length;
+  const start = i;
+  let quote = null;
+  let escaped = false;
+  let square = 0;
+  let brace = 0;
+  for (; i < block.length; i++) {
+    const ch = block[i];
+    if (quote) {
+      if (quote === '"') {
+        if (escaped) escaped = false;
+        else if (ch === '\\') escaped = true;
+        else if (ch === '"') quote = null;
+      } else if (ch === "'") {
+        quote = null;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === '[') square += 1;
+    else if (ch === ']') square -= 1;
+    else if (ch === '{') brace += 1;
+    else if (ch === '}') brace -= 1;
+    else if (ch === '#' && square === 0 && brace === 0) break;
+    else if (ch === '\n' && square <= 0 && brace <= 0) break;
+  }
+  const raw = block.slice(start, i).trim();
+  return raw || null;
+}
+
+function parseTomlScalar(raw) {
+  if (raw == null) return undefined;
+  const value = raw.trim();
+  if (value.startsWith('"')) {
+    try { return JSON.parse(value); } catch (_) { return value.slice(1, -1); }
+  }
+  if (value.startsWith("'") && value.endsWith("'")) {
+    return value.slice(1, -1).replace(/''/g, "'");
+  }
+  return value;
+}
+
+function parseTomlArray(raw) {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) return parsed.map(String);
+  } catch (_) {}
+  const values = [];
+  const re = /"((?:\\.|[^"])*)"|'([^']*)'/g;
+  let match;
+  while ((match = re.exec(raw))) {
+    if (match[1] !== undefined) {
+      try { values.push(JSON.parse(`"${match[1]}"`)); } catch (_) { values.push(match[1]); }
+    } else {
+      values.push(match[2]);
+    }
+  }
+  return values;
+}
+
+function parseTomlInlineTable(raw) {
+  const env = {};
+  if (!raw) return env;
+  const body = raw.trim().replace(/^\{/, '').replace(/\}\s*$/, '');
+  const re = /(?:^|,)\s*(?:"((?:\\.|[^"])*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=\s*(?:"((?:\\.|[^"])*)"|'([^']*)'|([A-Za-z0-9_.+-]+))/g;
+  let match;
+  while ((match = re.exec(body))) {
+    const key = match[1] !== undefined
+      ? parseTomlScalar(`"${match[1]}"`)
+      : (match[2] !== undefined ? match[2] : match[3]);
+    const value = match[4] !== undefined
+      ? parseTomlScalar(`"${match[4]}"`)
+      : (match[5] !== undefined ? match[5] : match[6]);
+    if (key !== undefined) env[key] = value;
+  }
+  return env;
+}
+
+export function parseCodexServerSection(content) {
+  const headerRe = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:"scopekeep"|'scopekeep'|scopekeep)[ \t]*\][ \t]*(?:#.*)?\r?$/m;
+  const match = headerRe.exec(content);
+  if (!match) return { found: false };
+  const start = match.index + match[0].length;
+  const rest = content.slice(start);
+  const nextHeader = /^[ \t]*\[/m.exec(rest);
+  const block = nextHeader ? rest.slice(0, nextHeader.index) : rest;
+  const command = parseTomlScalar(extractTomlValue(block, 'command'));
+  const args = parseTomlArray(extractTomlValue(block, 'args'));
+  const env = parseTomlInlineTable(extractTomlValue(block, 'env'));
+  return { found: true, command, args, env };
+}
+
+function buildCodexServerBlock(serverConfig) {
+  const envParts = Object.entries(serverConfig.env || {})
+    .map(([key, value]) => `${tomlString(key)} = ${tomlString(value)}`);
+  return [
+    '[mcp_servers.scopekeep]',
+    `command = ${tomlString(serverConfig.command)}`,
+    `args = [${(serverConfig.args || []).map(tomlString).join(', ')}]`,
+    `env = { ${envParts.join(', ')} }`,
+    ''
+  ].join('\n');
+}
+
+function upsertCodexServerBlock(content, block) {
+  const headerRe = /^[ \t]*\[[ \t]*mcp_servers[ \t]*\.[ \t]*(?:"scopekeep"|'scopekeep'|scopekeep)[ \t]*\][ \t]*(?:#.*)?\r?$/m;
+  const match = headerRe.exec(content);
+  if (!match) {
+    let next = content;
+    if (next && !next.endsWith('\n')) next += '\n';
+    if (next.trim()) next += '\n';
+    return next + block;
+  }
+  const before = content.slice(0, match.index);
+  const afterStart = match.index + match[0].length;
+  const rest = content.slice(afterStart);
+  const nextHeader = /^[ \t]*\[/m.exec(rest);
+  const oldSection = nextHeader ? rest.slice(0, nextHeader.index) : rest;
+  const after = nextHeader ? rest.slice(nextHeader.index) : '';
+
+  // Preserve trailing blank/comment lines that sit between the old block and
+  // the next TOML table (they often document the following table).
+  const lines = oldSection.split('\n');
+  let tailStart = lines.length;
+  while (tailStart > 0) {
+    const line = lines[tailStart - 1];
+    if (/^\s*$/.test(line) || /^\s*#/.test(line)) tailStart -= 1;
+    else break;
+  }
+  const tail = tailStart < lines.length ? lines.slice(tailStart).join('\n') : '';
+
+  let next = before.replace(/\n*$/, '\n') + block;
+  if (tail.trim()) next += '\n' + tail.replace(/^\n*/, '').replace(/\n*$/, '\n');
+  if (after) {
+    if (!next.endsWith('\n')) next += '\n';
+    next += '\n' + after.replace(/^\n*/, '');
+  } else if (tail && !next.endsWith('\n')) {
+    next += '\n';
+  }
+  return next;
+}
+
+export function validateYaml(text) {
+  let flowStack = [];
+  let lineNo = 0;
+  for (const rawLine of String(text).split(/\r?\n/)) {
+    lineNo += 1;
+    if (/^[ ]*\t/.test(rawLine)) {
+      return { valid: false, error: `line ${lineNo}: tabs are not allowed for YAML indentation` };
+    }
+    let quote = null;
+    let escaped = false;
+    for (let i = 0; i < rawLine.length; i++) {
+      const ch = rawLine[i];
+      if (quote) {
+        if (quote === '"') {
+          if (escaped) escaped = false;
+          else if (ch === '\\') escaped = true;
+          else if (ch === '"') quote = null;
+        } else if (ch === "'") {
+          if (rawLine[i + 1] === "'") i += 1;
+          else quote = null;
+        }
+        continue;
+      }
+      if (ch === '#' && (i === 0 || /\s/.test(rawLine[i - 1]))) break;
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === '[' || ch === '{') flowStack.push(ch === '[' ? ']' : '}');
+      else if (ch === ']' || ch === '}') {
+        if (flowStack.pop() !== ch) return { valid: false, error: `line ${lineNo}: unmatched ${ch}` };
+      }
+    }
+    if (quote) return { valid: false, error: `line ${lineNo}: unterminated quoted scalar` };
+  }
+  if (flowStack.length > 0) return { valid: false, error: `unclosed flow collection (expected ${flowStack.pop()})` };
+  return { valid: true };
+}
+
+function buildContinueYaml(serverConfig) {
+  const lines = [
+    'name: ScopeKeep',
+    'version: 0.0.1',
+    'schema: v1',
+    'mcpServers:',
+    '  - name: scopekeep',
+    `    command: ${JSON.stringify(String(serverConfig.command))}`,
+    '    args:'
+  ];
+  for (const arg of serverConfig.args || []) {
+    lines.push(`      - ${JSON.stringify(String(arg))}`);
+  }
+  lines.push('    env:');
+  for (const [key, value] of Object.entries(serverConfig.env || {})) {
+    lines.push(`      ${key}: ${JSON.stringify(String(value))}`);
+  }
+  lines.push('');
+  return lines.join('\n');
 }
 
 // ============================================================
@@ -232,11 +965,11 @@ export function detectCursorInstalled(home = homedir()) {
   );
 }
 
-function detectEditors() {
+function detectEditors(workspaceRoot = process.cwd()) {
   const editors = [];
   const home = homedir();
 
-  // Visual Studio Code
+  // Visual Studio Code / Copilot
   try {
     execSync('code --version', { stdio: 'ignore' });
     editors.push('vscode');
@@ -248,21 +981,23 @@ function detectEditors() {
     ];
     if (vscodePaths.some(path => existsSync(path))) editors.push('vscode');
   }
-  
+
   // Cursor (app + Cursor CLI cursor-agent)
   if (detectCursorInstalled(home)) {
     editors.push('cursor');
   }
-  
+
   // Aider
   try {
     execSync('aider --version', { stdio: 'ignore' });
     editors.push('aider');
-  } catch (_) {}
-  
+  } catch (_) {
+    if (existsSync(join(home, '.aider.conf.yml'))) editors.push('aider');
+  }
+
   // Claude Code
   const claudeDir = join(home, '.claude');
-  if (existsSync(claudeDir) || existsSync('/Applications/Claude Code.app')) {
+  if (existsSync(claudeDir) || existsSync(join(home, '.claude.json')) || existsSync('/Applications/Claude Code.app')) {
     editors.push('claude-code');
   }
 
@@ -271,19 +1006,52 @@ function detectEditors() {
   if (existsSync(dirname(claudeDesktopPath)) || existsSync('/Applications/Claude.app') || existsSync('/usr/lib/claude-desktop')) {
     editors.push('claude-desktop');
   }
-  
+
   // Continue.dev
-  const continueConfig = join(home, '.continue', 'config.json');
-  if (existsSync(continueConfig)) {
+  if (existsSync(join(home, '.continue')) || existsSync(join(workspaceRoot, '.continue'))) {
     editors.push('continue');
   }
 
-  // Gemini/Antigravity IDE
+  // Gemini CLI
   const geminiDir = join(home, '.gemini');
-  if (existsSync(geminiDir)) {
-    editors.push('gemini');
+  if (existsSync(join(geminiDir, 'settings.json')) || (existsSync(geminiDir) && !existsSync(join(geminiDir, 'config')))) {
+    editors.push('gemini-cli');
   }
-  
+
+  // Google Antigravity
+  if (existsSync(join(geminiDir, 'config')) || existsSync(join(workspaceRoot, '.agents', 'mcp_config.json'))) {
+    editors.push('antigravity');
+  }
+
+  // Codex CLI
+  if (existsSync(join(home, '.codex')) || existsSync(resolve(getCodexConfigPath(home), '..'))) {
+    editors.push('codex');
+  }
+
+  // Windsurf / Devin Local
+  if (
+    existsSync(join(home, '.codeium', 'windsurf')) ||
+    existsSync(join(home, '.config', 'devin')) ||
+    existsSync(join(workspaceRoot, '.devin'))
+  ) {
+    editors.push('windsurf');
+  }
+
+  // Zed
+  if (existsSync(join(home, '.config', 'zed')) || existsSync(join(home, 'Library', 'Application Support', 'Zed'))) {
+    editors.push('zed');
+  }
+
+  // Cline
+  if (getClineConfigPaths(home).some(path => existsSync(path)) || existsSync(join(home, '.cline'))) {
+    editors.push('cline');
+  }
+
+  // Roo Code
+  if (getRooConfigPaths(home).some(path => existsSync(path))) {
+    editors.push('roo');
+  }
+
   return editors;
 }
 
@@ -342,16 +1110,26 @@ function readJsonObject(filePath, label = filePath) {
 }
 
 export function writeVSCodeConfig(projectName, workspaceRoot) {
-  const vscodeMcp = join(workspaceRoot, '.vscode', 'mcp.json');
+  const nativeMcp = join(workspaceRoot, '.mcp.json');
+  const legacyMcp = join(workspaceRoot, '.vscode', 'mcp.json');
   try {
-    const config = readJsonObject(vscodeMcp, '.vscode/mcp.json');
-    config.servers = config.servers || {};
-    if (typeof config.servers !== 'object' || Array.isArray(config.servers)) {
+    const nativeConfig = readJsonObject(nativeMcp, '.mcp.json');
+    const legacyConfig = readJsonObject(legacyMcp, '.vscode/mcp.json');
+    if (nativeConfig.mcpServers !== undefined && (typeof nativeConfig.mcpServers !== 'object' || nativeConfig.mcpServers === null || Array.isArray(nativeConfig.mcpServers))) {
+      throw new Error('existing .mcp.json "mcpServers" must be an object');
+    }
+    if (legacyConfig.servers !== undefined && (typeof legacyConfig.servers !== 'object' || legacyConfig.servers === null || Array.isArray(legacyConfig.servers))) {
       throw new Error('existing .vscode/mcp.json "servers" must be an object');
     }
-    config.servers.scopekeep = getServerConfig(projectName, workspaceRoot, true);
-    writeFileWithBackup(vscodeMcp, JSON.stringify(config, null, 2) + '\n', 'utf8');
-    console.log('     [OK] VS Code MCP config written to .vscode/mcp.json');
+    const serverConfig = getServerConfig(projectName, workspaceRoot, true);
+    nativeConfig.mcpServers = nativeConfig.mcpServers || {};
+    nativeConfig.mcpServers.scopekeep = serverConfig;
+    legacyConfig.servers = legacyConfig.servers || {};
+    legacyConfig.servers.scopekeep = serverConfig;
+    writeFileWithBackup(nativeMcp, JSON.stringify(nativeConfig, null, 2) + '\n', 'utf8');
+    writeFileWithBackup(legacyMcp, JSON.stringify(legacyConfig, null, 2) + '\n', 'utf8');
+    console.log('     [OK] VS Code MCP config written to .mcp.json (native Copilot format)');
+    console.log('     [OK] VS Code legacy MCP config written to .vscode/mcp.json');
     console.log('     [Note] VS Code will ask you to trust the local server before first start.');
     return true;
   } catch (err) {
@@ -372,42 +1150,76 @@ export function parseRequestedEditors(args) {
     : [];
 }
 
-function writeCursorConfig(projectName, workspaceRoot) {
-  const cursorMcp = join(homedir(), '.cursor', 'mcp.json');
+function writeJsonServerFile({
+  configPath,
+  containerKey,
+  displayName,
+  relativeLabel,
+  serverConfig,
+  mode,
+  note,
+  skipLabel
+}) {
   try {
-    const config = readJsonObject(cursorMcp, '~/.cursor/mcp.json');
-    config.mcpServers = config.mcpServers || {};
-    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
-    writeFileWithBackup(cursorMcp, JSON.stringify(config, null, 2) + '\n', 'utf8');
-    console.log('     [OK] Cursor MCP config written to ~/.cursor/mcp.json');
-    console.log('     [Note] In Cursor CLI run `cursor-agent mcp enable scopekeep`. In the Cursor app, enable it under MCP settings.');
+    const config = readJsonObject(configPath, skipLabel || relativeLabel || configPath);
+    const container = config[containerKey];
+    if (container !== undefined && (typeof container !== 'object' || container === null || Array.isArray(container))) {
+      throw new Error(`existing "${containerKey}" must be an object`);
+    }
+    config[containerKey] = container || {};
+    config[containerKey].scopekeep = serverConfig;
+    const writeOpts = mode ? { encoding: 'utf8', mode } : 'utf8';
+    writeFileWithBackup(configPath, JSON.stringify(config, null, 2) + '\n', writeOpts);
+    if (mode) { try { chmodSync(configPath, mode); } catch (_) {} }
+    console.log(`     [OK] ${displayName} MCP config written to ${relativeLabel || configPath}`);
+    if (note) console.log(`     [Note] ${note}`);
     return true;
   } catch (err) {
-    console.error(`     [ERROR] Failed to configure Cursor: ${err.message}`);
+    console.error(`     [ERROR] Failed to configure ${displayName}: ${err.message}`);
     console.error('     Existing config left unchanged. Fix it and re-run init.');
     return false;
   }
 }
 
-function writeAiderConfig(projectName, workspaceRoot) {
+export function writeCursorConfig(projectName, workspaceRoot) {
+  const cursorMcp = join(homedir(), '.cursor', 'mcp.json');
+  return writeJsonServerFile({
+    configPath: cursorMcp,
+    containerKey: 'mcpServers',
+    displayName: 'Cursor',
+    relativeLabel: '~/.cursor/mcp.json',
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'In Cursor CLI run `cursor-agent mcp enable scopekeep`. In the Cursor app, enable it under MCP settings.'
+  });
+}
+
+export function writeAiderConfig(projectName, workspaceRoot) {
   const aiderYml = join(homedir(), '.aider.conf.yml');
   try {
     let content = '';
     if (existsSync(aiderYml)) {
       content = readFileSync(aiderYml, 'utf8');
+      if (content.trim()) {
+        const validation = validateYaml(content);
+        if (!validation.valid) {
+          throw new Error(`existing ~/.aider.conf.yml is invalid YAML (${validation.error})`);
+        }
+      }
     }
     if (!content.includes('name: scopekeep')) {
       const serverCfg = getServerConfig(projectName, workspaceRoot);
       const argsYaml = JSON.stringify(serverCfg.args);
-      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: ${JSON.stringify(serverCfg.command)}\n    args: ${argsYaml}\n    env:\n      SCOPEKEEP_PROJECT: ${projectName}\n      SCOPEKEEP_WORKSPACE_ROOT: ${workspaceRoot.replace(/\\/g, '/')}\n`;
+      content += `\n# ScopeKeep MCP integration\nmcp:\n  - name: scopekeep\n    cmd: ${JSON.stringify(serverCfg.command)}\n    args: ${argsYaml}\n    env:\n      SCOPEKEEP_PROJECT: ${JSON.stringify(projectName)}\n      SCOPEKEEP_WORKSPACE_ROOT: ${JSON.stringify(workspaceRoot.replace(/\\/g, '/'))}\n`;
       writeFileWithBackup(aiderYml, content, 'utf8');
       console.log('     [OK] Aider MCP config appended to ~/.aider.conf.yml');
+      console.log('     [Note] Restart Aider and confirm the scopekeep MCP server is connected.');
     } else {
       console.log('     [SKIP] Aider already has ScopeKeep configured.');
     }
     return true;
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Aider: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
     return false;
   }
 }
@@ -430,6 +1242,9 @@ export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath 
   try {
     const config = readJsonObject(configPath, 'claude_desktop_config.json');
     config.mcpServers = config.mcpServers || {};
+    if (typeof config.mcpServers !== 'object' || Array.isArray(config.mcpServers)) {
+      throw new Error('existing "mcpServers" must be an object');
+    }
     // Canonical key is "scopekeep"; a legacy "persyst" entry is left untouched
     // so existing users can remove it manually after verifying the new entry.
     const baseServer = getServerConfig(projectName, workspaceRoot);
@@ -454,36 +1269,58 @@ export function writeClaudeDesktopConfig(projectName, workspaceRoot, configPath 
   }
 }
 
-function writeClaudeCodeConfig(projectName, workspaceRoot) {
+export function writeClaudeCodeConfig(projectName, workspaceRoot) {
   const claudeJson = join(homedir(), '.claude.json');
+  return writeJsonServerFile({
+    configPath: claudeJson,
+    containerKey: 'mcpServers',
+    displayName: 'Claude Code',
+    relativeLabel: '~/.claude.json',
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'Restart Claude Code and approve the scopekeep MCP server if prompted.'
+  });
+}
+
+export function writeContinueConfig(projectName, workspaceRoot) {
+  const yamlPath = getContinueYamlPath(workspaceRoot);
+  const legacyPath = getContinueLegacyConfigPath();
+  const serverConfig = getServerConfig(projectName, workspaceRoot);
+
+  let legacyConfig = null;
   try {
-    const config = readJsonObject(claudeJson, '~/.claude.json');
-    config.mcpServers = config.mcpServers || {};
-    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
-    writeFileWithBackup(claudeJson, JSON.stringify(config, null, 2) + '\n', 'utf8');
-    console.log('     [OK] Claude Code MCP config written to ~/.claude.json');
-    return true;
+    if (existsSync(legacyPath)) {
+      legacyConfig = readJsonObject(legacyPath, '~/.continue/config.json');
+      if (legacyConfig.mcpServers !== undefined && !Array.isArray(legacyConfig.mcpServers)) {
+        throw new Error('existing "mcpServers" must be an array');
+      }
+      legacyConfig.mcpServers = Array.isArray(legacyConfig.mcpServers) ? legacyConfig.mcpServers : [];
+    }
+    if (existsSync(yamlPath)) {
+      const existingYaml = readFileSync(yamlPath, 'utf8');
+      if (existingYaml.trim()) {
+        const validation = validateYaml(existingYaml);
+        if (!validation.valid) {
+          throw new Error(`existing ${yamlPath} is invalid YAML (${validation.error})`);
+        }
+      }
+    }
   } catch (err) {
-    console.error(`     [ERROR] Failed to configure Claude Code: ${err.message}`);
+    console.error(`     [ERROR] Failed to configure Continue.dev: ${err.message}`);
     console.error('     Existing config left unchanged. Fix it and re-run init.');
     return false;
   }
-}
 
-function writeContinueConfig(projectName, workspaceRoot) {
-  const continueConfig = join(homedir(), '.continue', 'config.json');
   try {
-    const config = readJsonObject(continueConfig, '~/.continue/config.json');
-    config.mcpServers = config.mcpServers || [];
-    // Replace only ScopeKeep's own entry. Legacy Persyst entries are left for manual migration.
-    config.mcpServers = config.mcpServers.filter(s => s.name !== 'scopekeep');
-    
-    config.mcpServers.push({
-      name: 'scopekeep',
-      ...getServerConfig(projectName, workspaceRoot)
-    });
-    writeFileWithBackup(continueConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
-    console.log('     [OK] Continue.dev MCP config written to ~/.continue/config.json');
+    const nextYaml = buildContinueYaml(serverConfig);
+    writeFileWithBackup(yamlPath, nextYaml, 'utf8');
+    console.log(`     [OK] Continue.dev MCP config written to ${yamlPath}`);
+    if (legacyConfig) {
+      legacyConfig.mcpServers = legacyConfig.mcpServers.filter(s => s?.name !== 'scopekeep');
+      legacyConfig.mcpServers.push({ name: 'scopekeep', ...serverConfig });
+      writeFileWithBackup(legacyPath, JSON.stringify(legacyConfig, null, 2) + '\n', 'utf8');
+      console.log('     [OK] Continue.dev legacy MCP config updated in ~/.continue/config.json');
+    }
+    console.log('     [Note] In Continue Agent mode, approve scopekeep under MCP settings if prompted.');
     return true;
   } catch (err) {
     console.error(`     [ERROR] Failed to configure Continue.dev: ${err.message}`);
@@ -492,20 +1329,161 @@ function writeContinueConfig(projectName, workspaceRoot) {
   }
 }
 
-function writeGeminiConfig(projectName, workspaceRoot) {
-  const geminiConfig = join(homedir(), '.gemini', 'config', 'mcp_config.json');
+export function writeGeminiCliConfig(projectName, workspaceRoot) {
+  return writeJsonServerFile({
+    configPath: getGeminiCliConfigPath(),
+    containerKey: 'mcpServers',
+    displayName: 'Gemini CLI',
+    relativeLabel: '~/.gemini/settings.json',
+    serverConfig: getServerConfig(projectName, workspaceRoot, false),
+    note: 'In Gemini CLI, run `/mcp` to confirm the scopekeep server (or set `trust: true` for its tools).'
+  });
+}
+
+// Backwards-compatible export name for callers of the previous Gemini writer.
+export function writeGeminiConfig(projectName, workspaceRoot) {
+  return writeGeminiCliConfig(projectName, workspaceRoot);
+}
+
+export function writeAntigravityConfig(projectName, workspaceRoot) {
+  return writeJsonServerFile({
+    configPath: getAntigravityConfigPath(),
+    containerKey: 'mcpServers',
+    displayName: 'Antigravity',
+    relativeLabel: '~/.gemini/config/mcp_config.json',
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'If Antigravity is in Restricted Mode, trust this workspace or allow MCP servers before starting scopekeep.'
+  });
+}
+
+export function writeWindsurfConfig(projectName, workspaceRoot) {
+  return writeJsonServerFile({
+    configPath: getWindsurfConfigPath(),
+    containerKey: 'mcpServers',
+    displayName: 'Windsurf',
+    relativeLabel: '~/.codeium/windsurf/mcp_config.json',
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'In Windsurf, open Cascade MCP settings and refresh/enable scopekeep if prompted.'
+  });
+}
+
+export function writeCodexConfig(projectName, workspaceRoot) {
+  const configPath = getCodexConfigPath();
   try {
-    const config = readJsonObject(geminiConfig, '~/.gemini/config/mcp_config.json');
-    config.mcpServers = config.mcpServers || {};
-    config.mcpServers.scopekeep = getServerConfig(projectName, workspaceRoot);
-    writeFileWithBackup(geminiConfig, JSON.stringify(config, null, 2) + '\n', 'utf8');
-    console.log('     [OK] Gemini/Antigravity MCP config written to ~/.gemini/config/mcp_config.json');
+    const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
+    if (existing.trim()) {
+      const validation = validateToml(existing);
+      if (!validation.valid) {
+        throw new Error(`existing ~/.codex/config.toml is invalid TOML (${validation.error})`);
+      }
+    }
+    const serverConfig = getServerConfig(projectName, workspaceRoot);
+    const block = buildCodexServerBlock(serverConfig);
+    const next = upsertCodexServerBlock(existing, block);
+    const validation = validateToml(next);
+    if (!validation.valid) {
+      throw new Error(`generated ~/.codex/config.toml would be invalid TOML (${validation.error})`);
+    }
+    writeFileWithBackup(configPath, next, 'utf8');
+    console.log('     [OK] Codex CLI MCP config written to ~/.codex/config.toml');
+    console.log('     [Note] Restart Codex and mark this project as trusted when prompted.');
     return true;
   } catch (err) {
-    console.error(`     [ERROR] Failed to configure Gemini/Antigravity: ${err.message}`);
+    console.error(`     [ERROR] Failed to configure Codex CLI: ${err.message}`);
     console.error('     Existing config left unchanged. Fix it and re-run init.');
     return false;
   }
+}
+
+export function writeZedConfig(projectName, workspaceRoot) {
+  const configPath = getZedConfigPath();
+  try {
+    const serverConfig = getServerConfig(projectName, workspaceRoot);
+    const existing = existsSync(configPath) ? readFileSync(configPath, 'utf8') : '';
+    let next;
+    if (!existing.trim()) {
+      next = JSON.stringify({ context_servers: { scopekeep: serverConfig } }, null, 2) + '\n';
+    } else if (hasJsonComments(existing)) {
+      next = mergeJsoncProperty(existing, 'context_servers', 'scopekeep', serverConfig);
+      if (!next.endsWith('\n')) next += '\n';
+    } else {
+      let config;
+      try {
+        config = JSON.parse(existing);
+      } catch (jsonErr) {
+        try {
+          config = parseJsonc(existing);
+        } catch (jsoncErr) {
+          throw new Error(`existing ~/.config/zed/settings.json is invalid JSON (${jsoncErr.message})`);
+        }
+      }
+      if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        throw new Error('existing ~/.config/zed/settings.json must contain a JSON object');
+      }
+      if (config.context_servers !== undefined && (typeof config.context_servers !== 'object' || config.context_servers === null || Array.isArray(config.context_servers))) {
+        throw new Error('existing "context_servers" must be an object');
+      }
+      config.context_servers = config.context_servers || {};
+      config.context_servers.scopekeep = serverConfig;
+      next = JSON.stringify(config, null, 2) + '\n';
+    }
+    writeFileWithBackup(configPath, next, 'utf8');
+    console.log('     [OK] Zed MCP config written to ~/.config/zed/settings.json');
+    console.log('     [Note] In Zed open Settings → AI → MCP Servers and confirm scopekeep is active.');
+    return true;
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure Zed: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
+  }
+}
+
+export function resolveClineConfigPath(home = homedir()) {
+  if (process.env.CLINE_MCP_SETTINGS_PATH) return resolve(process.env.CLINE_MCP_SETTINGS_PATH);
+  const existing = getClineConfigPaths(home).find(path => existsSync(path));
+  if (existing) return existing;
+  const clineDefault = join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json');
+  if (existsSync(join(home, '.cline'))) return clineDefault;
+  const vscodeGlobal = join(getVsCodeUserDataDir(home), 'globalStorage', 'saoudrizwan.claude-dev');
+  if (existsSync(vscodeGlobal)) return join(vscodeGlobal, 'settings', 'cline_mcp_settings.json');
+  return clineDefault;
+}
+
+export function writeClineConfig(projectName, workspaceRoot) {
+  const configPath = resolveClineConfigPath();
+  return writeJsonServerFile({
+    configPath,
+    containerKey: 'mcpServers',
+    displayName: 'Cline',
+    relativeLabel: configPath,
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'Reload VS Code, start a new Cline task, and approve the scopekeep MCP server if prompted.'
+  });
+}
+
+export function resolveRooConfigPath(home = homedir()) {
+  if (process.env.ROO_MCP_SETTINGS_PATH) return resolve(process.env.ROO_MCP_SETTINGS_PATH);
+  const existing = getRooConfigPaths(home).find(path => existsSync(path));
+  if (existing) return existing;
+  return join(
+    getVsCodeUserDataDir(home),
+    'globalStorage',
+    'rooveterinaryinc.roo-cline',
+    'settings',
+    'mcp_settings.json'
+  );
+}
+
+export function writeRooConfig(projectName, workspaceRoot) {
+  const configPath = resolveRooConfigPath();
+  return writeJsonServerFile({
+    configPath,
+    containerKey: 'mcpServers',
+    displayName: 'Roo Code',
+    relativeLabel: configPath,
+    serverConfig: getServerConfig(projectName, workspaceRoot),
+    note: 'Reload VS Code, start a new Roo Code task, and approve the scopekeep MCP server if prompted.'
+  });
 }
 
 // ============================================================
@@ -544,8 +1522,10 @@ export function parseInitArgs(args) {
 function printInitHelp() {
   console.log('Usage: scopekeep init [--mcp=vscode,cursor] [--sealed [--commit-config] | --shared] [--dry-run] [--minimal] [--no-ingest] [--no-hook]');
   console.log('');
-  console.log('  --mcp=<list>     Editors to configure: vscode, cursor, aider, claude-code,');
-  console.log('                   claude-desktop, continue, gemini (default: auto-detect)');
+  console.log('  --mcp=<list>     Clients to configure: vscode, cursor, aider, claude-code,');
+  console.log('                   claude-desktop, continue, gemini-cli, antigravity, codex,');
+  console.log('                   windsurf, zed, cline, roo (default: auto-detect;');
+  console.log('                   aliases: gemini -> gemini-cli, claude -> claude-desktop)');
   console.log('  --sealed         Opt this workspace into sealed mode (project-only isolation;');
   console.log('                   never reads or writes the global user preference layer)');
   console.log('  --commit-config  With --sealed, also write .scopekeep.json ({"sealed": true})');
@@ -636,7 +1616,7 @@ ${ingestCmd} >/dev/null 2>&1 || true
 async function runSetup(options) {
   const cwd = process.cwd();
   const projectName = basename(cwd);
-  const editors = options.editors.length > 0 ? options.editors : detectEditors();
+  const editors = normalizeEditorTargets(options.editors.length > 0 ? options.editors : detectEditors());
   const dbDir = getScopeKeepDir();
   const workspaceId = computeWorkspaceId(cwd);
   const wsSettingsPath = getWorkspaceSettingsPath(workspaceId, dbDir);
@@ -759,13 +1739,19 @@ async function runSetup(options) {
   console.log(`     Editors: ${editors.join(', ') || 'none'}`);
 
   const results = [];
-  if (editors.includes('vscode') || editors.includes('vs-code')) results.push(writeVSCodeConfig(projectName, cwd));
+  if (editors.includes('vscode')) results.push(writeVSCodeConfig(projectName, cwd));
   if (editors.includes('cursor')) results.push(writeCursorConfig(projectName, cwd));
   if (editors.includes('aider')) results.push(writeAiderConfig(projectName, cwd));
   if (editors.includes('claude-code')) results.push(writeClaudeCodeConfig(projectName, cwd));
-  if (editors.includes('claude-desktop') || editors.includes('claude')) results.push(writeClaudeDesktopConfig(projectName, cwd));
+  if (editors.includes('claude-desktop')) results.push(writeClaudeDesktopConfig(projectName, cwd));
   if (editors.includes('continue')) results.push(writeContinueConfig(projectName, cwd));
-  if (editors.includes('gemini')) results.push(writeGeminiConfig(projectName, cwd));
+  if (editors.includes('gemini-cli')) results.push(writeGeminiCliConfig(projectName, cwd));
+  if (editors.includes('antigravity')) results.push(writeAntigravityConfig(projectName, cwd));
+  if (editors.includes('codex')) results.push(writeCodexConfig(projectName, cwd));
+  if (editors.includes('windsurf')) results.push(writeWindsurfConfig(projectName, cwd));
+  if (editors.includes('zed')) results.push(writeZedConfig(projectName, cwd));
+  if (editors.includes('cline')) results.push(writeClineConfig(projectName, cwd));
+  if (editors.includes('roo')) results.push(writeRooConfig(projectName, cwd));
   failures += results.filter(r => r === false).length;
 
   if (!options.minimal && !options.noIngest) {

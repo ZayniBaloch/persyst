@@ -19,7 +19,27 @@ import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
 import { getScopeKeepDir } from '../src/paths.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
-import { detectCursorInstalled, getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
+import {
+  detectCursorInstalled,
+  getAntigravityConfigPath,
+  getAntigravityWorkspaceConfigPath,
+  getClaudeDesktopConfigPath,
+  getClineConfigPaths,
+  getCodexConfigPath,
+  getContinueLegacyConfigPath,
+  getContinueYamlPath,
+  getGeminiCliConfigPath,
+  getRooConfigPaths,
+  getWindsurfConfigPath,
+  getZedConfigPath,
+  parseCodexServerSection,
+  parseJsonc,
+  resolveClineConfigPath,
+  resolveHooksDir,
+  resolveRooConfigPath,
+  validateToml,
+  validateYaml
+} from './init.js';
 import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
@@ -68,14 +88,18 @@ function commandVersion(command, args = ['--version']) {
   return { ok: true, detail: String(result.stdout || result.stderr || '').trim().split(/\r?\n/)[0] };
 }
 
-function inspectJsonMcpConfig(configPath, containerKey, label) {
+function inspectJsonMcpConfig(configPath, containerKey, label, options = {}) {
   if (!existsSync(configPath)) {
     return { configured: false, valid: false, path: configPath, reason: 'not found' };
   }
   try {
-    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    const raw = readFileSync(configPath, 'utf8');
+    const config = options.jsonc ? parseJsonc(raw) : JSON.parse(raw);
     const server = config?.[containerKey]?.scopekeep;
     if (!server) return { configured: false, valid: false, path: configPath, reason: `${label} scopekeep server missing` };
+    if (!server.command) {
+      return { configured: true, valid: false, path: configPath, reason: `${label} scopekeep server is missing "command"` };
+    }
     return {
       configured: true,
       valid: true,
@@ -85,7 +109,12 @@ function inspectJsonMcpConfig(configPath, containerKey, label) {
       env: server.env || {}
     };
   } catch (error) {
-    return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+    return {
+      configured: true,
+      valid: false,
+      path: configPath,
+      reason: `invalid ${options.jsonc ? 'JSONC' : 'JSON'}: ${error.message}`
+    };
   }
 }
 
@@ -116,7 +145,7 @@ function resolvePostCommitHookPath(workspaceRoot) {
   return join(resolveHooksDir(workspaceRoot), 'post-commit');
 }
 
-function inspectContinueConfig(configPath) {
+export function inspectContinueConfig(configPath = join(homedir(), '.continue', 'config.json')) {
   if (!existsSync(configPath)) {
     return { configured: false, valid: false, path: configPath, reason: 'not found' };
   }
@@ -138,12 +167,145 @@ function inspectContinueConfig(configPath) {
   }
 }
 
-function inspectAiderConfig(configPath) {
+function parseYamlScalar(raw) {
+  const value = String(raw ?? '').trim();
+  if (!value) return '';
+  if (value.startsWith('"')) {
+    try { return JSON.parse(value); } catch (_) {
+      for (let i = 1; i < value.length; i++) {
+        if (value[i] === '"' && value[i - 1] !== '\\') {
+          try { return JSON.parse(value.slice(0, i + 1)); } catch (_) {}
+          break;
+        }
+      }
+    }
+  }
+  if (value.startsWith("'")) {
+    const end = value.indexOf("'", 1);
+    if (end > 0) return value.slice(1, end).replace(/''/g, "'");
+  }
+  return value.replace(/\s+#.*$/, '').trim();
+}
+
+function parseContinueYamlServer(content) {
+  const lines = String(content).split(/\r?\n/);
+  const start = lines.findIndex(line => /^\s*-\s+name:\s*["']?scopekeep["']?\s*(?:#.*)?$/.test(line));
+  if (start === -1) return { found: false };
+
+  const dashIndent = lines[start].match(/^\s*/)[0].length;
+  const blockLines = [];
+  for (let i = start + 1; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.trim()) { blockLines.push(line); continue; }
+    const indent = line.match(/^\s*/)[0].length;
+    if (indent <= dashIndent) break;
+    blockLines.push(line);
+  }
+
+  const nonEmptyIndents = blockLines.filter(line => line.trim()).map(line => line.match(/^\s*/)[0].length);
+  const base = nonEmptyIndents.length > 0 ? Math.min(...nonEmptyIndents) : dashIndent + 2;
+  const fieldRe = name => new RegExp(`^\\s{${base},}${name}:\\s*(.*)$`);
+  const fieldValue = name => {
+    const re = fieldRe(name);
+    for (const line of blockLines) {
+      const match = re.exec(line);
+      if (match) return match[1];
+    }
+    return undefined;
+  };
+
+  const commandRaw = fieldValue('command');
+  const command = commandRaw !== undefined ? parseYamlScalar(commandRaw) : undefined;
+
+  const args = [];
+  const argsLineIndex = blockLines.findIndex(line => fieldRe('args').test(line));
+  if (argsLineIndex >= 0) {
+    const inline = fieldRe('args').exec(blockLines[argsLineIndex])[1].trim();
+    if (inline.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(inline);
+        if (Array.isArray(parsed)) args.push(...parsed.map(String));
+      } catch (_) {}
+    } else if (!inline || inline === '[]') {
+      const argsIndent = blockLines[argsLineIndex].match(/^\s*/)[0].length;
+      for (let j = argsLineIndex + 1; j < blockLines.length; j += 1) {
+        const line = blockLines[j];
+        if (!line.trim()) continue;
+        const indent = line.match(/^\s*/)[0].length;
+        if (indent <= argsIndent) break;
+        const match = /^\s*-\s+(.*)$/.exec(line);
+        if (match) args.push(parseYamlScalar(match[1]));
+      }
+    }
+  }
+
+  const env = {};
+  const envLineIndex = blockLines.findIndex(line => fieldRe('env').test(line));
+  if (envLineIndex >= 0) {
+    const inline = fieldRe('env').exec(blockLines[envLineIndex])[1].trim();
+    if (inline.startsWith('{')) {
+      try {
+        const parsed = JSON.parse(inline);
+        if (parsed && typeof parsed === 'object') Object.assign(env, parsed);
+      } catch (_) {}
+    } else if (!inline || inline === '{}') {
+      const envIndent = blockLines[envLineIndex].match(/^\s*/)[0].length;
+      for (let j = envLineIndex + 1; j < blockLines.length; j += 1) {
+        const line = blockLines[j];
+        if (!line.trim()) continue;
+        const indent = line.match(/^\s*/)[0].length;
+        if (indent <= envIndent) break;
+        const match = /^\s*([A-Za-z_][A-Za-z0-9_]*):\s*(.*)$/.exec(line);
+        if (match) env[match[1]] = parseYamlScalar(match[2]);
+      }
+    }
+  }
+
+  return { found: true, command, args, env };
+}
+
+export function inspectContinueYamlConfig(configPath = getContinueYamlPath(WORKSPACE_ROOT)) {
   if (!existsSync(configPath)) {
     return { configured: false, valid: false, path: configPath, reason: 'not found' };
   }
   try {
     const content = readFileSync(configPath, 'utf8');
+    const validation = validateYaml(content);
+    if (!validation.valid) {
+      return { configured: true, valid: false, path: configPath, reason: `invalid YAML: ${validation.error}` };
+    }
+    const parsed = parseContinueYamlServer(content);
+    if (!parsed.found) {
+      return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+    }
+    if (!parsed.command) {
+      return { configured: true, valid: false, path: configPath, reason: 'scopekeep server is missing "command"' };
+    }
+    return {
+      configured: true,
+      valid: true,
+      path: configPath,
+      command: parsed.command,
+      args: parsed.args || [],
+      env: parsed.env || {}
+    };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: error.message };
+  }
+}
+
+export function inspectAiderConfig(configPath = join(homedir(), '.aider.conf.yml')) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const content = readFileSync(configPath, 'utf8');
+    if (content.trim()) {
+      const validation = validateYaml(content);
+      if (!validation.valid) {
+        return { configured: true, valid: false, path: configPath, reason: `invalid YAML: ${validation.error}` };
+      }
+    }
     if (!content.includes('name: scopekeep')) {
       return { configured: false, valid: false, path: configPath, reason: 'scopekeep MCP entry missing' };
     }
@@ -152,6 +314,100 @@ function inspectAiderConfig(configPath) {
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: error.message };
   }
+}
+
+export function inspectCodexConfig(configPath = getCodexConfigPath()) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const content = readFileSync(configPath, 'utf8');
+    const validation = validateToml(content);
+    if (!validation.valid) {
+      return { configured: true, valid: false, path: configPath, reason: `invalid TOML: ${validation.error}` };
+    }
+    const parsed = parseCodexServerSection(content);
+    if (!parsed.found) {
+      return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+    }
+    if (!parsed.command) {
+      return { configured: true, valid: false, path: configPath, reason: 'scopekeep server is missing "command"' };
+    }
+    return {
+      configured: true,
+      valid: true,
+      path: configPath,
+      command: parsed.command,
+      args: parsed.args || [],
+      env: parsed.env || {}
+    };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: error.message };
+  }
+}
+
+export function inspectWindsurfConfig(home = homedir(), workspaceRoot = WORKSPACE_ROOT) {
+  const candidates = [
+    getWindsurfConfigPath(home),
+    join(home, '.config', 'devin', 'mcp_config.json'),
+    join(workspaceRoot, '.devin', 'mcp_config.json')
+  ];
+  const configPath = candidates.find(path => existsSync(path)) || candidates[0];
+  return inspectJsonMcpConfig(configPath, 'mcpServers', 'Windsurf');
+}
+
+export function inspectGeminiCliConfig(configPath = getGeminiCliConfigPath()) {
+  return inspectJsonMcpConfig(configPath, 'mcpServers', 'Gemini CLI');
+}
+
+export function inspectAntigravityConfig(home = homedir(), workspaceRoot = WORKSPACE_ROOT) {
+  const candidates = [
+    getAntigravityConfigPath(home),
+    getAntigravityWorkspaceConfigPath(workspaceRoot)
+  ];
+  const configPath = candidates.find(path => existsSync(path)) || candidates[0];
+  return inspectJsonMcpConfig(configPath, 'mcpServers', 'Antigravity');
+}
+
+export function inspectZedConfig(configPath = getZedConfigPath()) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const config = parseJsonc(readFileSync(configPath, 'utf8'));
+    const server = config?.context_servers?.scopekeep;
+    if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+    let command;
+    let args = [];
+    let env = {};
+    if (server.command && typeof server.command === 'object') {
+      command = server.command.path;
+      args = server.command.args || [];
+      env = server.command.env || {};
+    } else {
+      command = server.command;
+      args = server.args || [];
+      env = server.env || {};
+    }
+    if (!command) {
+      return { configured: true, valid: false, path: configPath, reason: 'scopekeep server is missing "command"' };
+    }
+    return { configured: true, valid: true, path: configPath, command, args, env };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: `invalid JSONC: ${error.message}` };
+  }
+}
+
+export function inspectClineConfig(home = homedir()) {
+  const existing = getClineConfigPaths(home).find(path => existsSync(path));
+  const configPath = existing || resolveClineConfigPath(home);
+  return inspectJsonMcpConfig(configPath, 'mcpServers', 'Cline');
+}
+
+export function inspectRooConfig(home = homedir()) {
+  const existing = getRooConfigPaths(home).find(path => existsSync(path));
+  const configPath = existing || resolveRooConfigPath(home);
+  return inspectJsonMcpConfig(configPath, 'mcpServers', 'Roo Code');
 }
 
 function resolveExecutableOnPath(cmd) {
@@ -378,8 +634,37 @@ function detectEditors(homeDir = homedir()) {
   if (detectCursorInstalled(homeDir)) found.push('cursor');
   if (existsSync(join(homeDir, '.claude'))) found.push('claude-code');
   if (existsSync(dirname(getClaudeDesktopConfigPath()))) found.push('claude-desktop');
-  if (existsSync(join(homeDir, '.continue')) || existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
-  if (existsSync(join(homeDir, '.gemini'))) found.push('gemini');
+  if (
+    existsSync(join(homeDir, '.continue')) ||
+    existsSync(join(homeDir, '.continue', 'config.json')) ||
+    existsSync(join(WORKSPACE_ROOT, '.continue'))
+  ) found.push('continue');
+
+  const geminiDir = join(homeDir, '.gemini');
+  if (existsSync(join(geminiDir, 'settings.json')) || (existsSync(geminiDir) && !existsSync(join(geminiDir, 'config')))) {
+    found.push('gemini-cli');
+  }
+  if (existsSync(join(geminiDir, 'config')) || existsSync(getAntigravityWorkspaceConfigPath(WORKSPACE_ROOT))) {
+    found.push('antigravity');
+  }
+
+  if (existsSync(join(homeDir, '.codex')) || existsSync(dirname(getCodexConfigPath(homeDir)))) {
+    found.push('codex');
+  }
+  if (
+    existsSync(join(homeDir, '.codeium', 'windsurf')) ||
+    existsSync(join(homeDir, '.config', 'devin')) ||
+    existsSync(join(WORKSPACE_ROOT, '.devin'))
+  ) found.push('windsurf');
+  if (existsSync(join(homeDir, '.config', 'zed')) || existsSync(join(homeDir, 'Library', 'Application Support', 'Zed'))) {
+    found.push('zed');
+  }
+  if (getClineConfigPaths(homeDir).some(path => existsSync(path)) || existsSync(join(homeDir, '.cline'))) {
+    found.push('cline');
+  }
+  if (getRooConfigPaths(homeDir).some(path => existsSync(path))) {
+    found.push('roo');
+  }
   if (existsSync(join(homeDir, '.aider.conf.yml'))) found.push('aider');
   const vscode = commandVersion(process.platform === 'win32' ? 'code.cmd' : 'code');
   if (vscode.ok) found.push('vscode');
@@ -387,14 +672,23 @@ function detectEditors(homeDir = homedir()) {
 }
 
 export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
-  const configPath = join(workspaceRoot, '.vscode', 'mcp.json');
-  if (!existsSync(configPath)) {
-    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  const nativePath = join(workspaceRoot, '.mcp.json');
+  const legacyPath = join(workspaceRoot, '.vscode', 'mcp.json');
+  let configPath;
+  let containerKey;
+  if (existsSync(nativePath)) {
+    configPath = nativePath;
+    containerKey = 'mcpServers';
+  } else if (existsSync(legacyPath)) {
+    configPath = legacyPath;
+    containerKey = 'servers';
+  } else {
+    return { configured: false, valid: false, path: legacyPath, reason: 'not found' };
   }
 
   try {
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
-    const server = config?.servers?.scopekeep;
+    const server = config?.[containerKey]?.scopekeep;
     if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
 
     const portableRoot = server.env?.SCOPEKEEP_WORKSPACE_ROOT === '${workspaceFolder}';
@@ -836,26 +1130,51 @@ export async function collectDoctorReport() {
       checkEditorConfig(check, 'Cursor MCP', cursorInspection, 'cursor', detectedSet.has('cursor'));
     }
 
-    const claudeCodeInspection = inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code');
-    const claudeDesktopInspection = inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop');
-    const continueInspection = inspectContinueConfig(join(homedir(), '.continue', 'config.json'));
-    const geminiInspection = inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini');
-    const aiderInspection = inspectAiderConfig(join(homedir(), '.aider.conf.yml'));
+    const home = homedir();
+    const claudeCodeInspection = inspectJsonMcpConfig(join(home, '.claude.json'), 'mcpServers', 'Claude Code');
+    const claudeDesktopInspection = inspectJsonMcpConfig(getClaudeDesktopConfigPath(home), 'mcpServers', 'Claude Desktop');
+    const continueYamlPath = getContinueYamlPath(WORKSPACE_ROOT);
+    const continueLegacyPath = getContinueLegacyConfigPath(home);
+    const continueInspection = existsSync(continueYamlPath)
+      ? inspectContinueYamlConfig(continueYamlPath)
+      : existsSync(continueLegacyPath)
+        ? inspectContinueConfig(continueLegacyPath)
+        : inspectContinueYamlConfig(continueYamlPath);
+    const geminiInspection = inspectGeminiCliConfig(getGeminiCliConfigPath(home));
+    const antigravityInspection = inspectAntigravityConfig(home);
+    const codexInspection = inspectCodexConfig(getCodexConfigPath(home));
+    const windsurfInspection = inspectWindsurfConfig(home);
+    const zedInspection = inspectZedConfig(getZedConfigPath(home));
+    const clineInspection = inspectClineConfig(home);
+    const rooInspection = inspectRooConfig(home);
+    const aiderInspection = inspectAiderConfig(join(home, '.aider.conf.yml'));
 
     checkEditorConfig(check, 'Claude Code MCP', claudeCodeInspection, 'claude-code', detectedSet.has('claude-code'));
     checkEditorConfig(check, 'Claude Desktop', claudeDesktopInspection, 'claude-desktop', detectedSet.has('claude-desktop'));
     checkEditorConfig(check, 'Continue MCP', continueInspection, 'continue', detectedSet.has('continue'));
-    checkEditorConfig(check, 'Gemini MCP', geminiInspection, 'gemini', detectedSet.has('gemini'));
+    checkEditorConfig(check, 'Gemini MCP', geminiInspection, 'gemini-cli', detectedSet.has('gemini-cli'));
+    checkEditorConfig(check, 'Antigravity MCP', antigravityInspection, 'antigravity', detectedSet.has('antigravity'));
     checkEditorConfig(check, 'Aider MCP', aiderInspection, 'aider', detectedSet.has('aider'));
+    checkEditorConfig(check, 'Codex MCP', codexInspection, 'codex', detectedSet.has('codex'));
+    checkEditorConfig(check, 'Windsurf MCP', windsurfInspection, 'windsurf', detectedSet.has('windsurf'));
+    checkEditorConfig(check, 'Zed MCP', zedInspection, 'zed', detectedSet.has('zed'));
+    checkEditorConfig(check, 'Cline MCP', clineInspection, 'cline', detectedSet.has('cline'));
+    checkEditorConfig(check, 'Roo MCP', rooInspection, 'roo', detectedSet.has('roo'));
 
     const configuredEditorEntries = [
       ['VS Code', vscode, { globalConfig: false, guiClient: true }],
       ['Cursor', cursorInspection, { globalConfig: true, guiClient: true }],
       ['Claude Code', claudeCodeInspection, { globalConfig: true, guiClient: false }],
       ['Claude Desktop', claudeDesktopInspection, { globalConfig: true, guiClient: true }],
-      ['Continue', continueInspection, { globalConfig: true, guiClient: true }],
-      ['Gemini', geminiInspection, { globalConfig: true, guiClient: true }],
-      ['Aider', aiderInspection, { globalConfig: true, guiClient: false }]
+      ['Continue', continueInspection, { globalConfig: continueInspection.path === continueLegacyPath, guiClient: true }],
+      ['Gemini', geminiInspection, { globalConfig: true, guiClient: false }],
+      ['Antigravity', antigravityInspection, { globalConfig: true, guiClient: true }],
+      ['Aider', aiderInspection, { globalConfig: true, guiClient: false }],
+      ['Codex', codexInspection, { globalConfig: true, guiClient: false }],
+      ['Windsurf', windsurfInspection, { globalConfig: true, guiClient: true }],
+      ['Zed', zedInspection, { globalConfig: true, guiClient: true }],
+      ['Cline', clineInspection, { globalConfig: true, guiClient: true }],
+      ['Roo', rooInspection, { globalConfig: true, guiClient: true }]
     ].filter(([, entry]) => entry.configured && entry.valid && entry.command);
 
     const launchIssues = findLaunchConfigIssues(configuredEditorEntries);

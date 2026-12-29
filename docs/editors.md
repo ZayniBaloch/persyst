@@ -1,14 +1,35 @@
 # Editor setup
 
-`scopekeep init` writes a pinned `@zainbaluch/scopekeep@3.0.0-alpha.3` server entry. Existing files are backed up before modification.
+`scopekeep init` writes a pinned `@zainbaluch/scopekeep@3.0.0-alpha.3` server entry using the absolute Node.js binary that ran `init`. Existing config files are backed up before modification and invalid existing files are left unchanged.
 
 Run from the repository root:
 
 ```bash
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=<editor>
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --minimal --mcp=<editor>
 ```
 
-Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini`.
+`--minimal` writes only the selected client config (plus `--sealed`/`--shared` state when requested). It skips rule files, hooks, and ingestion.
+
+Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini-cli`, `antigravity`, `codex`, `windsurf`, `zed`, `cline`, `roo`. `gemini` aliases `gemini-cli`; `claude` aliases `claude-desktop`; `vs-code` aliases `vscode`.
+
+## Config paths and approvals
+
+| Client (`--mcp=`) | Config written | Approval / trust step |
+| --- | --- | --- |
+| VS Code / Copilot (`vscode`) | Workspace `.mcp.json` (`mcpServers`) and legacy `.vscode/mcp.json` (`servers`) with `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}` | Trust the local MCP server when prompted, or use **MCP: List Servers** to start it. |
+| Cursor app + CLI (`cursor`) | `~/.cursor/mcp.json` (`mcpServers.scopekeep`) | CLI: `cursor-agent mcp enable scopekeep` then `cursor-agent mcp list`. App: enable **scopekeep** under MCP settings. |
+| Claude Code (`claude-code`) | `~/.claude.json` (`mcpServers.scopekeep`) | Restart Claude Code and approve the **scopekeep** server if prompted. Run `scopekeep setup` for the compaction hook. |
+| Claude Desktop (`claude-desktop`) | Linux `~/.config/Claude/claude_desktop_config.json`; macOS `~/Library/Application Support/Claude/claude_desktop_config.json`; Windows `%APPDATA%\Claude\claude_desktop_config.json` | Restart Claude Desktop and confirm **scopekeep** is listed. |
+| Codex CLI (`codex`) | `~/.codex/config.toml` (`[mcp_servers.scopekeep]`, preserving existing TOML) | Restart Codex and mark this project as trusted when prompted. |
+| Windsurf / Devin Local (`windsurf`) | `~/.codeium/windsurf/mcp_config.json` (`mcpServers.scopekeep`) | Open Cascade MCP settings and refresh/enable **scopekeep**. |
+| Gemini CLI (`gemini-cli`, alias `gemini`) | `~/.gemini/settings.json` (`mcpServers.scopekeep`) | In Gemini CLI run `/mcp` to confirm the server, or set `trust: true` for its tools. |
+| Google Antigravity (`antigravity`) | `~/.gemini/config/mcp_config.json` (`mcpServers.scopekeep`) | If Antigravity is in Restricted Mode, trust this workspace or allow MCP servers before starting **scopekeep**. |
+| Continue (`continue`) | Workspace `.continue/mcpServers/scopekeep.yaml` (YAML); legacy `~/.continue/config.json` is also updated when present | In Continue Agent mode, approve **scopekeep** under MCP settings if prompted. |
+| Zed (`zed`) | `~/.config/zed/settings.json` (`context_servers.scopekeep`, JSONC comments preserved) | Open **Settings → AI → MCP Servers** and confirm **scopekeep** is active. |
+| Cline (`cline`) | `~/.cline/data/settings/cline_mcp_settings.json` (or `CLINE_MCP_SETTINGS_PATH`, or VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`) | Reload VS Code, start a new Cline task, and approve **scopekeep** if prompted. |
+| Roo Code (`roo`) | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` (or `ROO_MCP_SETTINGS_PATH`) | Reload VS Code, start a new Roo Code task, and approve **scopekeep** if prompted. |
+| Aider (`aider`) | `~/.aider.conf.yml` (`mcp:` entry) | Restart Aider and confirm the **scopekeep** MCP server is connected. |
 
 ## VS Code
 
@@ -16,7 +37,7 @@ Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-deskto
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 ```
 
-Writes `.vscode/mcp.json` with `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. VS Code asks you to trust the server before the first start.
+Writes both the native Copilot workspace `.mcp.json` (`mcpServers.scopekeep`) and the backwards-compatible `.vscode/mcp.json` (`servers.scopekeep`), both using `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. VS Code asks you to trust the server before the first start. `doctor` inspects `.mcp.json` first and falls back to `.vscode/mcp.json`.
 
 ## Cursor (App and Cursor CLI `cursor-agent`)
 
@@ -43,7 +64,7 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-code
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
 ```
 
-`init` writes `~/.claude.json`. `setup` registers the SessionStart hook used for compaction re-injection.
+`init` writes `~/.claude.json`. `setup` registers the SessionStart hook used for compaction re-injection. When `CLAUDE_PROJECT_DIR` is set, ScopeKeep uses it to resolve the workspace root if a global config still has an unexpanded template.
 
 ## Claude Desktop
 
@@ -57,21 +78,64 @@ Config path:
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 - Windows: `%APPDATA%\Claude\claude_desktop_config.json`
 
+## Codex CLI
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=codex
+```
+
+Adds or updates only the `[mcp_servers.scopekeep]` table in `~/.codex/config.toml`. Existing TOML, comments, and other `[mcp_servers.*]` tables are preserved. Invalid TOML is never overwritten.
+
+## Windsurf / Devin Local
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=windsurf
+```
+
+Writes `~/.codeium/windsurf/mcp_config.json` (`mcpServers.scopekeep`).
+
+## Gemini CLI
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini-cli
+# Backwards-compatible alias:
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+```
+
+Writes `~/.gemini/settings.json` (`mcpServers.scopekeep`). Confirm the server with `/mcp` in Gemini CLI if it is not trusted automatically.
+
+## Google Antigravity
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=antigravity
+```
+
+Writes `~/.gemini/config/mcp_config.json` (`mcpServers.scopekeep`). If Antigravity is in Restricted Mode, trust the workspace or allow MCP servers.
+
 ## Continue
 
 ```bash
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=continue
 ```
 
-Writes `~/.continue/config.json`.
+Writes `.continue/mcpServers/scopekeep.yaml` (YAML) in the workspace. If a legacy `~/.continue/config.json` exists, its `mcpServers` list is also updated.
 
-## Gemini / Antigravity
+## Zed
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=zed
 ```
 
-Writes `~/.gemini/config/mcp_config.json`.
+Merges `context_servers.scopekeep` into `~/.config/zed/settings.json`. Existing settings and JSONC comments are preserved; invalid JSON/JSONC is left unchanged.
+
+## Cline and Roo Code
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cline
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=roo
+```
+
+Cline uses `~/.cline/data/settings/cline_mcp_settings.json` when present or by default, otherwise VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json` when that extension is installed. `CLINE_MCP_SETTINGS_PATH` overrides the path. Roo Code writes `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json`; `ROO_MCP_SETTINGS_PATH` overrides the path.
 
 ## Aider
 
@@ -79,7 +143,7 @@ Writes `~/.gemini/config/mcp_config.json`.
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=aider
 ```
 
-Appends a ScopeKeep MCP block to `~/.aider.conf.yml`.
+Appends a ScopeKeep MCP block to `~/.aider.conf.yml`. Invalid YAML is left unchanged.
 
 ## After setup
 
@@ -87,6 +151,6 @@ Appends a ScopeKeep MCP block to `~/.aider.conf.yml`.
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
 ```
 
-> **Note:** The expanded editor-config and MCP startup checks in `doctor` require the next release (`3.0.0-alpha.4`) or a `master` checkout (`git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install && node index.js doctor`).
+> **Note:** The expanded editor-config checks (including Codex, Windsurf, Gemini CLI, Antigravity, Zed, Continue YAML, Cline, Roo, and VS Code `.mcp.json`) and MCP startup checks in `doctor` require the next release (`3.0.0-alpha.4`) or a `master` checkout (`git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install && node index.js doctor`).
 
-A missing editor config is a warning. A present but invalid config is a blocking failure.
+A missing editor config is a warning. A present but invalid config is a blocking failure. `doctor` also warns when a GUI client config uses bare `node` or `npx`, which may not resolve under a graphical app's minimal `PATH`.

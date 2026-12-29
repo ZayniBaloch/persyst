@@ -46,10 +46,14 @@ const HOOK_SOURCE = resolve(__dirname, '..', 'hooks', 'persyst-hook.js');
 // HOOK CONFIGURATION
 // ============================================================
 
+export function formatHookCommand(hookDest, nodePath = process.execPath) {
+  return `"${nodePath}" "${hookDest}"`;
+}
+
 export function buildHookConfig(hookDest, nodePath = process.execPath) {
   const hookEntry = {
     type: 'command',
-    command: `"${nodePath}" "${hookDest}"`
+    command: formatHookCommand(hookDest, nodePath)
   };
 
   return {
@@ -124,9 +128,9 @@ export function matcherAllowsCompact(matcher) {
  * Ensures SessionStart covers source === "compact" for compaction survival and cleans
  * up obsolete ScopeKeep-only PostCompact entries without touching user hooks.
  */
-export function mergeHookSettings(existing, hookDest = resolvePaths().hookDest) {
+export function mergeHookSettings(existing, hookDest = resolvePaths().hookDest, nodePath = process.execPath) {
   const settings = { ...existing, hooks: { ...(existing?.hooks || {}) } };
-  const hookConfig = buildHookConfig(hookDest);
+  const hookConfig = buildHookConfig(hookDest, nodePath);
 
   for (const [eventName, hookGroups] of Object.entries(hookConfig)) {
     const currentGroups = Array.isArray(settings.hooks[eventName])
@@ -150,7 +154,7 @@ export function mergeHookSettings(existing, hookDest = resolvePaths().hookDest) 
       if (!coversCompact) {
         currentGroups.push({
           matcher: 'compact',
-          hooks: [{ type: 'command', command: `node "${hookDest}"` }]
+          hooks: [{ type: 'command', command: formatHookCommand(hookDest, nodePath) }]
         });
       }
     }

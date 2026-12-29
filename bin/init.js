@@ -17,7 +17,8 @@
  */
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, copyFileSync, statSync, realpathSync } from 'fs';
-import { join, resolve, dirname, basename } from 'path';
+import { join, resolve, dirname, basename, win32 as win32Path, posix as posixPath } from 'path';
+import { createRequire } from 'module';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
 import { execSync, spawnSync } from 'child_process';
@@ -106,22 +107,26 @@ Before writing your final response declaring a task, feature, or bug fix complet
 Never rely on the user to remind you to save milestones.
 `;
 
-const GENERAL_GUIDE = `# ScopeKeep Agent Integration Guide
+export const GENERAL_GUIDE = `# ScopeKeep Agent Integration Guide
 
 This workspace is configured with the ScopeKeep local-first memory server.
 
 ## How to Configure the MCP Server in VS Code / Cursor / Antigravity
 
-Add the following configuration to your IDE's MCP Server settings:
+Recommended: let ScopeKeep generate the config with absolute binary paths so GUI apps and Windows work reliably:
+
+\`\`\`bash
+scopekeep init --mcp=<editor>
+\`\`\`
+
+Supported editors include \`vscode\`, \`cursor\`, \`claude-code\`, \`claude-desktop\`, \`codex\`, \`windsurf\`, \`gemini-cli\`, \`antigravity\`, \`zed\`, \`continue\`, \`cline\`, and \`roo\`.
+
+If you configure your IDE's MCP Server settings manually, always use an **absolute Node binary path** plus an **absolute entrypoint path** (do not use bare \`node\` or bare \`npx\`, which fail in GUI apps with a minimal \`PATH\` or version managers like nvm/fnm/volta/asdf/mise, and do not point directly at \`.cmd\`/\`.bat\` shims on Windows where \`shell: false\` throws \`EINVAL\`):
 
 - **Server Name:** \`scopekeep\`
-- **Type:** \`command\`
-- **Command:** \`npx\`
-- **Arguments:** \`["-y", "${PINNED_PACKAGE}"]\` (pinned to the version that generated this guide)
-
-Alternatively, if you have installed the package globally (\`npm install -g ${PACKAGE_NAME}\`), you can configure:
-- **Command:** \`scopekeep\`
-- **Arguments:** \`[]\`
+- **Type:** \`stdio\`
+- **Command:** \`<absolute-path-to-node>\` (e.g. \`/usr/local/bin/node\` or \`C:/Program Files/nodejs/node.exe\`)
+- **Arguments:** \`["<absolute-path-to-scopekeep>/index.js"]\` (or \`["<absolute-path-to-npm>/bin/npx-cli.js", "-y", "${PINNED_PACKAGE}"]\` for a portable setup)
 
 ---
 
@@ -160,37 +165,95 @@ function setupRuleFile(filePath, fileName) {
 // GLOBAL CONFIG WRITERS
 // ============================================================
 
-export function resolveAbsoluteNpxPath(nodeExecPath = process.execPath) {
-  const binDir = dirname(nodeExecPath);
-  const candidates = process.platform === 'win32'
-    ? [join(binDir, 'npx.cmd'), join(binDir, 'npx.exe'), join(binDir, 'npx')]
-    : [join(binDir, 'npx')];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+export function resolveAbsoluteNpxPath(nodeExecPath = process.execPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const env = options.env || process.env;
+  const pathMod = platform === 'win32' ? win32Path : posixPath;
+  const binDir = pathMod.dirname(nodeExecPath);
+  const names = platform === 'win32'
+    ? ['npx.cmd', 'npx.exe', 'npx']
+    : ['npx'];
+  for (const name of names) {
+    const candidate = pathMod.join(binDir, name);
+    if (exists(candidate)) return candidate;
   }
-  return 'npx';
+
+  const rawPath = platform === 'win32'
+    ? (env.PATH || env.Path || '')
+    : (env.PATH || '');
+  const sep = platform === 'win32' ? ';' : ':';
+  for (const dir of String(rawPath).split(sep).map(s => s.trim()).filter(Boolean)) {
+    for (const name of names) {
+      const candidate = pathMod.join(dir, name);
+      if (pathMod.isAbsolute(candidate) && exists(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
 }
 
-export function resolveNpxCliPath(nodeExecPath = process.execPath) {
-  const binDir = dirname(nodeExecPath);
+export function resolveNpxCliPath(nodeExecPath = process.execPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const realpath = options.realpath || realpathSync;
+  const pathMod = platform === 'win32' ? win32Path : posixPath;
+  const binDir = pathMod.dirname(nodeExecPath);
   const candidates = [
-    resolve(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-    resolve(binDir, '..', 'libexec', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-    resolve(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
-    resolve(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js')
+    pathMod.resolve(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, '..', 'libexec', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js')
   ];
   for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
+    if (exists(candidate)) return candidate;
   }
-  const siblingNpx = join(binDir, 'npx');
-  if (existsSync(siblingNpx)) {
+  const siblingNpx = pathMod.join(binDir, 'npx');
+  if (exists(siblingNpx)) {
     try {
-      const target = realpathSync(siblingNpx);
-      if (/\.(c|m)?js$/i.test(target) && existsSync(target)) {
+      const target = realpath(siblingNpx);
+      if (/\.(c|m)?js$/i.test(target) && exists(target)) {
         return target;
       }
     } catch (_) {}
   }
+
+  if (!options.skipSystemLookup) {
+    try {
+      const req = options.requireFn || createRequire(import.meta.url);
+      const resolved = req.resolve('npm/bin/npx-cli.js');
+      if (resolved && exists(resolved)) return resolved;
+    } catch (_) {}
+
+    try {
+      let prefix = '';
+      if (typeof options.runNpmPrefix === 'function') {
+        prefix = String(options.runNpmPrefix() || '').trim();
+      } else {
+        const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
+        const res = spawnSync(npmBin, ['prefix', '-g'], {
+          encoding: 'utf8',
+          timeout: 3000,
+          windowsHide: true,
+          shell: platform === 'win32'
+        });
+        if (res.status === 0 && res.stdout) {
+          prefix = res.stdout.trim();
+        }
+      }
+      if (prefix) {
+        const prefixCandidates = [
+          pathMod.join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+          pathMod.join(prefix, 'node_modules', 'npm', 'bin', 'npx-cli.js')
+        ];
+        for (const candidate of prefixCandidates) {
+          if (exists(candidate)) return candidate;
+        }
+      }
+    } catch (_) {}
+  }
+
   return null;
 }
 
@@ -286,16 +349,23 @@ function detectEditors() {
   return editors;
 }
 
-export function getServerConfig(projectName, workspaceRoot, portable = false) {
+export function getServerConfig(projectName, workspaceRoot, portable = false, options = {}) {
+  const nodeExecPath = options.nodeExecPath || process.execPath;
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const warn = options.warn || console.error;
+  const localEntry = options.localEntry || resolveLocalEntryPath();
+  const resolveNpxCli = options.resolveNpxCli || ((execPath) => resolveNpxCliPath(execPath, { platform, exists }));
+  const resolveAbsNpx = options.resolveAbsNpx || ((execPath) => resolveAbsoluteNpxPath(execPath, { platform, exists }));
+
   const env = {
     SCOPEKEEP_PROJECT: projectName,
     SCOPEKEEP_WORKSPACE_ROOT: portable ? '${workspaceFolder}' : workspaceRoot,
   };
 
-  const localEntry = resolveLocalEntryPath();
   const useLocalEntry =
     process.env.SCOPEKEEP_USE_LOCAL_ENTRY === '1' ||
-    (!portable && existsSync(localEntry) && !isTransientNpxInstall(localEntry) && process.env.SCOPEKEEP_PREFER_NPX !== '1');
+    (!portable && exists(localEntry) && !isTransientNpxInstall(localEntry) && process.env.SCOPEKEEP_PREFER_NPX !== '1');
 
   // Prefer absolute process.execPath + resolved index.js when installed locally/globally
   // so GUI apps (minimal PATH), Windows direct spawn (shell: false / no .cmd EINVAL),
@@ -303,7 +373,7 @@ export function getServerConfig(projectName, workspaceRoot, portable = false) {
   if (useLocalEntry) {
     return {
       type: 'stdio',
-      command: process.execPath,
+      command: nodeExecPath,
       args: [localEntry.replace(/\\/g, '/')],
       env,
     };
@@ -311,20 +381,45 @@ export function getServerConfig(projectName, workspaceRoot, portable = false) {
 
   // For portable/npx configs, invoke process.execPath + absolute npx-cli.js so
   // neither GUI minimal PATH nor Windows shell:false .cmd spawn (CVE-2024-27980) breaks.
-  const npxCli = resolveNpxCliPath(process.execPath);
+  const npxCli = resolveNpxCli(nodeExecPath);
   if (npxCli) {
     return {
       type: 'stdio',
-      command: process.execPath,
+      command: nodeExecPath,
       args: [npxCli.replace(/\\/g, '/'), '-y', PINNED_PACKAGE],
       env,
     };
   }
 
+  const absNpx = resolveAbsNpx(nodeExecPath);
+  if (absNpx) {
+    if (platform === 'win32' && /\.(cmd|bat)$/i.test(absNpx)) {
+      const cmdExe = options.comSpec || (process.platform === 'win32' && process.env.ComSpec) || 'cmd';
+      return {
+        type: 'stdio',
+        command: cmdExe,
+        args: ['/c', absNpx, '-y', PINNED_PACKAGE],
+        env,
+      };
+    }
+    return {
+      type: 'stdio',
+      command: absNpx,
+      args: ['-y', PINNED_PACKAGE],
+      env,
+    };
+  }
+
+  // Never emit bare "npx" or a ".cmd"/".bat" command (#100). Warn clearly and
+  // fall back to absolute node + localEntry (doctor will flag transient/missing paths).
+  warn(
+    `[ScopeKeep] Warning: Could not resolve an absolute npx or npx-cli.js launcher next to ${nodeExecPath}. ` +
+    `Falling back to ${nodeExecPath} ${localEntry.replace(/\\/g, '/')}; run \`scopekeep doctor\` to verify.`
+  );
   return {
     type: 'stdio',
-    command: resolveAbsoluteNpxPath(),
-    args: ['-y', PINNED_PACKAGE],
+    command: nodeExecPath,
+    args: [localEntry.replace(/\\/g, '/')],
     env,
   };
 }
@@ -591,18 +686,42 @@ export function resolveHooksDir(cwd) {
   return join(cwd, '.git', 'hooks');
 }
 
-export function installPostCommitHook(cwd) {
+export function installPostCommitHook(cwd, options = {}) {
   const hooksDir = resolveHooksDir(cwd);
   mkdirSync(hooksDir, { recursive: true });
   const postCommitPath = join(hooksDir, 'post-commit');
-  const localEntry = resolveLocalEntryPath();
-  const npxCli = resolveNpxCliPath(process.execPath);
+  const nodeExecPath = options.nodeExecPath || process.execPath;
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const warn = options.warn || console.error;
+  const localEntry = options.localEntry || resolveLocalEntryPath();
+  const resolveNpxCli = options.resolveNpxCli || ((execPath) => resolveNpxCliPath(execPath, { platform, exists }));
+  const resolveAbsNpx = options.resolveAbsNpx || ((execPath) => resolveAbsoluteNpxPath(execPath, { platform, exists }));
+  const npxCli = resolveNpxCli(nodeExecPath);
   const shQuote = value => `'${String(value).replace(/'/g, "'\\''")}'`;
-  const ingestCmd = existsSync(localEntry) && !isTransientNpxInstall(localEntry)
-    ? `${shQuote(process.execPath)} ${shQuote(localEntry)} ingest "$PWD" 5`
-    : npxCli
-      ? `${shQuote(process.execPath)} ${shQuote(npxCli)} -y ${PINNED_PACKAGE} ingest "$PWD" 5`
-      : `${shQuote(resolveAbsoluteNpxPath())} -y ${PINNED_PACKAGE} ingest "$PWD" 5`;
+
+  let ingestCmd;
+  if (exists(localEntry) && !isTransientNpxInstall(localEntry)) {
+    ingestCmd = `${shQuote(nodeExecPath)} ${shQuote(localEntry)} ingest "$PWD" 5`;
+  } else if (npxCli) {
+    ingestCmd = `${shQuote(nodeExecPath)} ${shQuote(npxCli)} -y ${PINNED_PACKAGE} ingest "$PWD" 5`;
+  } else {
+    const absNpx = resolveAbsNpx(nodeExecPath);
+    if (absNpx) {
+      if (platform === 'win32' && /\.(cmd|bat)$/i.test(absNpx)) {
+        const cmdExe = options.comSpec || (process.platform === 'win32' && process.env.ComSpec) || 'cmd';
+        ingestCmd = `${shQuote(cmdExe)} /c ${shQuote(absNpx)} -y ${PINNED_PACKAGE} ingest "$PWD" 5`;
+      } else {
+        ingestCmd = `${shQuote(absNpx)} -y ${PINNED_PACKAGE} ingest "$PWD" 5`;
+      }
+    } else {
+      warn(
+        `[ScopeKeep] Warning: Could not resolve an absolute npx or npx-cli.js launcher for post-commit hook. ` +
+        `Falling back to ${nodeExecPath} ${localEntry}; run \`scopekeep doctor\` to verify.`
+      );
+      ingestCmd = `${shQuote(nodeExecPath)} ${shQuote(localEntry)} ingest "$PWD" 5`;
+    }
+  }
   const block = `
 ${HOOK_MARKER}
 # Ingests recent commits into ScopeKeep memory on every commit.

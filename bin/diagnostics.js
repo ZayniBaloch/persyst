@@ -250,19 +250,28 @@ export function detectWsl2(procVersionPath = process.env.SCOPEKEEP_PROC_VERSION_
   }
 }
 
-export function findLaunchConfigIssues(configuredEntries) {
+export function findLaunchConfigIssues(configuredEntries, options = {}) {
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
   const issues = [];
   for (const [editorName, entry, opts = {}] of configuredEntries) {
     const cmd = String(entry?.command || '').trim();
+    const args = Array.isArray(entry?.args) ? entry.args.map(a => String(a)) : [];
     const isGlobal = Boolean(opts.globalConfig);
-    const isGui = Boolean(opts.guiClient);
 
     if (/^(npx|node)(\.cmd|\.exe)?$/i.test(cmd)) {
-      if (process.platform === 'win32' || isGui) {
-        issues.push(`${editorName} uses bare "${cmd}" (fails in GUI apps with minimal PATH or Windows shell:false); re-run \`scopekeep init\``);
-      }
-    } else if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)) {
+      issues.push(`${editorName} uses bare "${cmd}" (fails in GUI apps with minimal PATH or Windows shell:false); re-run \`scopekeep init\``);
+    } else if ((platform === 'win32' || /^[A-Za-z]:\\/.test(cmd)) && /\.(cmd|bat)$/i.test(cmd)) {
       issues.push(`${editorName} points at "${cmd}" (direct spawn with shell:false throws EINVAL on Windows); re-run \`scopekeep init\``);
+    } else if (isAbsolute(cmd) && !exists(cmd)) {
+      issues.push(`${editorName} command path does not exist ("${cmd}"); re-run \`scopekeep init\``);
+    }
+
+    const firstArg = args[0] || '';
+    if (/[\\/]_npx[\\/]/i.test(firstArg)) {
+      issues.push(`${editorName} points at transient npx cache path "${firstArg}" (no persistent launcher resolved); install @zainbaluch/scopekeep globally or re-run \`scopekeep init\``);
+    } else if (/\.(c|m)?js$/i.test(firstArg) && isAbsolute(firstArg) && !exists(firstArg)) {
+      issues.push(`${editorName} entrypoint does not exist ("${firstArg}"); re-run \`scopekeep init\``);
     }
 
     const wsRoot = entry?.env?.SCOPEKEEP_WORKSPACE_ROOT;

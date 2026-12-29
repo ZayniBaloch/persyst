@@ -310,6 +310,13 @@ jobs:
           PKG_VERSION="${{ steps.pkg.outputs.version }}"
           if [[ "$PKG_VERSION" == *-* ]]; then
             npm publish --provenance --access public --tag alpha
+            # While no stable release exists (latest is unset or still a prerelease),
+            # keep `latest` synced with `alpha` so unpinned installs do not stick on
+            # an older alpha (#74). Once a stable 3.x ships, `latest` stays stable.
+            CURRENT_LATEST=$(npm view @zainbaluch/scopekeep dist-tags.latest 2>/dev/null || true)
+            if [[ -z "$CURRENT_LATEST" || "$CURRENT_LATEST" == *-* ]]; then
+              npm dist-tag add "@zainbaluch/scopekeep@$PKG_VERSION" latest
+            fi
           else
             npm publish --provenance --access public
           fi
@@ -333,6 +340,12 @@ jobs:
           test "$PUBLISHED" = "$PKG_VERSION"
           npm dist-tag ls @zainbaluch/scopekeep
           test "$(npm view @zainbaluch/scopekeep "dist-tags.$EXPECTED_TAG")" = "$PKG_VERSION"
+          if [[ "$PKG_VERSION" == *-* ]]; then
+            LATEST_TAG=$(npm view @zainbaluch/scopekeep dist-tags.latest 2>/dev/null || true)
+            if [[ "$LATEST_TAG" == *-* ]]; then
+              test "$LATEST_TAG" = "$PKG_VERSION"
+            fi
+          fi
           SMOKE_DIR=$(mktemp -d)
           (cd "$SMOKE_DIR" && npx -y "@zainbaluch/scopekeep@$PKG_VERSION" --help && npx -y "@zainbaluch/scopekeep@$PKG_VERSION" --version)
           rm -rf "$SMOKE_DIR"

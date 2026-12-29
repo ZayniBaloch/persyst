@@ -776,6 +776,14 @@ export async function startServer() {
   // Fail fast before connecting stdio if the native SQLite addon cannot load
   // under this Node.js ABI, so we never advertise tools that crash on every call (#82).
   verifyDatabaseStartup();
+  // #93: vec0->blob migration discards embeddings; backfill missing vectors before advertising tools
+  try {
+    const { getMemoriesMissingVectors, insertVector } = await import('./database.js');
+    const { generateEmbedding } = await import('./embeddings.js');
+    const missing = getMemoriesMissingVectors();
+    for (const m of missing) insertVector(m.id, await generateEmbedding(m.content));
+    if (missing.length) logInfo(`[scopekeep] Backfilled ${missing.length} missing vector embeddings after migration.`);
+  } catch (e) { console.error(`[scopekeep] Vector backfill error: ${e.message}`); }
 
   // --- Create MCP server ---
   const server = new McpServer(

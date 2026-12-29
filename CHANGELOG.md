@@ -5,8 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Hook npx child no longer passes `--profile` to published alpha.3 (#70)**:
+  - The npx launch path now runs `npx -y <packageSpec>` with no `--profile` flag. Setup's pin and the `@alpha` fallback both resolve to published `@zainbaluch/scopekeep@3.0.0-alpha.3`, which rejects `--profile` with `Unknown command: --profile` and exits 2.
+  - The hook still forces `SCOPEKEEP_TOOL_PROFILE=full` plus the legacy aliases, which published alpha.3 honors (23 tools). The local entry path continues to pass `--profile full`.
 - **Hook child MCP profile isolation (#52)**:
-  - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
+  - `hooks/persyst-hook.js` forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases) on its internal MCP child, so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook. The local entry also passes `--profile full`.
   - The interactive MCP server default remains `core` (8 tools).
 - **CLI/SQLite startup hardening**:
   - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.

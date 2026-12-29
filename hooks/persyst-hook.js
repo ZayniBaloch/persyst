@@ -346,9 +346,13 @@ export function buildHookChildLaunch(cwd, {
   const command = hasLocalEntry
     ? process.execPath
     : (process.platform === 'win32' ? 'npx.cmd' : 'npx');
+  // Local entry is this checkout/install, which understands --profile.
+  // The npx branch resolves the setup pin / @alpha tag, currently published
+  // 3.0.0-alpha.3, which treats --profile as an unknown command and exits 2.
+  // Env vars above are understood by both current source and published alpha.3.
   const args = hasLocalEntry
     ? [persystPath, '--profile', 'full']
-    : ['-y', packageSpec, '--profile', 'full'];
+    : ['-y', packageSpec];
 
   return { command, args, env: childEnv, hasLocalEntry, persystPath, packageSpec };
 }

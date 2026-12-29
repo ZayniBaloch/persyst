@@ -5,6 +5,9 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Cross-platform CI**:
+  - GitHub Actions now tests Ubuntu, macOS, and Windows across Node 20.19.0, 20, 22, 24, and 26, plus npm 9/10, Docker Alpine/Debian, and a restricted-HOME job.
+  - Added `npm run lint` and a packed-tarball `npx` smoke test covering init, MCP profiles, memory add/search/export, sealed vs shared mode, and the compact hook.
 - **Hook child MCP profile isolation (#52)**:
   - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
   - The interactive MCP server default remains `core` (8 tools).

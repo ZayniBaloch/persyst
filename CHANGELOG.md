@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **`scopekeep doctor` preflight (#57)**:
+  - Doctor now checks Node/npm against `engines`, git, data-dir write access, native SQLite, optional sqlite-vec, detected editors and config validity, git/Claude hooks, and MCP stdio startup.
+  - Failures print a pass/fail table with exact fix instructions and exit non-zero. `--json` emits the same report as JSON.
+  - `init` runs the same checks after a non-dry-run setup.
 - **Hook child MCP profile isolation (#52)**:
   - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
   - The interactive MCP server default remains `core` (8 tools).

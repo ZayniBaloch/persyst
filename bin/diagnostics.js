@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 
-import { accessSync, constants, existsSync, readFileSync } from 'fs';
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { join, resolve } from 'path';
+import { isAbsolute, join, resolve } from 'path';
+import { spawn, spawnSync } from 'child_process';
 import db, {
   ACTIVE_DATABASE_PATH,
   DATABASE_ENCRYPTION_STATUS,
@@ -14,7 +15,9 @@ import db, {
 import { computeWorkspaceSavings } from '../src/metrics.js';
 import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
+import { getScopeKeepDir } from '../src/paths.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
+import { getClaudeDesktopConfigPath } from './init.js';
 import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
@@ -35,9 +38,225 @@ function isPinnedSemverSpec(spec, packageName) {
   return /^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(versionPart);
 }
 
+function parseEnginesNode(range = ROOT_PACKAGE.engines?.node || '>=20.19.0') {
+  const match = String(range).match(/>=\s*(\d+)\.(\d+)\.(\d+)/);
+  if (!match) return { major: 20, minor: 19, patch: 0, raw: range };
+  return { major: Number(match[1]), minor: Number(match[2]), patch: Number(match[3]), raw: range };
+}
+
 function nodeVersionSupported() {
-  const [major, minor] = process.versions.node.split('.').map(Number);
-  return major > 20 || (major === 20 && minor >= 19);
+  const required = parseEnginesNode();
+  const [major, minor, patch] = process.versions.node.split('.').map(Number);
+  if (major !== required.major) return major > required.major;
+  if (minor !== required.minor) return minor > required.minor;
+  return patch >= required.patch;
+}
+
+function commandVersion(command, args = ['--version']) {
+  const result = spawnSync(command, args, {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+    shell: process.platform === 'win32'
+  });
+  if (result.status !== 0) {
+    return { ok: false, detail: (result.stderr || result.stdout || `${command} not found`).trim() };
+  }
+  return { ok: true, detail: String(result.stdout || result.stderr || '').trim().split(/\r?\n/)[0] };
+}
+
+function inspectJsonMcpConfig(configPath, containerKey, label) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    const server = config?.[containerKey]?.scopekeep;
+    if (!server) return { configured: false, valid: false, path: configPath, reason: `${label} scopekeep server missing` };
+    return { configured: true, valid: true, path: configPath, command: server.command, args: server.args || [] };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+  }
+}
+
+function probeDataDirWritable(dirPath) {
+  const probe = join(dirPath, `.scopekeep-write-probe-${process.pid}`);
+  try {
+    mkdirSync(dirPath, { recursive: true });
+    writeFileSync(probe, 'ok\n', 'utf8');
+    accessSync(probe, constants.R_OK | constants.W_OK);
+    return { ok: true, detail: dirPath };
+  } catch (err) {
+    return { ok: false, detail: `${dirPath}: ${err.message}` };
+  } finally {
+    try { unlinkSync(probe); } catch (_) {}
+  }
+}
+
+function probeOptionalSqliteVec() {
+  try {
+    createRequire(import.meta.url).resolve('sqlite-vec');
+    return { ok: true, detail: 'sqlite-vec package resolved' };
+  } catch (err) {
+    return { ok: false, detail: `sqlite-vec unavailable (${err.message}); JS vector fallback will be used` };
+  }
+}
+
+function resolvePostCommitHookPath(workspaceRoot) {
+  try {
+    const configured = spawnSync('git', ['config', '--get', 'core.hooksPath'], {
+      cwd: workspaceRoot,
+      encoding: 'utf8',
+      timeout: 5000,
+      windowsHide: true
+    });
+    const hooksPath = String(configured.stdout || '').trim();
+    if (configured.status === 0 && hooksPath) {
+      const resolved = isAbsolute(hooksPath) ? hooksPath : resolve(workspaceRoot, hooksPath);
+      if (!existsSync(resolved) || statSync(resolved).isDirectory()) {
+        return join(resolved, 'post-commit');
+      }
+    }
+  } catch (_) {}
+  if (existsSync(join(workspaceRoot, '.husky'))) return join(workspaceRoot, '.husky', 'post-commit');
+  return join(workspaceRoot, '.git', 'hooks', 'post-commit');
+}
+
+function inspectContinueConfig(configPath) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    const servers = Array.isArray(config?.mcpServers) ? config.mcpServers : [];
+    const server = servers.find(entry => entry?.name === 'scopekeep');
+    if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
+    return { configured: true, valid: true, path: configPath };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+  }
+}
+
+function inspectAiderConfig(configPath) {
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const content = readFileSync(configPath, 'utf8');
+    if (!content.includes('name: scopekeep')) {
+      return { configured: false, valid: false, path: configPath, reason: 'scopekeep MCP entry missing' };
+    }
+    return { configured: true, valid: true, path: configPath };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: error.message };
+  }
+}
+
+function checkEditorConfig(check, label, inspection, initFlag) {
+  if (!inspection.configured) {
+    check(
+      label,
+      false,
+      `${inspection.path}: ${inspection.reason || 'not found'}`,
+      'warning',
+      `Run \`scopekeep init --mcp=${initFlag}\` if you use this editor.`
+    );
+    return;
+  }
+  check(
+    label,
+    inspection.valid,
+    inspection.valid ? inspection.path : `${inspection.path}: ${inspection.reason}`,
+    inspection.valid ? 'error' : 'error',
+    `Re-run \`scopekeep init --mcp=${initFlag}\` after fixing or removing the broken config.`
+  );
+}
+
+function probeMcpStartup({ timeoutMs = 12000 } = {}) {
+  return new Promise((resolveProbe) => {
+    const indexPath = resolve(import.meta.dirname, '..', 'index.js');
+    const child = spawn(process.execPath, [indexPath], {
+      cwd: WORKSPACE_ROOT,
+      env: {
+        ...process.env,
+        SCOPEKEEP_WORKSPACE_ROOT: WORKSPACE_ROOT,
+        SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: process.env.SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS || '1'
+      },
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let buf = '';
+    let stderr = '';
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      try { child.stdin.end(); } catch (_) {}
+      try { child.kill('SIGTERM'); } catch (_) {}
+      setTimeout(() => { try { child.kill('SIGKILL'); } catch (_) {} }, 500).unref?.();
+      resolveProbe(result);
+    };
+    const timer = setTimeout(() => finish({ ok: false, detail: `MCP server startup timed out after ${timeoutMs}ms. stderr: ${stderr.slice(-400)}` }), timeoutMs);
+    child.stderr.on('data', (chunk) => { stderr += chunk.toString('utf8'); });
+    child.stdout.on('data', (chunk) => {
+      buf += chunk.toString('utf8');
+      let idx;
+      while ((idx = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, idx).trim();
+        buf = buf.slice(idx + 1);
+        if (!line) continue;
+        try {
+          const msg = JSON.parse(line);
+          if (msg.id === 1 && msg.error) {
+            clearTimeout(timer);
+            finish({ ok: false, detail: `initialize failed: ${msg.error.message || JSON.stringify(msg.error)}` });
+            return;
+          }
+          if (msg.id === 1 && msg.result) {
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }) + '\n');
+          }
+          if (msg.id === 2) {
+            clearTimeout(timer);
+            const tools = msg.result?.tools;
+            if (Array.isArray(tools) && tools.length > 0) {
+              finish({ ok: true, detail: `stdio initialize + tools/list returned ${tools.length} tool(s)` });
+            } else {
+              finish({ ok: false, detail: `tools/list returned no tools: ${line}` });
+            }
+          }
+        } catch (_) {}
+      }
+    });
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      finish({ ok: false, detail: err.message });
+    });
+    child.on('exit', (code) => {
+      if (!settled) {
+        clearTimeout(timer);
+        finish({ ok: false, detail: `MCP server exited ${code} before tools/list. stderr: ${stderr.slice(-400)}` });
+      }
+    });
+    child.stdin.write(JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'scopekeep-doctor', version: ROOT_PACKAGE.version } }
+    }) + '\n');
+  });
+}
+
+function detectEditors(homeDir = homedir()) {
+  const found = [];
+  if (existsSync(join(homeDir, '.cursor')) || existsSync(join(homeDir, 'AppData', 'Roaming', 'Cursor'))) found.push('cursor');
+  if (existsSync(join(homeDir, '.claude'))) found.push('claude-code');
+  if (existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
+  if (existsSync(join(homeDir, '.gemini'))) found.push('gemini');
+  if (existsSync(join(homeDir, '.aider.conf.yml'))) found.push('aider');
+  const vscode = commandVersion(process.platform === 'win32' ? 'code.cmd' : 'code');
+  if (vscode.ok) found.push('vscode');
+  return found;
 }
 
 export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
@@ -107,7 +326,7 @@ export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
     }
     return { ...base, valid: false, reason: `unrecognized server command "${command}"; re-run \`scopekeep init --mcp=vscode\`` };
   } catch (error) {
-    return { configured: false, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+    return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
 }
 
@@ -272,20 +491,54 @@ export function runStatus() {
   }
 }
 
-export function runDoctor() {
+export async function collectDoctorReport() {
   let failures = 0;
   let warnings = 0;
   const report = [];
 
-  const check = (label, passed, detail, severity = 'error') => {
+  const check = (label, passed, detail, severity = 'error', fix = '') => {
     const state = passed ? 'PASS' : severity === 'warning' ? 'WARN' : 'FAIL';
-    report.push({ label, state, detail });
+    report.push({ label, state, detail, fix: passed ? '' : fix });
     if (!passed && severity === 'warning') warnings += 1;
     if (!passed && severity !== 'warning') failures += 1;
   };
 
   try {
-    check('Node.js', nodeVersionSupported(), `v${process.versions.node}; requires >=20.19`);
+    const engines = parseEnginesNode();
+    check(
+      'Node.js',
+      nodeVersionSupported(),
+      `v${process.versions.node}; requires ${engines.raw}`,
+      'error',
+      `Install Node.js ${engines.raw} from https://nodejs.org and re-run doctor.`
+    );
+
+    const npmProbe = commandVersion(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['-v']);
+    check(
+      'npm',
+      npmProbe.ok,
+      npmProbe.ok ? `npm ${npmProbe.detail}` : npmProbe.detail,
+      'error',
+      'Install npm with Node.js, ensure `npm` is on PATH, then re-run doctor.'
+    );
+
+    const gitProbe = commandVersion('git');
+    check(
+      'git',
+      gitProbe.ok,
+      gitProbe.ok ? gitProbe.detail : gitProbe.detail,
+      'error',
+      'Install Git from https://git-scm.com and ensure `git` is on PATH.'
+    );
+
+    const dataProbe = probeDataDirWritable(getScopeKeepDir());
+    check(
+      'Data dir write',
+      dataProbe.ok,
+      dataProbe.detail,
+      'error',
+      'Fix permissions on the ScopeKeep data directory (default ~/.scopekeep) or set SCOPEKEEP_DIR to a writable path.'
+    );
 
     const nativeProbe = probeNativeSqliteAddon();
     const nodeSqliteProbe = probeNodeSqlite();
@@ -298,9 +551,19 @@ export function runDoctor() {
         nativeProbe.abiMismatch
           ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Use Node.js 20/22/24 LTS or rebuild better-sqlite3-multiple-ciphers.`
           : `native addon failed to load (${nativeProbe.error?.message || nativeProbe.error})`,
-        nodeSqliteProbe.ok ? 'warning' : 'error'
+        nodeSqliteProbe.ok ? 'warning' : 'error',
+        'Use Node.js 20/22/24 LTS or run `npm rebuild better-sqlite3-multiple-ciphers`.'
       );
     }
+
+    const vecProbe = probeOptionalSqliteVec();
+    check(
+      'sqlite-vec',
+      vecProbe.ok,
+      vecProbe.detail,
+      'warning',
+      'Reinstall dependencies with `npm install` so the optional sqlite-vec package is present. Search still works with the JS fallback.'
+    );
 
     const modeInfo = resolveWorkspaceMode();
     let globalInfo = { disabled_by_db_override: false, path: null, active: 0 };
@@ -321,7 +584,13 @@ export function runDoctor() {
 
     let writable = true;
     try { accessSync(WORKSPACE_ROOT, constants.R_OK | constants.W_OK); } catch (_) { writable = false; }
-    check('Workspace access', writable, WORKSPACE_ROOT);
+    check(
+      'Workspace access',
+      writable,
+      WORKSPACE_ROOT,
+      'error',
+      'Grant read/write access to the workspace directory, or set SCOPEKEEP_WORKSPACE_ROOT to a writable path.'
+    );
 
     try {
       const integrity = db.pragma('quick_check', { simple: true });
@@ -341,6 +610,14 @@ export function runDoctor() {
       check('Database encryption', false, 'database could not be opened', 'warning');
     }
 
+    const detected = detectEditors();
+    check(
+      'Editors detected',
+      true,
+      detected.length ? detected.join(', ') : 'none detected (run init --mcp=<editor> to configure one)',
+      'warning'
+    );
+
     const vscode = inspectVSCodeConfig();
     // Missing config is a warning (other editors may be in use); a present
     // but broken config is a blocking failure.
@@ -350,8 +627,16 @@ export function runDoctor() {
       vscode.configured && vscode.valid
         ? vscode.path
         : `${vscode.path}: ${vscode.reason}`,
-      vscode.configured ? 'error' : 'warning'
+      vscode.configured ? 'error' : 'warning',
+      'Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken .vscode/mcp.json.'
     );
+
+    checkEditorConfig(check, 'Cursor MCP', inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor'), 'cursor');
+    checkEditorConfig(check, 'Claude Code MCP', inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code'), 'claude-code');
+    checkEditorConfig(check, 'Claude Desktop', inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop'), 'claude-desktop');
+    checkEditorConfig(check, 'Continue MCP', inspectContinueConfig(join(homedir(), '.continue', 'config.json')), 'continue');
+    checkEditorConfig(check, 'Gemini MCP', inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini'), 'gemini');
+    checkEditorConfig(check, 'Aider MCP', inspectAiderConfig(join(homedir(), '.aider.conf.yml')), 'aider');
     if (vscode.configured) {
       check(
         'Portable boundary',
@@ -368,7 +653,32 @@ export function runDoctor() {
       claudeHooks.compaction_ready
         ? `${claudeHooks.path} (${claudeHooks.reason})`
         : `${claudeHooks.path}: ${claudeHooks.reason}`,
-      'warning'
+      'warning',
+      'Run `scopekeep setup` to register the Claude Code SessionStart hook.'
+    );
+
+    const hookPath = resolvePostCommitHookPath(WORKSPACE_ROOT);
+    const inGitRepo = existsSync(join(WORKSPACE_ROOT, '.git')) || existsSync(join(WORKSPACE_ROOT, '.husky'));
+    const hookInstalled = existsSync(hookPath) && readFileSync(hookPath, 'utf8').includes('ScopeKeep Git Commit Ingestion Hook');
+    check(
+      'Git post-commit hook',
+      hookInstalled || !inGitRepo,
+      hookInstalled
+        ? hookPath
+        : inGitRepo
+          ? `${hookPath}: ScopeKeep hook not installed`
+          : 'not a git repository',
+      'warning',
+      'Re-run `scopekeep init` without --no-hook inside the git repository.'
+    );
+
+    const mcp = await probeMcpStartup();
+    check(
+      'MCP server startup',
+      mcp.ok,
+      mcp.detail,
+      'error',
+      'Run `scopekeep --help` and `node index.js` from the package, then fix Node/native SQLite errors shown on stderr.'
     );
 
     const captureEnabled = isEnvEnabled('SCOPEKEEP_CAPTURE_ENABLED');
@@ -379,25 +689,60 @@ export function runDoctor() {
       'warning'
     );
 
-    console.log('');
-    console.log('ScopeKeep doctor');
-    for (const item of report) {
-      console.log(`${item.state.padEnd(4)}  ${item.label.padEnd(20)} ${item.detail}`);
-    }
-    console.log('');
-    console.log(failures === 0
-      ? `Ready${warnings ? ` with ${warnings} warning(s)` : ''}.`
-      : `${failures} blocking check(s) failed.`);
-    console.log('');
-
-    if (failures > 0) process.exitCode = 1;
     return { failures, warnings, report };
   } catch (err) {
-    console.error(formatCliDatabaseError(err));
-    process.exitCode = 1;
-    return { failures: 1, warnings: 0, report: [] };
+    report.push({
+      label: 'Doctor',
+      state: 'FAIL',
+      detail: formatCliDatabaseError(err),
+      fix: 'Re-run with SCOPEKEEP_DEBUG=1 for details, then fix the reported database or environment error.'
+    });
+    return { failures: failures + 1, warnings, report };
   } finally {
     if (isDatabaseOpen()) closeDatabase();
     else closeDatabase();
   }
+}
+
+export async function runDoctor(argv = process.argv.slice(3)) {
+  if (argv.includes('--help') || argv.includes('-h')) {
+    console.log('Usage: scopekeep doctor [--json]');
+    console.log('');
+    console.log('  Check Node/npm/git, data-dir access, native SQLite, editor configs,');
+    console.log('  hooks, and MCP server startup. Exit 1 if any blocking check fails.');
+    console.log('');
+    console.log('  --json    Print the report as JSON');
+    console.log('');
+    console.log('Examples:');
+    console.log('  scopekeep doctor');
+    console.log('  scopekeep doctor --json');
+    return { failures: 0, warnings: 0, report: [] };
+  }
+
+  const json = argv.includes('--json');
+  const result = await collectDoctorReport();
+  if (json) {
+    console.log(JSON.stringify({
+      ok: result.failures === 0,
+      failures: result.failures,
+      warnings: result.warnings,
+      checks: result.report
+    }, null, 2));
+  } else {
+    console.log('');
+    console.log('ScopeKeep doctor');
+    console.log(`${'STATE'.padEnd(4)}  ${'CHECK'.padEnd(20)} DETAIL`);
+    for (const item of result.report) {
+      console.log(`${item.state.padEnd(4)}  ${item.label.padEnd(20)} ${item.detail}`);
+      if (item.fix) console.log(`      fix: ${item.fix}`);
+    }
+    console.log('');
+    console.log(result.failures === 0
+      ? `Ready${result.warnings ? ` with ${result.warnings} warning(s)` : ''}.`
+      : `${result.failures} blocking check(s) failed.`);
+    console.log('');
+  }
+
+  if (result.failures > 0) process.exitCode = 1;
+  return result;
 }

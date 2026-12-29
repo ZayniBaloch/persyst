@@ -685,8 +685,18 @@ async function runSetup(options) {
     console.log('  Next steps:');
     console.log('    1. In VS Code, run "MCP: List Servers" and start ScopeKeep.');
     console.log('    2. Review the configuration and approve the first-run trust prompt.');
+    console.log('    3. Run `scopekeep doctor` if any editor cannot see the server.');
   }
   console.log('');
+
+  if (!options.dryRun) {
+    const { runDoctor } = await import('./diagnostics.js');
+    const doctor = await runDoctor([]);
+    if (doctor.failures > 0) {
+      failures += doctor.failures;
+      process.exitCode = 1;
+    }
+  }
   return { failures };
 }
 

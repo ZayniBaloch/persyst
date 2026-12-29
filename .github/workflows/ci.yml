@@ -23,7 +23,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # PR runs share a per-branch group and cancel superseded runs. Dispatch/tag
+  # publishes use a unique run_id group so a later master push can never cancel them.
+  group: ci-${{ github.workflow }}-${{ (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')) && github.run_id || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -92,6 +94,7 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 3
       # Pull requests run the minimum supported (20.19.0) and current LTS (24)
       # on Apple Silicon (macos-15) to avoid starving free-tier macOS runner slots.
       # Pushes to master, v* tags, and workflow_dispatch run the full macOS

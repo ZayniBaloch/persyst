@@ -5,6 +5,11 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **First-run UX polish (#77)**:
+  - `scopekeep doctor` now marks undetected editors and undetected Claude Code hooks as `INFO` (`not detected (skipped)`) instead of counting them as warnings, and uses `not configured` wording (never `broken`) for missing editor configs.
+  - `scopekeep init` and `doctor` now share `resolveHooksDir` (including `git rev-parse --git-path hooks`), and `init` verifies the written post-commit hook exists on disk before reporting `[OK]`.
+  - `hooks/persyst-hook.js` now falls back from HTTP to stdio silently on `stderr` unless `SCOPEKEEP_DEBUG=1` (or `PERSYST_DEBUG=1`) is set.
+  - `scopekeep init` now prints `.agents/AGENTS.md` instead of bare `AGENTS.md`.
 - **Blocking macOS CI & concurrency (#78)**:
   - Added PR-only `concurrency` (`cancel-in-progress` for `pull_request`, never cancelling `master`/`v*` tags/`workflow_dispatch`), pinned Apple Silicon (`macos-15`) with a 2-version PR matrix (`20.19.0`, `24`) and full 5-version + Intel (`macos-15-intel`, replacing retired `macos-13`) matrix on `master`/tags, made `test-macos` blocking, added `timeout-minutes` to every job, and gated `publish` on the full matrix (`test`, `test-macos`, `npm-compat`, `docker`, `restricted-env`).
   - Packed-tarball smoke (`test/e2e_pack_smoke.js`) now explicitly verifies `doctor --json` and exact tool counts (`8` core, `23` full).

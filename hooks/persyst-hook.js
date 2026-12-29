@@ -391,7 +391,9 @@ async function callTool(client, toolName, args) {
       }
     } catch (err) {
       isHttpAvailable = false;
-      process.stderr.write(`[scopekeep-hook] HTTP Gateway call failed (${err.message}). Falling back to stdio client.\n`);
+      if (process.env.SCOPEKEEP_DEBUG === '1' || process.env.PERSYST_DEBUG === '1') {
+        process.stderr.write(`[scopekeep-hook] HTTP Gateway call failed (${err.message}). Falling back to stdio client.\n`);
+      }
     }
   }
 

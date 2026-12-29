@@ -2,7 +2,7 @@
 
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'fs';
 import { homedir } from 'os';
-import { isAbsolute, join, resolve } from 'path';
+import { dirname, isAbsolute, join, resolve } from 'path';
 import { spawn, spawnSync } from 'child_process';
 import db, {
   ACTIVE_DATABASE_PATH,
@@ -17,7 +17,7 @@ import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
 import { getScopeKeepDir } from '../src/paths.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
-import { getClaudeDesktopConfigPath } from './init.js';
+import { getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
 import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
@@ -103,23 +103,7 @@ function probeOptionalSqliteVec() {
 }
 
 function resolvePostCommitHookPath(workspaceRoot) {
-  try {
-    const configured = spawnSync('git', ['config', '--get', 'core.hooksPath'], {
-      cwd: workspaceRoot,
-      encoding: 'utf8',
-      timeout: 5000,
-      windowsHide: true
-    });
-    const hooksPath = String(configured.stdout || '').trim();
-    if (configured.status === 0 && hooksPath) {
-      const resolved = isAbsolute(hooksPath) ? hooksPath : resolve(workspaceRoot, hooksPath);
-      if (!existsSync(resolved) || statSync(resolved).isDirectory()) {
-        return join(resolved, 'post-commit');
-      }
-    }
-  } catch (_) {}
-  if (existsSync(join(workspaceRoot, '.husky'))) return join(workspaceRoot, '.husky', 'post-commit');
-  return join(workspaceRoot, '.git', 'hooks', 'post-commit');
+  return join(resolveHooksDir(workspaceRoot), 'post-commit');
 }
 
 function inspectContinueConfig(configPath) {
@@ -152,14 +136,19 @@ function inspectAiderConfig(configPath) {
   }
 }
 
-function checkEditorConfig(check, label, inspection, initFlag) {
+function checkEditorConfig(check, label, inspection, initFlag, isDetected = false) {
   if (!inspection.configured) {
+    if (!isDetected) {
+      check(label, false, 'not detected (skipped)', 'info');
+      return;
+    }
+    const reason = inspection.reason === 'not found' ? 'not configured' : (inspection.reason || 'not configured');
     check(
       label,
       false,
-      `${inspection.path}: ${inspection.reason || 'not found'}`,
+      `${inspection.path}: ${reason}`,
       'warning',
-      `Run \`scopekeep init --mcp=${initFlag}\` if you use this editor.`
+      `Run \`scopekeep init --mcp=${initFlag}\` to configure this editor.`
     );
     return;
   }
@@ -167,7 +156,7 @@ function checkEditorConfig(check, label, inspection, initFlag) {
     label,
     inspection.valid,
     inspection.valid ? inspection.path : `${inspection.path}: ${inspection.reason}`,
-    inspection.valid ? 'error' : 'error',
+    'error',
     `Re-run \`scopekeep init --mcp=${initFlag}\` after fixing or removing the broken config.`
   );
 }
@@ -251,7 +240,8 @@ function detectEditors(homeDir = homedir()) {
   const found = [];
   if (existsSync(join(homeDir, '.cursor')) || existsSync(join(homeDir, 'AppData', 'Roaming', 'Cursor'))) found.push('cursor');
   if (existsSync(join(homeDir, '.claude'))) found.push('claude-code');
-  if (existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
+  if (existsSync(dirname(getClaudeDesktopConfigPath()))) found.push('claude-desktop');
+  if (existsSync(join(homeDir, '.continue')) || existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
   if (existsSync(join(homeDir, '.gemini'))) found.push('gemini');
   if (existsSync(join(homeDir, '.aider.conf.yml'))) found.push('aider');
   const vscode = commandVersion(process.platform === 'win32' ? 'code.cmd' : 'code');
@@ -497,10 +487,16 @@ export async function collectDoctorReport() {
   const report = [];
 
   const check = (label, passed, detail, severity = 'error', fix = '') => {
-    const state = passed ? 'PASS' : severity === 'warning' ? 'WARN' : 'FAIL';
-    report.push({ label, state, detail, fix: passed ? '' : fix });
+    const state = passed
+      ? 'PASS'
+      : severity === 'info'
+        ? 'INFO'
+        : severity === 'warning'
+          ? 'WARN'
+          : 'FAIL';
+    report.push({ label, state, detail, fix: (passed || severity === 'info') ? '' : fix });
     if (!passed && severity === 'warning') warnings += 1;
-    if (!passed && severity !== 'warning') failures += 1;
+    if (!passed && severity !== 'warning' && severity !== 'info') failures += 1;
   };
 
   try {
@@ -611,32 +607,44 @@ export async function collectDoctorReport() {
     }
 
     const detected = detectEditors();
+    const detectedSet = new Set(detected);
     check(
       'Editors detected',
       true,
       detected.length ? detected.join(', ') : 'none detected (run init --mcp=<editor> to configure one)',
-      'warning'
+      'info'
     );
 
     const vscode = inspectVSCodeConfig();
-    // Missing config is a warning (other editors may be in use); a present
-    // but broken config is a blocking failure.
-    check(
-      'VS Code MCP',
-      vscode.configured && vscode.valid,
-      vscode.configured && vscode.valid
-        ? vscode.path
-        : `${vscode.path}: ${vscode.reason}`,
-      vscode.configured ? 'error' : 'warning',
-      'Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken .vscode/mcp.json.'
-    );
+    if (!vscode.configured) {
+      if (detectedSet.has('vscode')) {
+        const reason = vscode.reason === 'not found' ? 'not configured' : (vscode.reason || 'not configured');
+        check(
+          'VS Code MCP',
+          false,
+          `${vscode.path}: ${reason}`,
+          'warning',
+          'Run `scopekeep init --mcp=vscode` to configure VS Code.'
+        );
+      } else {
+        check('VS Code MCP', false, 'not detected (skipped)', 'info');
+      }
+    } else {
+      check(
+        'VS Code MCP',
+        vscode.valid,
+        vscode.valid ? vscode.path : `${vscode.path}: ${vscode.reason}`,
+        'error',
+        'Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken .vscode/mcp.json.'
+      );
+    }
 
-    checkEditorConfig(check, 'Cursor MCP', inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor'), 'cursor');
-    checkEditorConfig(check, 'Claude Code MCP', inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code'), 'claude-code');
-    checkEditorConfig(check, 'Claude Desktop', inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop'), 'claude-desktop');
-    checkEditorConfig(check, 'Continue MCP', inspectContinueConfig(join(homedir(), '.continue', 'config.json')), 'continue');
-    checkEditorConfig(check, 'Gemini MCP', inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini'), 'gemini');
-    checkEditorConfig(check, 'Aider MCP', inspectAiderConfig(join(homedir(), '.aider.conf.yml')), 'aider');
+    checkEditorConfig(check, 'Cursor MCP', inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor'), 'cursor', detectedSet.has('cursor'));
+    checkEditorConfig(check, 'Claude Code MCP', inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code'), 'claude-code', detectedSet.has('claude-code'));
+    checkEditorConfig(check, 'Claude Desktop', inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop'), 'claude-desktop', detectedSet.has('claude-desktop'));
+    checkEditorConfig(check, 'Continue MCP', inspectContinueConfig(join(homedir(), '.continue', 'config.json')), 'continue', detectedSet.has('continue'));
+    checkEditorConfig(check, 'Gemini MCP', inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini'), 'gemini', detectedSet.has('gemini'));
+    checkEditorConfig(check, 'Aider MCP', inspectAiderConfig(join(homedir(), '.aider.conf.yml')), 'aider', detectedSet.has('aider'));
     if (vscode.configured) {
       check(
         'Portable boundary',
@@ -647,15 +655,19 @@ export async function collectDoctorReport() {
     }
 
     const claudeHooks = inspectClaudeHooks();
-    check(
-      'Claude compaction',
-      claudeHooks.compaction_ready,
-      claudeHooks.compaction_ready
-        ? `${claudeHooks.path} (${claudeHooks.reason})`
-        : `${claudeHooks.path}: ${claudeHooks.reason}`,
-      'warning',
-      'Run `scopekeep setup` to register the Claude Code SessionStart hook.'
-    );
+    if (claudeHooks.compaction_ready) {
+      check('Claude compaction', true, `${claudeHooks.path} (${claudeHooks.reason})`);
+    } else if (detectedSet.has('claude-code') || existsSync(claudeHooks.path)) {
+      check(
+        'Claude compaction',
+        false,
+        `${claudeHooks.path}: ${claudeHooks.reason}`,
+        'warning',
+        'Run `scopekeep setup` to register the Claude Code SessionStart hook.'
+      );
+    } else {
+      check('Claude compaction', false, 'Claude Code not detected (skipped)', 'info');
+    }
 
     const hookPath = resolvePostCommitHookPath(WORKSPACE_ROOT);
     const inGitRepo = existsSync(join(WORKSPACE_ROOT, '.git')) || existsSync(join(WORKSPACE_ROOT, '.husky'));

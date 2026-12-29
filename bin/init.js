@@ -489,6 +489,15 @@ export function resolveHooksDir(cwd) {
     }
   } catch (_) {}
   if (existsSync(join(cwd, '.husky'))) return join(cwd, '.husky');
+  try {
+    const gitHooks = execSync('git rev-parse --git-path hooks', {
+      cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
+    if (gitHooks) {
+      const resolved = resolve(cwd, gitHooks);
+      if (!existsSync(resolved) || statSync(resolved).isDirectory()) return resolved;
+    }
+  } catch (_) {}
   return join(cwd, '.git', 'hooks');
 }
 
@@ -502,6 +511,7 @@ ${HOOK_MARKER}
 npx -y ${PINNED_PACKAGE} ingest "$PWD" 5 >/dev/null 2>&1 || true
 `;
 
+  let statusMessage;
   if (existsSync(postCommitPath)) {
     const existing = readFileSync(postCommitPath, 'utf8');
     if (existing.includes(HOOK_MARKER)) {
@@ -511,12 +521,16 @@ npx -y ${PINNED_PACKAGE} ingest "$PWD" 5 >/dev/null 2>&1 || true
     // Never clobber an existing hook: back it up, then append our block.
     backupFile(postCommitPath);
     writeFileSync(postCommitPath, existing.replace(/\n*$/, '\n') + block, { mode: 0o755 });
-    console.log(`     [OK] Appended ScopeKeep ingestion to existing Git post-commit hook (${postCommitPath})`);
+    statusMessage = `     [OK] Appended ScopeKeep ingestion to existing Git post-commit hook (${postCommitPath})`;
   } else {
     writeFileSync(postCommitPath, `#!/bin/sh\n${block}`, { mode: 0o755 });
-    console.log(`     [OK] Configured Git post-commit hook for auto-ingestion (${postCommitPath})`);
+    statusMessage = `     [OK] Configured Git post-commit hook for auto-ingestion (${postCommitPath})`;
   }
   try { chmodSync(postCommitPath, 0o755); } catch (_) {}
+  if (!existsSync(postCommitPath) || !readFileSync(postCommitPath, 'utf8').includes(HOOK_MARKER)) {
+    throw new Error(`Hook file was not present at ${postCommitPath} after writing (check filesystem permissions or sandbox hooks policy).`);
+  }
+  console.log(statusMessage);
   return postCommitPath;
 }
 
@@ -618,7 +632,7 @@ async function runSetup(options) {
     setupRuleFile(join(cwd, '.windsurfrules'), '.windsurfrules');
     setupRuleFile(join(cwd, '.clinerules'), '.clinerules');
     mkdirSync(join(cwd, '.agents'), { recursive: true });
-    setupRuleFile(join(cwd, '.agents', 'AGENTS.md'), 'AGENTS.md');
+    setupRuleFile(join(cwd, '.agents', 'AGENTS.md'), '.agents/AGENTS.md');
 
     const cursorRulesDir = join(cwd, '.cursor', 'rules');
     const mdcContent = `---\ndescription: Proactive memory retrieval and storage using the ScopeKeep local MCP server\nglobs: *\nalwaysApply: true\n---\n${RULE_CONTENT.trim()}\n`;

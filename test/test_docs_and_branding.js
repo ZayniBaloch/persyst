@@ -36,10 +36,11 @@ test('#29 landing page and docs match live tool count from src/tools.js and have
   assert.doesNotMatch(indexHtml, /\b21\s+(?:MCP\s+)?Tools\b/i, 'docs/index.html must not claim 21 tools');
   assert.doesNotMatch(docsHtml, /\b21\s+(?:MCP\s+)?Tools\b/i, 'docs/docs.html must not claim 21 tools');
 
-  // Exact live tool count must appear in both docs pages
-  assert.ok(indexHtml.includes(`${toolCount} Tools`), `docs/index.html should state "${toolCount} Tools"`);
-  assert.ok(indexHtml.includes(`${toolCount} MCP Tools`), `docs/index.html should state "${toolCount} MCP Tools"`);
+  // Default profile is core (8 tools); the live full-profile count must still be documented as opt-in.
+  assert.ok(indexHtml.includes('8 Tools'), 'docs/index.html should state the default core profile tool count');
+  assert.ok(indexHtml.includes('--profile full'), 'docs/index.html should document the full profile opt-in');
   assert.ok(docsHtml.includes(`All ${toolCount} Registered MCP Tools`), `docs/docs.html should state "All ${toolCount} Registered MCP Tools"`);
+  assert.match(docsHtml, /full profile/);
 
   // Every registered tool in src/tools.js must be documented in docs/docs.html
   for (const name of registeredNames) {

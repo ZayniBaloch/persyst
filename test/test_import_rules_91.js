@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -128,6 +128,134 @@ test('#91 discoverRuleFiles & CLI import-rules auto-anchor files, deduplicate, s
     const initReal = spawnSync(process.execPath, [INDEX_JS, 'init', '--minimal', '--mcp=vscode'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
     assert.equal(initReal.status, 0, `${initReal.stdout}\n${initReal.stderr}`);
     assert.match(initReal.stdout, /scopekeep import-rules/);
+  } finally {
+    rmSync(base, TEMP_RM_OPTS);
+  }
+});
+
+test('#109 import-rules redacts CLI output, deduplicates redacted/unprefixed rules, skips boilerplate sections, and keeps --dry-run side-effect-free', () => {
+  // 1. Boilerplate sections (License, Overview) skipped while following durable sections are kept
+  const boilerplateMd = `# Project Guide
+
+## License
+This software is distributed under the MIT license without any warranty.
+
+## Overview
+This page provides a general introduction to the shopping application.
+
+### Background
+General overview background that should also be skipped under Overview.
+
+## Security
+- Always validate webhook signatures before mutating billing state.
+`;
+  const parsed = parseRulesMarkdown(boilerplateMd, { sourceLabel: 'CLAUDE.md' });
+  assert.equal(parsed.length, 1, `Expected only Security rule, got: ${JSON.stringify(parsed)}`);
+  assert.match(parsed[0].content, /validate webhook signatures/i);
+  assert.equal(parsed.some(r => /MIT license|shopping application|background/i.test(r.content)), false);
+
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-import-rules-109-'));
+  const home = join(base, 'home');
+  const ws = join(base, 'ws');
+  const skDir = join(home, '.scopekeep');
+  mkdirSync(home, { recursive: true });
+  mkdirSync(ws, { recursive: true });
+
+  const fakeAws = 'AKIAIOSFODNN7EXAMPLE';
+  const fakePass = 'SuperSecretValue123';
+  writeFileSync(
+    join(ws, 'CLAUDE.md'),
+    `# Rules\n- ${fakeAws} is the legacy deployment access identifier.\n- Staging admin uses password=${fakePass} during local setup.\n\n## License\nThis software is distributed under the MIT license without any warranty.\n`,
+    'utf8'
+  );
+  writeFileSync(
+    join(ws, 'AGENTS.md'),
+    '# Agent Guide\n- Always run the full automated test suite before opening a pull request.\n',
+    'utf8'
+  );
+
+  const env = {
+    ...process.env,
+    NODE_ENV: 'production',
+    HOME: home,
+    USERPROFILE: home,
+    SCOPEKEEP_DIR: skDir,
+    SCOPEKEEP_WORKSPACE_ROOT: ws,
+    SCOPEKEEP_DISABLE_DB_ENCRYPTION: '0',
+    SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: '1'
+  };
+
+  try {
+    // 2. First --dry-run creates NOTHING in SCOPEKEEP_DIR and prints zero unredacted secrets
+    const dry1 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', '--dry-run'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(dry1.status, 0, `${dry1.stdout}\n${dry1.stderr}`);
+    assert.equal(existsSync(skDir), false, `--dry-run on fresh workspace must not create ${skDir}`);
+    assert.equal(dry1.stdout.includes(fakeAws), false, `dry-run stdout leaked AWS key: ${dry1.stdout}`);
+    assert.equal(dry1.stdout.includes(fakePass), false, `dry-run stdout leaked password: ${dry1.stdout}`);
+    assert.match(dry1.stdout, /\[REDACTED\]/);
+    assert.match(dry1.stdout, /3 imported, 0 skipped/);
+
+    // 3. Real import with --skip-embeddings redacts CLI output and deduplicates on repeat
+    const imp1 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', '--skip-embeddings'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(imp1.status, 0, `${imp1.stdout}\n${imp1.stderr}`);
+    assert.equal(imp1.stdout.includes(fakeAws), false, `import stdout leaked AWS key: ${imp1.stdout}`);
+    assert.equal(imp1.stdout.includes(fakePass), false, `import stdout leaked password: ${imp1.stdout}`);
+    assert.match(imp1.stdout, /3 imported, 0 skipped/);
+
+    const imp2 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', '--skip-embeddings'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(imp2.status, 0, `${imp2.stdout}\n${imp2.stderr}`);
+    assert.equal(imp2.stdout.includes(fakeAws), false, `repeat stdout leaked AWS key: ${imp2.stdout}`);
+    assert.equal(imp2.stdout.includes(fakePass), false, `repeat stdout leaked password: ${imp2.stdout}`);
+    assert.match(imp2.stdout, /0 imported, 3 skipped/);
+
+    // 4. Subsequent --dry-run reports 3 skipped and leaves access_count === 0 & attestations === 0
+    const dry2 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', '--dry-run'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(dry2.status, 0, `${dry2.stdout}\n${dry2.stderr}`);
+    assert.match(dry2.stdout, /0 imported, 3 skipped/);
+    assert.equal(dry2.stdout.includes(fakeAws), false, `second dry-run stdout leaked AWS key: ${dry2.stdout}`);
+
+    const dbUrl = pathToFileURL(join(REPO, 'src', 'database.js')).href;
+    const dbCheck = spawnSync(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import db, { closeDatabase, insertMemory } from ${JSON.stringify(dbUrl)};
+      const rows = db.prepare('SELECT id, content, access_count FROM memories WHERE valid_until IS NULL').all();
+      assert.equal(rows.length, 3, 'no duplicate rows should exist');
+      for (const r of rows) {
+        assert.equal(r.access_count, 0, 'dry-run must not increment access_count');
+      }
+      let attCount = 0;
+      try {
+        attCount = db.prepare('SELECT COUNT(*) AS c FROM attestations').get().c;
+      } catch (_) {}
+      assert.equal(attCount, 0, 'dry-run must not insert attestations');
+
+      // Seed an unprefixed existing memory to test #109 Reproduction B
+      insertMemory('Always keep database migrations backward compatible across releases.', 1.0, { source_type: 'manual', source_id: 'test', confidence: 1.0 }, 'shared');
+      closeDatabase();
+    `], { cwd: ws, encoding: 'utf8', timeout: 20000, env });
+    assert.equal(dbCheck.status, 0, `${dbCheck.stdout}\n${dbCheck.stderr}`);
+
+    // 5. Existing memory matching original unprefixed text is skipped even with heading prefix
+    writeFileSync(
+      join(ws, 'AGENTS.md'),
+      '# Agent Guide\n- Always run the full automated test suite before opening a pull request.\n- Always keep database migrations backward compatible across releases.\n',
+      'utf8'
+    );
+    const impUnprefixed = spawnSync(process.execPath, [INDEX_JS, 'import', '--from=rules'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(impUnprefixed.status, 0, `${impUnprefixed.stdout}\n${impUnprefixed.stderr}`);
+    assert.match(impUnprefixed.stdout, /0 imported, 4 skipped/);
+
+    // 6. --scope=global redacts CLI output and deduplicates on repeat
+    const g1 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', 'CLAUDE.md', '--scope=global'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(g1.status, 0, `${g1.stdout}\n${g1.stderr}`);
+    assert.equal(g1.stdout.includes(fakeAws), false, `global stdout leaked AWS key: ${g1.stdout}`);
+    assert.equal(g1.stdout.includes(fakePass), false, `global stdout leaked password: ${g1.stdout}`);
+    assert.match(g1.stdout, /2 imported, 0 skipped/);
+
+    const g2 = spawnSync(process.execPath, [INDEX_JS, 'import-rules', 'CLAUDE.md', '--scope=global'], { cwd: ws, encoding: 'utf8', timeout: 30000, env });
+    assert.equal(g2.status, 0, `${g2.stdout}\n${g2.stderr}`);
+    assert.equal(g2.stdout.includes(fakeAws), false, `global repeat stdout leaked AWS key: ${g2.stdout}`);
+    assert.match(g2.stdout, /0 imported, 2 skipped/);
   } finally {
     rmSync(base, TEMP_RM_OPTS);
   }

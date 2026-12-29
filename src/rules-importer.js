@@ -146,6 +146,15 @@ function formatAtomicRule(rawText, heading) {
   return `Rule: ${cleaned}`;
 }
 
+export function normalizeRuleForDedup(text) {
+  return String(text || '')
+    .replace(/^\s*Rule\s*:\s*/i, '')
+    .replace(/^\s*\[[^\]]{1,64}\]\s*/, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
 export function parseRulesMarkdown(markdown, { sourceLabel = '' } = {}) {
   const cleaned = stripScopeKeepBoilerplate(markdown);
   const lines = cleaned.split('\n');
@@ -153,17 +162,21 @@ export function parseRulesMarkdown(markdown, { sourceLabel = '' } = {}) {
   const seen = new Set();
 
   let currentHeading = '';
+  let skipBoilerplateSectionLevel = null;
   let inCodeBlock = false;
   let paragraphBuf = [];
 
   const pushRule = (text) => {
-    const formatted = formatAtomicRule(text, currentHeading);
+    if (skipBoilerplateSectionLevel !== null) return;
+    const rawCleaned = cleanRuleLine(text);
+    const formatted = formatAtomicRule(rawCleaned, currentHeading);
     if (!formatted) return;
     const key = formatted.toLowerCase();
     if (seen.has(key)) return;
     seen.add(key);
     rules.push({
       content: formatted,
+      rawText: rawCleaned,
       heading: currentHeading || null,
       source: sourceLabel || null
     });
@@ -173,6 +186,7 @@ export function parseRulesMarkdown(markdown, { sourceLabel = '' } = {}) {
     if (paragraphBuf.length === 0) return;
     const joined = paragraphBuf.join(' ').trim();
     paragraphBuf = [];
+    if (skipBoilerplateSectionLevel !== null) return;
     if (joined.length >= 20) {
       pushRule(joined);
     }
@@ -193,13 +207,24 @@ export function parseRulesMarkdown(markdown, { sourceLabel = '' } = {}) {
       continue;
     }
 
-    const headingMatch = trimmed.match(/^#{1,6}\s+(.+)$/);
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.+)$/);
     if (headingMatch) {
       flushParagraph();
-      const title = headingMatch[1].replace(/\s*#+\s*$/, '').trim();
-      currentHeading = BOILERPLATE_HEADINGS.has(title.toLowerCase()) ? '' : title;
+      const level = headingMatch[1].length;
+      const title = headingMatch[2].replace(/\s*#+\s*$/, '').trim();
+      if (BOILERPLATE_HEADINGS.has(title.toLowerCase())) {
+        skipBoilerplateSectionLevel = level;
+        currentHeading = '';
+      } else if (skipBoilerplateSectionLevel !== null && level > skipBoilerplateSectionLevel) {
+        // Nested subsection inside a boilerplate section stays skipped (#109)
+      } else {
+        skipBoilerplateSectionLevel = null;
+        currentHeading = title;
+      }
       continue;
     }
+
+    if (skipBoilerplateSectionLevel !== null) continue;
 
     if (/^[-*_]{3,}$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
       flushParagraph();

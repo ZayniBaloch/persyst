@@ -258,8 +258,9 @@ jobs:
             import { spawn } from "node:child_process";
             import { mkdtempSync, mkdirSync } from "node:fs";
             import { tmpdir } from "node:os";
-            import { join } from "node:path";
+            import { join, resolve } from "node:path";
 
+            const entry = resolve("index.js");
             const base = mkdtempSync(join(tmpdir(), "scopekeep-ci-abi-"));
             const home = join(base, "home");
             const ws = join(base, "ws");
@@ -277,14 +278,14 @@ jobs:
             };
 
             // 1. Default encrypted mode must fail fast at startup (never advertise broken tools)
-            const enc = spawn(process.execPath, ["index.js"], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "0" }, stdio: ["pipe", "pipe", "pipe"] });
+            const enc = spawn(process.execPath, [entry], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "0" }, stdio: ["pipe", "pipe", "pipe"] });
             let encOut = "", encErr = "";
             enc.stdout.on("data", d => { encOut += d.toString("utf8"); });
             enc.stderr.on("data", d => { encErr += d.toString("utf8"); });
             enc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "abi-ci", version: "1.0" } } }) + "\n");
-            const encCode = await new Promise((resolve, reject) => {
+            const encCode = await new Promise((resolveExit, reject) => {
               const t = setTimeout(() => { enc.kill("SIGKILL"); reject(new Error("encrypted ABI server did not fail fast")); }, 15000);
-              enc.once("exit", c => { clearTimeout(t); resolve(c); });
+              enc.once("exit", c => { clearTimeout(t); resolveExit(c); });
             });
             assert.notEqual(encCode, 0, "expected non-zero exit on Node 24 -> 26 ABI mismatch");
             assert.equal(encOut.trim(), "", "must not advertise tools on stdout when native addon fails");
@@ -292,7 +293,7 @@ jobs:
             assert.match(encErr, /npm rebuild better-sqlite3-multiple-ciphers/);
 
             // 2. Unencrypted mode falls back to node:sqlite and search_memories works end-to-end
-            const unenc = spawn(process.execPath, ["index.js"], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "1" }, stdio: ["pipe", "pipe", "pipe"] });
+            const unenc = spawn(process.execPath, [entry], { cwd: ws, env: { ...baseEnv, SCOPEKEEP_DISABLE_DB_ENCRYPTION: "1" }, stdio: ["pipe", "pipe", "pipe"] });
             let buf = "";
             const pending = new Map();
             let nextId = 1;
@@ -309,10 +310,10 @@ jobs:
                 } catch {}
               }
             });
-            const rpc = (method, params) => new Promise((resolve, reject) => {
+            const rpc = (method, params) => new Promise((resolveRpc, reject) => {
               const id = nextId++;
               const t = setTimeout(() => reject(new Error("timeout " + method)), 15000);
-              pending.set(id, m => { clearTimeout(t); resolve(m); });
+              pending.set(id, m => { clearTimeout(t); resolveRpc(m); });
               unenc.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
             });
             await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "abi-ci", version: "1.0" } });

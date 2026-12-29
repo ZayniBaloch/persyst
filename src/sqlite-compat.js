@@ -1,15 +1,19 @@
 /**
  * sqlite-compat.js — Resilient SQLite Driver Loader & Compatibility Shim
  *
- * Opens databases with `better-sqlite3-multiple-ciphers` (for full SQLCipher
- * encryption-at-rest support) and automatically falls back to Node.js's
- * built-in `node:sqlite` (`DatabaseSync`, Node >= 22.5) when the native
- * `.node` addon fails to load due to a `NODE_MODULE_VERSION` ABI mismatch
- * (for example, when `npx` reuses a cached binary after a Node.js upgrade).
+ * Defaults to `sqlite-wasm-cipher` (SQLite3MultipleCiphers compiled to WASM
+ * with a synchronous Node `fs` VFS), eliminating native-addon Node ABI
+ * crashes across Node 20/22/24/26, Linux (glibc/musl), macOS, and Windows (#84).
+ *
+ * Explicit opt-ins via `SCOPEKEEP_SQLITE_DRIVER`:
+ *   - `wasm` / `sqlite-wasm-cipher` (default): ABI-independent SQLCipher WASM
+ *   - `native` / `better-sqlite3-multiple-ciphers`: optional native rollback if installed
+ *   - `node` / `node:sqlite`: Node.js built-in unencrypted `node:sqlite` (test/debug)
  */
 
 import { createRequire } from 'module';
 import { existsSync, readFileSync, statSync } from 'fs';
+import { openWasmSqlite, getWasmSqliteInfo } from './sqlite-wasm-vfs.js';
 
 const require = createRequire(import.meta.url);
 
@@ -27,19 +31,30 @@ export function isNativeAddonAbiError(err) {
 export function nativeAddonRecoveryHint() {
   return [
     'This usually means better-sqlite3-multiple-ciphers was installed for a different Node.js ABI.',
-    'Recommended fix: run ScopeKeep with Node.js 20, 22, or 24 LTS, or rebuild the native addon for the current Node.js:',
+    'Recommended fix: rebuild the native addon for this Node.js, or re-run `scopekeep init` so your editor launches the same Node.js that installed ScopeKeep:',
     '  npm rebuild better-sqlite3-multiple-ciphers',
     '  npm rebuild better-sqlite3-multiple-ciphers --build-from-source',
-    'If you launched via npx, re-run with Node.js 22 or 24 LTS so a matching prebuild can be installed.',
+    '  scopekeep init',
+    'If you launched via npx, use Node.js 20, 22, or 24 LTS so a matching prebuild can be installed.',
     'Clearing the npx cache is unnecessary unless a previous install is actually corrupted.'
   ].join('\n');
+}
+
+export function extractCompiledAbiVersion(err) {
+  const text = String(err?.cause?.message || err?.message || err || '');
+  const match = text.match(/NODE_MODULE_VERSION\s+(\d+)/i);
+  return match ? match[1] : null;
 }
 
 export function formatNativeAddonError(err, reason = '') {
   const details = reason ? `${reason} ` : '';
   const original = err?.cause?.message || err?.message || err;
+  const compiledAbi = extractCompiledAbiVersion(err);
+  const builtFor = compiledAbi && compiledAbi !== String(process.versions.modules)
+    ? ` Native addon was built for NODE_MODULE_VERSION ${compiledAbi}.`
+    : '';
   const msg = [
-    `[scopekeep] Native SQLite addon failed to load for Node.js ${process.version} (NODE_MODULE_VERSION ${process.versions.modules}).`,
+    `[scopekeep] Native SQLite addon failed to load under ${process.execPath} (Node.js ${process.version}, NODE_MODULE_VERSION ${process.versions.modules}).${builtFor}`,
     `${details}Original error: ${original}`,
     nativeAddonRecoveryHint()
   ].join('\n');
@@ -69,8 +84,194 @@ export function isEncryptedSqliteFile(path) {
   }
 }
 
+export function probeSqliteDriver() {
+  const requestedDriver = (process.env.SCOPEKEEP_SQLITE_DRIVER || '').trim().toLowerCase();
+  if (requestedDriver === 'native' || requestedDriver === 'better-sqlite3-multiple-ciphers') {
+    return probeNativeSqliteAddon();
+  }
+  if (requestedDriver === 'node' || requestedDriver === 'node:sqlite') {
+    const nodeProbe = probeNodeSqlite();
+    return {
+      ok: nodeProbe.ok,
+      driver: nodeProbe.ok ? 'node:sqlite' : null,
+      abiIndependent: true,
+      error: nodeProbe.error || null
+    };
+  }
+  try {
+    const info = getWasmSqliteInfo();
+    const { connection } = openWasmSqlite(':memory:');
+    connection.prepare('SELECT 1 AS ok').get();
+    connection.close();
+    return {
+      ok: true,
+      driver: info.driver,
+      sqliteVersion: info.sqliteVersion,
+      vfs: info.vfs,
+      abiIndependent: true,
+      error: null
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      driver: null,
+      abiIndependent: true,
+      error: err
+    };
+  }
+}
+
+function extractLegacyVec0Embeddings(conn, embedDim) {
+  const byteLen = embedDim * 4;
+  const preserved = [];
+  try {
+    const hasRowids = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_rowids'"
+    ).get();
+    const hasChunks = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_vector_chunks00'"
+    ).get();
+    if (!hasRowids || !hasChunks) return preserved;
+
+    const validityByChunk = new Map();
+    const hasChunkMeta = conn.prepare(
+      "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec_chunks'"
+    ).get();
+    if (hasChunkMeta) {
+      for (const meta of conn.prepare('SELECT chunk_id, validity FROM memories_vec_chunks').all()) {
+        if (meta.validity) {
+          validityByChunk.set(Number(meta.chunk_id), Buffer.from(meta.validity));
+        }
+      }
+    }
+
+    const rows = conn.prepare(`
+      SELECT r.rowid AS rowid, r.id AS external_id, r.chunk_id AS chunk_id, r.chunk_offset AS chunk_offset, c.vectors AS vectors
+      FROM memories_vec_rowids r
+      JOIN memories_vec_vector_chunks00 c ON c.rowid = r.chunk_id
+      WHERE r.chunk_id IS NOT NULL AND r.chunk_offset IS NOT NULL
+    `).all();
+
+    for (const row of rows) {
+      const targetRowId = row.external_id !== null && row.external_id !== undefined
+        ? Number(row.external_id)
+        : Number(row.rowid);
+      const offset = Number(row.chunk_offset);
+      if (!Number.isFinite(targetRowId) || !Number.isInteger(offset) || offset < 0) continue;
+
+      const validity = validityByChunk.get(Number(row.chunk_id));
+      if (validity && validity.byteLength > (offset >> 3)) {
+        if ((validity[offset >> 3] & (1 << (offset & 7))) === 0) continue;
+      }
+
+      const rawBlob = row.vectors;
+      if (!rawBlob || rawBlob.byteLength < (offset + 1) * byteLen) continue;
+      const start = offset * byteLen;
+      const slice = Buffer.from(rawBlob.subarray(start, start + byteLen));
+      if (slice.byteLength === byteLen) {
+        preserved.push({ rowid: targetRowId, embedding: slice });
+      }
+    }
+  } catch (_) {
+    // Non-fatal: fall through cleanly if shadow tables differ from standard vec0 layout
+  }
+  return preserved;
+}
+
+export function ensureMemoriesVecTable(conn, vecBackend, embedDim) {
+  const existing = conn.prepare(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'"
+  ).get();
+  const isLegacyVec0 = Boolean(existing?.sql && /USING\s+vec0/i.test(existing.sql));
+  let preservedVectors = [];
+
+  if (vecBackend !== 'sqlite-vec' && isLegacyVec0) {
+    // Preserve all existing vec0 embeddings bit-for-bit from shadow tables before
+    // dropping the legacy virtual table (#84).
+    preservedVectors = extractLegacyVec0Embeddings(conn, embedDim);
+
+    // Drop legacy vec0 virtual table and its shadow tables + auto-indexes without
+    // requiring the native sqlite-vec extension to be loaded (#84).
+    conn.pragma('writable_schema = ON');
+    conn.exec(
+      "DELETE FROM sqlite_master WHERE tbl_name = 'memories_vec' OR tbl_name LIKE 'memories_vec\\_%' ESCAPE '\\'"
+    );
+    conn.pragma('writable_schema = RESET');
+    // Reclaim orphaned vec0 shadow-table B-tree pages so integrity_check stays 'ok'.
+    try {
+      conn.exec('VACUUM');
+    } catch (_) {}
+  }
+
+  const createSql = vecBackend === 'sqlite-vec'
+    ? `CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(embedding float[${embedDim}])`
+    : 'CREATE TABLE IF NOT EXISTS memories_vec (rowid INTEGER PRIMARY KEY, embedding BLOB NOT NULL)';
+
+  const vecDim = conn.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
+  const prevVecBackend = conn.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
+  const needsRecreate = !vecDim || Number(vecDim.value) !== embedDim || (prevVecBackend && prevVecBackend.value !== vecBackend) || (vecBackend !== 'sqlite-vec' && isLegacyVec0);
+
+  if (needsRecreate) {
+    try {
+      conn.exec('DROP TABLE IF EXISTS memories_vec');
+    } catch (_) {
+      // Already cleaned via writable_schema above if vec0 module was absent
+    }
+    conn.exec(createSql);
+    if (preservedVectors.length > 0 && vecBackend !== 'sqlite-vec') {
+      const insertPreserved = conn.prepare('INSERT OR REPLACE INTO memories_vec (rowid, embedding) VALUES (?, ?)');
+      const restoreAll = conn.transaction((items) => {
+        for (const item of items) {
+          insertPreserved.run(item.rowid, item.embedding);
+        }
+      });
+      restoreAll(preservedVectors);
+    }
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(embedDim));
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    return { recreated: true, migratedFromVec0: isLegacyVec0, preservedVectors: preservedVectors.length };
+  }
+
+  try {
+    conn.exec(createSql);
+    if (!prevVecBackend) {
+      conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    }
+  } catch (_) {
+    conn.exec('DROP TABLE IF EXISTS memories_vec');
+    conn.exec(createSql);
+    conn.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
+    return { recreated: true, migratedFromVec0: isLegacyVec0, preservedVectors: 0 };
+  }
+
+  return { recreated: false, migratedFromVec0: isLegacyVec0, preservedVectors: 0 };
+}
+
+export function configureJournalMode(conn, driver, dbPath) {
+  const isMemory = !dbPath || dbPath === ':memory:';
+  if (driver === 'sqlite-wasm-cipher') {
+    if (!isMemory) {
+      conn.pragma('busy_timeout = 5000');
+      try {
+        const currentMode = String(conn.pragma('journal_mode', { simple: true }) || '').toLowerCase();
+        if (currentMode === 'wal') {
+          try { conn.pragma('wal_checkpoint(TRUNCATE)'); } catch (_) {}
+        }
+        conn.pragma('journal_mode = DELETE');
+      } catch (_) {}
+    }
+    return;
+  }
+  conn.pragma('journal_mode = WAL');
+}
+
 export function probeNativeSqliteAddon() {
   try {
+    if (process.env.SCOPEKEEP_SIMULATE_ABI_MISMATCH === '1') {
+      const sim = new Error(`The module 'better_sqlite3.node' was compiled against a different Node.js version using NODE_MODULE_VERSION 999. This version of Node.js requires NODE_MODULE_VERSION ${process.versions.modules}.`);
+      sim.code = 'ERR_DLOPEN_FAILED';
+      throw sim;
+    }
     const BetterSqlite3 = require('better-sqlite3-multiple-ciphers');
     const conn = new BetterSqlite3(':memory:');
     conn.close();
@@ -263,7 +464,11 @@ function openNodeSqlite(dbPath, { readonly = false } = {}) {
 }
 
 /**
- * Open a SQLite database connection with automatic ABI-mismatch fallback to `node:sqlite`.
+ * Open a SQLite database connection.
+ *
+ * Defaults to `sqlite-wasm-cipher` (SQLite3MultipleCiphers WASM, ABI-independent).
+ * Supports `SCOPEKEEP_SQLITE_DRIVER=native` (optional `better-sqlite3-multiple-ciphers`
+ * rollback if installed) and `SCOPEKEEP_SQLITE_DRIVER=node` (`node:sqlite` unencrypted).
  *
  * @param {string} dbPath
  * @param {object} [options]
@@ -271,7 +476,7 @@ function openNodeSqlite(dbPath, { readonly = false } = {}) {
  * @param {boolean} [options.allowNodeFallback=true]
  * @param {boolean} [options.requireEncryption=false]
  * @param {(err: Error) => void} [options.onFallback]
- * @returns {{ connection: object, driver: 'better-sqlite3-multiple-ciphers' | 'node:sqlite' }}
+ * @returns {{ connection: object, driver: 'sqlite-wasm-cipher' | 'better-sqlite3-multiple-ciphers' | 'node:sqlite' }}
  */
 export function openSqliteConnection(dbPath, options = {}) {
   const {
@@ -291,7 +496,16 @@ export function openSqliteConnection(dbPath, options = {}) {
     return openNodeSqlite(dbPath, { readonly });
   }
 
+  if (requestedDriver !== 'native' && requestedDriver !== 'better-sqlite3-multiple-ciphers') {
+    return openWasmSqlite(dbPath, { readonly });
+  }
+
   try {
+    if (process.env.SCOPEKEEP_SIMULATE_ABI_MISMATCH === '1') {
+      const sim = new Error(`The module 'better_sqlite3.node' was compiled against a different Node.js version using NODE_MODULE_VERSION 999. This version of Node.js requires NODE_MODULE_VERSION ${process.versions.modules}.`);
+      sim.code = 'ERR_DLOPEN_FAILED';
+      throw sim;
+    }
     const BetterSqlite3 = require('better-sqlite3-multiple-ciphers');
     const conn = readonly ? new BetterSqlite3(dbPath, { readonly: true }) : new BetterSqlite3(dbPath);
     return {

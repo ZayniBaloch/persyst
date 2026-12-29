@@ -38,7 +38,13 @@ import {
   redactSecrets,
   registerCloseHook
 } from './database.js';
-import { openSqliteConnection, isPlaintextSqlite, isEncryptedSqliteFile } from './sqlite-compat.js';
+import {
+  openSqliteConnection,
+  isPlaintextSqlite,
+  isEncryptedSqliteFile,
+  configureJournalMode,
+  ensureMemoriesVecTable
+} from './sqlite-compat.js';
 import { getEnv } from './env.js';
 import { isTestRuntime } from './workspace.js';
 import { compressFact } from './summarizer.js';
@@ -344,7 +350,7 @@ function createGlobalStoreInstance(dbPath) {
   );
 
   let { connection, driver } = openSqliteConnection(dbPath, {
-    requireEncryption: explicitEncryptionRequested || existingEncryptedFile,
+    requireEncryption: encryptionEnabled || explicitEncryptionRequested || existingEncryptedFile,
     onFallback() {
       logInfo('[scopekeep] Global store using built-in node:sqlite fallback.');
     }
@@ -369,7 +375,7 @@ function createGlobalStoreInstance(dbPath) {
   }
 
   const gdb = connection;
-  gdb.pragma('journal_mode = WAL');
+  configureJournalMode(gdb, driver, dbPath);
   gdb.pragma('foreign_keys = ON');
   gdb.pragma('secure_delete = ON');
   gdb.pragma('synchronous = NORMAL');
@@ -377,7 +383,11 @@ function createGlobalStoreInstance(dbPath) {
 
   let vecLoaded = false;
   const requestedVecBackend = (process.env.SCOPEKEEP_VECTOR_BACKEND || '').trim().toLowerCase();
-  if (requestedVecBackend !== 'js' && requestedVecBackend !== 'js-blob') {
+  if (
+    driver !== 'sqlite-wasm-cipher' &&
+    requestedVecBackend !== 'js' &&
+    requestedVecBackend !== 'js-blob'
+  ) {
     try {
       const sqliteVec = require('sqlite-vec');
       sqliteVec.load(gdb);
@@ -498,20 +508,7 @@ function createGlobalStoreInstance(dbPath) {
     gdb.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('fts_tokenizer', 'porter_unicode61')").run();
   }
 
-  const vecDim = gdb.prepare("SELECT value FROM schema_meta WHERE key = 'vec_dimension'").get();
-  const prevVecBackend = gdb.prepare("SELECT value FROM schema_meta WHERE key = 'vec_backend'").get();
-  const createVecSql = vecBackend === 'sqlite-vec'
-    ? `CREATE VIRTUAL TABLE IF NOT EXISTS memories_vec USING vec0(embedding float[${EMBED_DIM}])`
-    : `CREATE TABLE IF NOT EXISTS memories_vec (rowid INTEGER PRIMARY KEY, embedding BLOB NOT NULL)`;
-
-  if (!vecDim || Number(vecDim.value) !== EMBED_DIM || (prevVecBackend && prevVecBackend.value !== vecBackend)) {
-    try { gdb.exec('DROP TABLE IF EXISTS memories_vec'); } catch (_) {}
-    gdb.exec(createVecSql);
-    gdb.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_dimension', ?)").run(String(EMBED_DIM));
-    gdb.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('vec_backend', ?)").run(vecBackend);
-  } else {
-    gdb.exec(createVecSql);
-  }
+  ensureMemoriesVecTable(gdb, vecBackend, EMBED_DIM);
 
   const G = GLOBAL_WORKSPACE_ID;
 

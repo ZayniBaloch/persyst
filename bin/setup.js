@@ -46,10 +46,10 @@ const HOOK_SOURCE = resolve(__dirname, '..', 'hooks', 'persyst-hook.js');
 // HOOK CONFIGURATION
 // ============================================================
 
-export function buildHookConfig(hookDest) {
+export function buildHookConfig(hookDest, nodePath = process.execPath) {
   const hookEntry = {
     type: 'command',
-    command: `node "${hookDest}"`
+    command: `"${nodePath}" "${hookDest}"`
   };
 
   return {

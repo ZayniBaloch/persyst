@@ -6,7 +6,9 @@ import { dirname, isAbsolute, join, resolve } from 'path';
 import { spawn, spawnSync } from 'child_process';
 import db, {
   ACTIVE_DATABASE_PATH,
+  ACTIVE_SQLITE_DRIVER,
   DATABASE_ENCRYPTION_STATUS,
+  VECTOR_BACKEND,
   WORKSPACE_ID,
   WORKSPACE_ROOT,
   closeDatabase,
@@ -17,12 +19,13 @@ import { getGlobalStatusSummary, resolveWorkspaceMode } from '../src/scopes.js';
 import { isEnvEnabled } from '../src/env.js';
 import { getScopeKeepDir } from '../src/paths.js';
 import { isScopeKeepHookCommand, matcherAllowsCompact } from './setup.js';
-import { getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
+import { detectCursorInstalled, getClaudeDesktopConfigPath, resolveHooksDir } from './init.js';
 import { createRequire } from 'module';
 import {
   formatCliDatabaseError,
   probeNativeSqliteAddon,
-  probeNodeSqlite
+  probeNodeSqlite,
+  probeSqliteDriver
 } from '../src/sqlite-compat.js';
 
 const ROOT_PACKAGE = JSON.parse(
@@ -115,7 +118,7 @@ function inspectContinueConfig(configPath) {
     const servers = Array.isArray(config?.mcpServers) ? config.mcpServers : [];
     const server = servers.find(entry => entry?.name === 'scopekeep');
     if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
-    return { configured: true, valid: true, path: configPath };
+    return { configured: true, valid: true, path: configPath, command: server.command, args: server.args || [] };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
@@ -130,10 +133,96 @@ function inspectAiderConfig(configPath) {
     if (!content.includes('name: scopekeep')) {
       return { configured: false, valid: false, path: configPath, reason: 'scopekeep MCP entry missing' };
     }
-    return { configured: true, valid: true, path: configPath };
+    const cmdMatch = content.match(/name:\s*scopekeep[\s\S]*?cmd:\s*"?([^"\r\n]+)"?/);
+    return { configured: true, valid: true, path: configPath, command: cmdMatch ? cmdMatch[1].trim() : undefined };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: error.message };
   }
+}
+
+function resolveExecutableOnPath(cmd) {
+  if (!cmd) return null;
+  if (isAbsolute(cmd)) return existsSync(cmd) ? cmd : null;
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+  const res = spawnSync(finder, [cmd], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true
+  });
+  if (res.status !== 0) return null;
+  const first = String(res.stdout || '').trim().split(/\r?\n/).find(Boolean);
+  return first ? first.trim() : null;
+}
+
+export function resolveEditorLaunchNode(command) {
+  if (!command || typeof command !== 'string') return null;
+  const trimmed = command.trim();
+  if (/(^|[\\/])node(\.exe)?$/i.test(trimmed)) {
+    return isAbsolute(trimmed) ? trimmed : resolveExecutableOnPath(trimmed);
+  }
+  if (/(^|[\\/])npx(\.cmd|\.exe)?$/i.test(trimmed)) {
+    const npxPath = isAbsolute(trimmed) ? trimmed : resolveExecutableOnPath(trimmed);
+    if (npxPath) {
+      const sibling = join(dirname(npxPath), process.platform === 'win32' ? 'node.exe' : 'node');
+      if (existsSync(sibling)) return sibling;
+    }
+    return resolveExecutableOnPath(process.platform === 'win32' ? 'node.exe' : 'node');
+  }
+  return null;
+}
+
+function probeNodeBinaryLoadsNativeSqlite(nodeBin) {
+  if (!nodeBin || !existsSync(nodeBin)) {
+    return { ok: false, detail: `Node binary not found: ${nodeBin || '(unresolved)'}` };
+  }
+  let addonEntry;
+  try {
+    addonEntry = createRequire(import.meta.url).resolve('better-sqlite3-multiple-ciphers');
+  } catch (err) {
+    return { ok: false, detail: `better-sqlite3-multiple-ciphers not resolvable: ${err.message}` };
+  }
+  const script = `const D = require(${JSON.stringify(addonEntry)}); const db = new D(':memory:'); db.close(); console.log(JSON.stringify({ node: process.version, abi: process.versions.modules }));`;
+  const res = spawnSync(nodeBin, ['-e', script], {
+    encoding: 'utf8',
+    timeout: 10000,
+    windowsHide: true
+  });
+  if (res.status === 0) {
+    try {
+      const parsed = JSON.parse(String(res.stdout || '').trim().split(/\r?\n/).pop() || '{}');
+      return { ok: true, detail: `${nodeBin} (${parsed.node || 'node'}, ABI ${parsed.abi || '?'})` };
+    } catch (_) {
+      return { ok: true, detail: nodeBin };
+    }
+  }
+  const errLine = String(res.stderr || res.stdout || `exit ${res.status}`).trim().split(/\r?\n/).find(l => /NODE_MODULE_VERSION|ERR_DLOPEN_FAILED|Error:/i.test(l))
+    || String(res.stderr || res.stdout || `exit ${res.status}`).trim().split(/\r?\n/)[0];
+  return { ok: false, detail: `${nodeBin}: ${errLine}` };
+}
+
+function inspectCursorAgentStatus() {
+  const bin = process.platform === 'win32' ? 'cursor-agent.cmd' : 'cursor-agent';
+  const res = spawnSync(bin, ['mcp', 'list'], {
+    encoding: 'utf8',
+    timeout: 5000,
+    windowsHide: true,
+    shell: process.platform === 'win32'
+  });
+  if (res.error || res.status !== 0) {
+    return { available: false, status: 'unavailable', line: '' };
+  }
+  const lines = String(res.stdout || '').split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+  const scopeLine = lines.find(l => /\bscopekeep\b/i.test(l));
+  if (!scopeLine) {
+    return { available: true, status: 'missing', line: '' };
+  }
+  if (/not loaded|needs approval|disabled|pending/i.test(scopeLine)) {
+    return { available: true, status: 'needs_approval', line: scopeLine };
+  }
+  if (/\bready\b|\bconnected\b|\benabled\b|\bloaded\b/i.test(scopeLine)) {
+    return { available: true, status: 'ready', line: scopeLine };
+  }
+  return { available: true, status: 'unknown', line: scopeLine };
 }
 
 function checkEditorConfig(check, label, inspection, initFlag, isDetected = false) {
@@ -238,7 +327,7 @@ function probeMcpStartup({ timeoutMs = 12000 } = {}) {
 
 function detectEditors(homeDir = homedir()) {
   const found = [];
-  if (existsSync(join(homeDir, '.cursor')) || existsSync(join(homeDir, 'AppData', 'Roaming', 'Cursor'))) found.push('cursor');
+  if (detectCursorInstalled(homeDir)) found.push('cursor');
   if (existsSync(join(homeDir, '.claude'))) found.push('claude-code');
   if (existsSync(dirname(getClaudeDesktopConfigPath()))) found.push('claude-desktop');
   if (existsSync(join(homeDir, '.continue')) || existsSync(join(homeDir, '.continue', 'config.json'))) found.push('continue');
@@ -536,30 +625,29 @@ export async function collectDoctorReport() {
       'Fix permissions on the ScopeKeep data directory (default ~/.scopekeep) or set SCOPEKEEP_DIR to a writable path.'
     );
 
-    const nativeProbe = probeNativeSqliteAddon();
+    const driverProbe = probeSqliteDriver();
     const nodeSqliteProbe = probeNodeSqlite();
-    if (nativeProbe.ok) {
-      check('Native SQLite', true, `better-sqlite3-multiple-ciphers loaded for ${process.version}`);
+    const activeDriver = driverProbe.driver || ACTIVE_SQLITE_DRIVER || 'sqlite-wasm-cipher';
+    if (driverProbe.ok) {
+      const driverDetail = driverProbe.driver === 'sqlite-wasm-cipher'
+        ? `sqlite-wasm-cipher (WASM, ABI-independent${driverProbe.sqliteVersion ? `, SQLite ${driverProbe.sqliteVersion}` : ''})`
+        : `${driverProbe.driver} loaded for ${process.version}`;
+      check('SQLite driver', true, driverDetail);
     } else {
       check(
-        'Native SQLite',
+        'SQLite driver',
         false,
-        nativeProbe.abiMismatch
-          ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Use Node.js 20/22/24 LTS or rebuild better-sqlite3-multiple-ciphers.`
-          : `native addon failed to load (${nativeProbe.error?.message || nativeProbe.error})`,
+        driverProbe.abiMismatch
+          ? `ABI mismatch for NODE_MODULE_VERSION ${process.versions.modules}; ${nodeSqliteProbe.ok ? 'built-in node:sqlite fallback is available for unencrypted databases' : 'no fallback driver is available'}. Remove SCOPEKEEP_SQLITE_DRIVER=native to use WASM, or rebuild better-sqlite3-multiple-ciphers.`
+          : `SQLite driver failed to load (${driverProbe.error?.message || driverProbe.error})`,
         nodeSqliteProbe.ok ? 'warning' : 'error',
-        'Use Node.js 20/22/24 LTS or run `npm rebuild better-sqlite3-multiple-ciphers`.'
+        'Unset SCOPEKEEP_SQLITE_DRIVER to use the default ABI-independent sqlite-wasm-cipher driver, or run `npm rebuild better-sqlite3-multiple-ciphers`.'
       );
     }
 
-    const vecProbe = probeOptionalSqliteVec();
-    check(
-      'sqlite-vec',
-      vecProbe.ok,
-      vecProbe.detail,
-      'warning',
-      'Reinstall dependencies with `npm install` so the optional sqlite-vec package is present. Search still works with the JS fallback.'
-    );
+    const activeVecBackend = activeDriver === 'sqlite-wasm-cipher'
+      ? 'js-blob'
+      : (VECTOR_BACKEND || (probeOptionalSqliteVec().ok ? 'sqlite-vec' : 'js-blob'));
 
     const modeInfo = resolveWorkspaceMode();
     let globalInfo = { disabled_by_db_override: false, path: null, active: 0 };
@@ -591,6 +679,30 @@ export async function collectDoctorReport() {
     try {
       const integrity = db.pragma('quick_check', { simple: true });
       check('SQLite integrity', integrity === 'ok', String(integrity));
+      let missingVectors = 0;
+      try {
+        const missingRow = db.prepare(
+          'SELECT COUNT(*) AS missing FROM memories WHERE valid_until IS NULL AND workspace_id = ? AND id NOT IN (SELECT rowid FROM memories_vec)'
+        ).get(WORKSPACE_ID);
+        missingVectors = Number(missingRow?.missing || 0);
+      } catch (_) {}
+      if (missingVectors > 0) {
+        check(
+          'Vector backend',
+          false,
+          `${activeVecBackend} (${missingVectors} active memory(ies) missing vector embeddings)`,
+          'warning',
+          'Start the ScopeKeep MCP server once so missing vector embeddings backfill automatically.'
+        );
+      } else {
+        check(
+          'Vector backend',
+          true,
+          activeVecBackend === 'js-blob'
+            ? 'js-blob (portable pure-JS vector search)'
+            : 'sqlite-vec'
+        );
+      }
       check(
         'Database encryption',
         DATABASE_ENCRYPTION_STATUS.enabled,
@@ -603,6 +715,13 @@ export async function collectDoctorReport() {
       );
     } catch (err) {
       check('SQLite integrity', false, formatCliDatabaseError(err));
+      check(
+        'Vector backend',
+        true,
+        activeVecBackend === 'js-blob'
+          ? 'js-blob (portable pure-JS vector search)'
+          : 'sqlite-vec'
+      );
       check('Database encryption', false, 'database could not be opened', 'warning');
     }
 
@@ -639,12 +758,104 @@ export async function collectDoctorReport() {
       );
     }
 
-    checkEditorConfig(check, 'Cursor MCP', inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor'), 'cursor', detectedSet.has('cursor'));
-    checkEditorConfig(check, 'Claude Code MCP', inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code'), 'claude-code', detectedSet.has('claude-code'));
-    checkEditorConfig(check, 'Claude Desktop', inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop'), 'claude-desktop', detectedSet.has('claude-desktop'));
-    checkEditorConfig(check, 'Continue MCP', inspectContinueConfig(join(homedir(), '.continue', 'config.json')), 'continue', detectedSet.has('continue'));
-    checkEditorConfig(check, 'Gemini MCP', inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini'), 'gemini', detectedSet.has('gemini'));
-    checkEditorConfig(check, 'Aider MCP', inspectAiderConfig(join(homedir(), '.aider.conf.yml')), 'aider', detectedSet.has('aider'));
+    const cursorInspection = inspectJsonMcpConfig(join(homedir(), '.cursor', 'mcp.json'), 'mcpServers', 'Cursor');
+    if (cursorInspection.configured && cursorInspection.valid) {
+      const cursorAgent = inspectCursorAgentStatus();
+      if (cursorAgent.available && cursorAgent.status === 'needs_approval') {
+        check(
+          'Cursor MCP',
+          false,
+          `${cursorInspection.path} (cursor-agent: needs approval)`,
+          'warning',
+          'In Cursor CLI run `cursor-agent mcp enable scopekeep`. In the Cursor app, enable it under MCP settings.'
+        );
+      } else if (cursorAgent.available && cursorAgent.status === 'ready') {
+        check('Cursor MCP', true, `${cursorInspection.path} (cursor-agent: ready)`);
+      } else {
+        check('Cursor MCP', true, cursorInspection.path);
+      }
+    } else {
+      checkEditorConfig(check, 'Cursor MCP', cursorInspection, 'cursor', detectedSet.has('cursor'));
+    }
+
+    const claudeCodeInspection = inspectJsonMcpConfig(join(homedir(), '.claude.json'), 'mcpServers', 'Claude Code');
+    const claudeDesktopInspection = inspectJsonMcpConfig(getClaudeDesktopConfigPath(), 'mcpServers', 'Claude Desktop');
+    const continueInspection = inspectContinueConfig(join(homedir(), '.continue', 'config.json'));
+    const geminiInspection = inspectJsonMcpConfig(join(homedir(), '.gemini', 'config', 'mcp_config.json'), 'mcpServers', 'Gemini');
+    const aiderInspection = inspectAiderConfig(join(homedir(), '.aider.conf.yml'));
+
+    checkEditorConfig(check, 'Claude Code MCP', claudeCodeInspection, 'claude-code', detectedSet.has('claude-code'));
+    checkEditorConfig(check, 'Claude Desktop', claudeDesktopInspection, 'claude-desktop', detectedSet.has('claude-desktop'));
+    checkEditorConfig(check, 'Continue MCP', continueInspection, 'continue', detectedSet.has('continue'));
+    checkEditorConfig(check, 'Gemini MCP', geminiInspection, 'gemini', detectedSet.has('gemini'));
+    checkEditorConfig(check, 'Aider MCP', aiderInspection, 'aider', detectedSet.has('aider'));
+
+    const configuredEditorEntries = [
+      ['VS Code', vscode],
+      ['Cursor', cursorInspection],
+      ['Claude Code', claudeCodeInspection],
+      ['Claude Desktop', claudeDesktopInspection],
+      ['Continue', continueInspection],
+      ['Gemini', geminiInspection],
+      ['Aider', aiderInspection]
+    ].filter(([, entry]) => entry.configured && entry.valid && entry.command);
+
+    if (configuredEditorEntries.length === 0) {
+      check('Editor Node ABI', false, 'no configured editors (skipped)', 'info');
+    } else if (driverProbe.abiIndependent) {
+      const missingNodes = [];
+      for (const [editorName, entry] of configuredEditorEntries) {
+        const launchNode = resolveEditorLaunchNode(entry.command);
+        if (launchNode && !existsSync(launchNode)) {
+          missingNodes.push(`${editorName} (Node binary not found: ${launchNode})`);
+        }
+      }
+      if (missingNodes.length > 0) {
+        check(
+          'Editor Node ABI',
+          false,
+          missingNodes.join('; '),
+          'warning',
+          'Re-run `scopekeep init` so editor configs point to an existing Node.js binary.'
+        );
+      } else {
+        check(
+          'Editor Node ABI',
+          true,
+          `${configuredEditorEntries.length} configured editor(s) verified (ABI-independent via ${activeDriver})`
+        );
+      }
+    } else {
+      const abiMismatches = [];
+      const probedCache = new Map();
+      for (const [editorName, entry] of configuredEditorEntries) {
+        const launchNode = resolveEditorLaunchNode(entry.command);
+        if (!launchNode) continue;
+        let probe = probedCache.get(launchNode);
+        if (!probe) {
+          probe = probeNodeBinaryLoadsNativeSqlite(launchNode);
+          probedCache.set(launchNode, probe);
+        }
+        if (!probe.ok) {
+          abiMismatches.push(`${editorName} (${probe.detail})`);
+        }
+      }
+      if (abiMismatches.length > 0) {
+        check(
+          'Editor Node ABI',
+          false,
+          abiMismatches.join('; '),
+          'warning',
+          'Re-run `scopekeep init` with the desired Node.js (so configs pin its absolute path) or run `npm rebuild better-sqlite3-multiple-ciphers`.'
+        );
+      } else {
+        check(
+          'Editor Node ABI',
+          true,
+          `${configuredEditorEntries.length} configured editor(s) verified against native SQLite addon`
+        );
+      }
+    }
     if (vscode.configured) {
       check(
         'Portable boundary',
@@ -701,7 +912,13 @@ export async function collectDoctorReport() {
       'warning'
     );
 
-    return { failures, warnings, report };
+    return {
+      failures,
+      warnings,
+      sqlite_driver: activeDriver,
+      vector_backend: activeVecBackend,
+      report
+    };
   } catch (err) {
     report.push({
       label: 'Doctor',
@@ -738,6 +955,8 @@ export async function runDoctor(argv = process.argv.slice(3)) {
       ok: result.failures === 0,
       failures: result.failures,
       warnings: result.warnings,
+      sqlite_driver: result.sqlite_driver || null,
+      vector_backend: result.vector_backend || null,
       checks: result.report
     }, null, 2));
   } else {

@@ -229,9 +229,130 @@ jobs:
           mkdir -p "$npm_config_cache"
           npm run test:e2e
 
+  abi-mismatch:
+    name: Cross-Node WASM ABI & npx cache (install Node 24, launch Node 26)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js 24 (install ABI)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies & warm shared npx cache under Node 24
+        run: |
+          npm ci
+          TARBALL="$(npm pack --silent | tail -n 1)"
+          echo "TARBALL=$PWD/$TARBALL" >> "$GITHUB_ENV"
+          NPX_HOME="$(mktemp -d)"
+          echo "NPX_HOME=$NPX_HOME" >> "$GITHUB_ENV"
+          HOME="$NPX_HOME" npx -y --package="$PWD/$TARBALL" scopekeep --version
+
+      - name: Set up Node.js 26 (different Node ABI)
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+
+      - name: Verify encrypted WASM round trip across Node 24 -> Node 26 (local + shared npx cache)
+        run: |
+          node --input-type=module -e '
+            import assert from "node:assert/strict";
+            import { spawn } from "node:child_process";
+            import { mkdtempSync, mkdirSync, readFileSync, readdirSync } from "node:fs";
+            import { tmpdir } from "node:os";
+            import { join, resolve } from "node:path";
+
+            const entry = resolve("index.js");
+            const tarball = process.env.TARBALL;
+            const sharedHome = process.env.NPX_HOME;
+
+            async function runEncryptedRoundTrip(cmd, args, env, marker) {
+              const child = spawn(cmd, args, { cwd: env.SCOPEKEEP_WORKSPACE_ROOT, env, stdio: ["pipe", "pipe", "pipe"] });
+              let buf = "";
+              let stderr = "";
+              const pending = new Map();
+              let nextId = 1;
+              child.stderr.on("data", d => { stderr += d.toString("utf8"); });
+              child.stdout.on("data", d => {
+                buf += d.toString("utf8");
+                let i;
+                while ((i = buf.indexOf("\n")) >= 0) {
+                  const line = buf.slice(0, i).trim();
+                  buf = buf.slice(i + 1);
+                  if (!line) continue;
+                  const m = JSON.parse(line);
+                  if (pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+                }
+              });
+              const rpc = (method, params) => new Promise((resolveRpc, reject) => {
+                const id = nextId++;
+                const t = setTimeout(() => reject(new Error(`timeout ${method}; stderr=${stderr}`)), 25000);
+                pending.set(id, m => { clearTimeout(t); resolveRpc(m); });
+                child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n");
+              });
+              try {
+                await rpc("initialize", { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "wasm-ci", version: "1.0" } });
+                child.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+                const list = await rpc("tools/list", {});
+                assert.equal(list.result?.tools?.length, 8, JSON.stringify(list));
+                const added = await rpc("tools/call", { name: "add_memory", arguments: { content: `Decision: ${marker} encrypted WASM verified` } });
+                assert.equal(added.result?.isError, undefined, JSON.stringify(added));
+                assert.doesNotMatch(added.result.content[0].text, /"error"/);
+                const found = await rpc("tools/call", { name: "search_memories", arguments: { query: marker } });
+                assert.equal(found.result?.isError, undefined, JSON.stringify(found));
+                assert.match(found.result.content[0].text, new RegExp(marker));
+              } finally {
+                child.kill();
+              }
+            }
+
+            // 1. Local checkout installed on Node 24 -> launched on Node 26 with encryption enabled
+            const base = mkdtempSync(join(tmpdir(), "scopekeep-ci-wasm-"));
+            const home = join(base, "home");
+            const ws = join(base, "ws");
+            mkdirSync(home, { recursive: true });
+            mkdirSync(ws, { recursive: true });
+            const localEnv = {
+              ...process.env,
+              NODE_ENV: "production",
+              HOME: home,
+              USERPROFILE: home,
+              SCOPEKEEP_DIR: join(home, ".scopekeep"),
+              SCOPEKEEP_WORKSPACE_ROOT: ws,
+              SCOPEKEEP_DISABLE_DB_ENCRYPTION: "0",
+              SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: "1"
+            };
+            await runEncryptedRoundTrip(process.execPath, [entry], localEnv, "CrossNodeWasmLocal84");
+
+            const wsDir = join(home, ".scopekeep", "workspaces");
+            const wsId = readdirSync(wsDir)[0];
+            const dbHdr = readFileSync(join(wsDir, wsId, "scopekeep.db")).subarray(0, 16).toString("binary");
+            assert.notEqual(dbHdr, "SQLite format 3\u0000", "WASM DB must be encrypted on disk");
+
+            // 2. Shared ~/.npm/_npx cache warmed on Node 24 -> launched via npx on Node 26 with encryption enabled
+            const npxWs = join(base, "npx-ws");
+            mkdirSync(npxWs, { recursive: true });
+            const npxEnv = {
+              ...process.env,
+              NODE_ENV: "production",
+              HOME: sharedHome,
+              USERPROFILE: sharedHome,
+              SCOPEKEEP_DIR: join(sharedHome, ".scopekeep"),
+              SCOPEKEEP_WORKSPACE_ROOT: npxWs,
+              SCOPEKEEP_DISABLE_DB_ENCRYPTION: "0",
+              SCOPEKEEP_LIGHTWEIGHT_EMBEDDINGS: "1"
+            };
+            await runEncryptedRoundTrip("npx", ["-y", `--package=${tarball}`, "scopekeep"], npxEnv, "CrossNodeWasmNpx84");
+            console.log("Cross-Node WASM ABI & shared npx cache CI check passed (Node 24 -> Node 26, encrypted).");
+          '
+
   publish:
     name: Publish to npm
-    needs: [test, test-macos, npm-compat, docker, restricted-env]
+    needs: [test, test-macos, npm-compat, docker, restricted-env, abi-mismatch]
     runs-on: ubuntu-latest
     timeout-minutes: 20
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.publish == true)

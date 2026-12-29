@@ -34,7 +34,7 @@ test('required docs guides exist and README stays scannable', () => {
 test('troubleshooting maps every doctor check label', () => {
   const troubleshooting = readFileSync(join(REPO, 'docs/troubleshooting.md'), 'utf8');
   for (const label of [
-    'Node.js', 'npm', 'git', 'Data dir write', 'Native SQLite', 'sqlite-vec',
+    'Node.js', 'npm', 'git', 'Data dir write', 'SQLite driver', 'Vector backend',
     'Memory mode', 'Workspace access', 'SQLite integrity', 'Database encryption',
     'Editors detected', 'VS Code MCP', 'Cursor MCP', 'Claude Code MCP',
     'Claude Desktop', 'Continue MCP', 'Gemini MCP', 'Aider MCP',

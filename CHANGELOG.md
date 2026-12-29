@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Security hardening (#60)**:
+  - Data directories are created with POSIX `0700`; key, token, and database files are restricted to `0600`, with best-effort Windows ACL tightening via `icacls`.
+  - `hashFileNormalized` refuses to hash a symlink path so a swapped link cannot be followed during anchor hashing.
+  - npm overrides updated to patched transitive versions that still support Node.js 20 (`hono@4.13.28`, `@hono/node-server@2.1.6`, `body-parser@2.4.0`, `fast-uri@3.1.9`, and related packages).
 - **Code anchors treat unverifiable recall paths as stale (#54)**:
   - If an anchored file is later replaced by an escaping symlink, a secret/credential path, or otherwise fails recall-time validation, the memory is marked `stale: true` with `stale_reason: "anchor_unverifiable"` and the path listed in `stale_paths`. The rejected target is never read or hashed.
   - `workspace_root_missing` still produces no stale flag.

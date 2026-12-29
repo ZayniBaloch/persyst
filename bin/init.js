@@ -25,6 +25,7 @@ import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
 import { getScopeKeepDir } from '../src/paths.js';
+import { ensurePrivateDir } from '../src/fs-secure.js';
 import { computeWorkspaceId } from '../src/workspace.js';
 import { formatCliDatabaseError } from '../src/sqlite-compat.js';
 import {
@@ -601,7 +602,7 @@ async function runSetup(options) {
 
   if (!options.minimal) {
     console.log('  [1/4] Initializing keypairs & DB folders...');
-    mkdirSync(CONFIG_DIR, { recursive: true });
+    ensurePrivateDir(CONFIG_DIR);
     initializeKeys();
     console.log('     [OK] Cryptographic keypairs generated');
 

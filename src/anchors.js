@@ -17,7 +17,7 @@
 
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs';
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'fs';
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'path';
 
 export const MAX_EXPLICIT_ANCHORS = 10;
@@ -227,7 +227,32 @@ export function validateAnchorPath(rawPath, projectRoot, { allowMissing = false 
  * Compute SHA-256 hex digest of a file with CRLF normalized to LF.
  */
 export function hashFileNormalized(filePath) {
-  const buf = readFileSync(filePath);
+  const lst = lstatSync(filePath);
+  if (lst.isSymbolicLink()) {
+    throw new Error('refusing to hash a symlink');
+  }
+  if (!lst.isFile()) {
+    throw new Error('refusing to hash a non-file');
+  }
+  const noFollow = constants.O_NOFOLLOW || 0;
+  let buf;
+  if (noFollow) {
+    const fd = openSync(filePath, constants.O_RDONLY | noFollow);
+    try {
+      buf = Buffer.alloc(lst.size);
+      let offset = 0;
+      while (offset < buf.length) {
+        const n = readSync(fd, buf, offset, buf.length - offset, offset);
+        if (n <= 0) break;
+        offset += n;
+      }
+      buf = buf.subarray(0, offset);
+    } finally {
+      closeSync(fd);
+    }
+  } else {
+    buf = readFileSync(filePath);
+  }
   // Normalize CRLF (\r\n) -> LF (\n) on raw bytes without corrupting non-UTF8 sequences
   let hasCrLf = false;
   for (let i = 0; i < buf.length - 1; i++) {

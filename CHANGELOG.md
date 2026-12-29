@@ -9,8 +9,18 @@ public alpha; versions before 3.0.0 may break without notice.
   - Doctor now checks Node/npm against `engines`, git, data-dir write access, native SQLite, optional sqlite-vec, detected editors and config validity, git/Claude hooks, and MCP stdio startup.
   - Failures print a pass/fail table with exact fix instructions and exit non-zero. `--json` emits the same report as JSON.
   - `init` runs the same checks after a non-dry-run setup.
+- **Security hardening (#60)**:
+  - Data directories are created with POSIX `0700`; key, token, and database files are restricted to `0600`, with best-effort Windows ACL tightening via `icacls`.
+  - `hashFileNormalized` refuses to hash a symlink path so a swapped link cannot be followed during anchor hashing.
+  - npm overrides updated to patched transitive versions that still support Node.js 20 (`hono@4.13.28`, `@hono/node-server@2.1.6`, `body-parser@2.4.0`, `fast-uri@3.1.9`, and related packages).
+- **Code anchors treat unverifiable recall paths as stale (#54)**:
+  - If an anchored file is later replaced by an escaping symlink, a secret/credential path, or otherwise fails recall-time validation, the memory is marked `stale: true` with `stale_reason: "anchor_unverifiable"` and the path listed in `stale_paths`. The rejected target is never read or hashed.
+  - `workspace_root_missing` still produces no stale flag.
+- **Hook npx child no longer passes `--profile` to published alpha.3 (#70)**:
+  - The npx launch path now runs `npx -y <packageSpec>` with no `--profile` flag. Setup's pin and the `@alpha` fallback both resolve to published `@zainbaluch/scopekeep@3.0.0-alpha.3`, which rejects `--profile` with `Unknown command: --profile` and exits 2.
+  - The hook still forces `SCOPEKEEP_TOOL_PROFILE=full` plus the legacy aliases, which published alpha.3 honors (23 tools). The local entry path continues to pass `--profile full`.
 - **Hook child MCP profile isolation (#52)**:
-  - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
+  - `hooks/persyst-hook.js` forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases) on its internal MCP child, so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook. The local entry also passes `--profile full`.
   - The interactive MCP server default remains `core` (8 tools).
 - **CLI/SQLite startup hardening**:
   - Database connections now open lazily, so `--help`, `--version`, `init --help`, and editor-config setup no longer crash or create workspace databases just by importing modules.

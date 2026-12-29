@@ -29,8 +29,10 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # macOS coverage runs in the non-blocking test-macos job below so
+      # GitHub-hosted macOS runner queue cancellations cannot block PRs or publish (#48).
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest]
         node-version: ['20.19.0', '20', '22', '24', '26']
 
     steps:
@@ -59,18 +61,66 @@ jobs:
           node -v
           npm -v
           # Node 20's bundled npm ships node-gyp 10, which cannot detect
-          # Visual Studio 2026 on current windows-latest images. Rebuild the
-          # native addon with a node-gyp that understands VS 18.
+          # Visual Studio 2026 on current windows-latest images. Point npm at
+          # node-gyp 12 for both `npm ci` and nested `npm install` calls in
+          # `npm run test:e2e` so Visual Studio 18 is detected consistently.
           if [ "$RUNNER_OS" = "Windows" ]; then
             major="$(node -p "process.versions.node.split('.')[0]")"
             if [ "$major" = "20" ]; then
-              npm ci --ignore-scripts
-              cd node_modules/better-sqlite3-multiple-ciphers
-              npx --yes prebuild-install || npx --yes node-gyp@12.2.0 rebuild --release
-              exit 0
+              GYP_DIR="$RUNNER_TEMP/node-gyp-12"
+              mkdir -p "$GYP_DIR"
+              npm install --prefix "$GYP_DIR" --no-save --no-audit --no-fund node-gyp@12.2.0
+              GYP_BIN="$(node -p "require('path').resolve(process.env.RUNNER_TEMP, 'node-gyp-12', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js')")"
+              GYP_BIN_DIR="$(node -p "require('path').resolve(process.env.RUNNER_TEMP, 'node-gyp-12', 'node_modules', '.bin')")"
+              echo "npm_config_node_gyp=$GYP_BIN" >> "$GITHUB_ENV"
+              echo "$GYP_BIN_DIR" >> "$GITHUB_PATH"
+              export npm_config_node_gyp="$GYP_BIN"
             fi
           fi
           npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Unit tests
+        run: npm test
+        env:
+          NODE_ENV: test
+
+      - name: Packed-tarball smoke test
+        run: npm run test:e2e
+
+  test-macos:
+    name: Test (Node ${{ matrix.node-version }}, macos-latest, non-blocking)
+    runs-on: macos-latest
+    continue-on-error: true
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: ['20.19.0', '20', '22', '24', '26']
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || '' }}
+
+      - name: Set up Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node-version }}
+          cache: npm
+
+      - name: Guard against personal paths in tracked files
+        shell: bash
+        run: |
+          if git grep -nE '(/home/[a-z]|/Users/[a-z]|C:\\Users\\)' -- . ':!.github/workflows/ci.yml'; then
+            echo '::error::Personal home-directory path found in tracked files (see above). Untrack generated rule files and scrub paths.'
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
 
       - name: Lint
         run: npm run lint

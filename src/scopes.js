@@ -20,13 +20,12 @@
 import { createRequire } from 'module';
 import { dirname, join } from 'path';
 import {
-  chmodSync,
   existsSync,
-  mkdirSync,
   readFileSync,
   unlinkSync,
   writeFileSync
 } from 'fs';
+import { ensurePrivateDir, restrictPrivateFile } from './fs-secure.js';
 import { createHash, randomBytes } from 'crypto';
 import {
   DB_DIR,
@@ -178,7 +177,7 @@ export function writeWorkspaceSealedSetting(sealed, {
   const existing = readJsonSafe(settingsPath) || {};
 
   if (sealed) {
-    mkdirSync(dirname(settingsPath), { recursive: true });
+    ensurePrivateDir(dirname(settingsPath));
     const next = { ...existing, sealed: true };
     writeFileSync(settingsPath, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
     return { path: settingsPath, written: true, sealed: true };
@@ -311,14 +310,14 @@ function getGlobalDatabaseKey(dbPath, encryptionEnabled) {
     process.env.SCOPEKEEP_DB_KEY_FILE ||
     join(dirname(dbPath), 'scopekeep.key');
   if (!existsSync(keyPath)) {
-    mkdirSync(dirname(keyPath), { recursive: true });
+    ensurePrivateDir(dirname(keyPath));
     writeFileSync(keyPath, `${randomBytes(32).toString('hex')}\n`, {
       encoding: 'utf8',
       mode: 0o600,
       flag: 'wx'
     });
   }
-  try { chmodSync(keyPath, 0o600); } catch (_) {}
+  restrictPrivateFile(keyPath);
   const material = readFileSync(keyPath, 'utf8').trim();
   if (material.length < 32) {
     throw new Error(`ScopeKeep global database key file is invalid: ${keyPath}`);
@@ -328,7 +327,7 @@ function getGlobalDatabaseKey(dbPath, encryptionEnabled) {
 
 function createGlobalStoreInstance(dbPath) {
   if (dbPath !== ':memory:') {
-    mkdirSync(dirname(dbPath), { recursive: true });
+    ensurePrivateDir(dirname(dbPath));
   }
 
   const forceEncrypted = process.env.SCOPEKEEP_FORCE_DB_ENCRYPTION === '1';

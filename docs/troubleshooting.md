@@ -1,0 +1,61 @@
+# Troubleshooting
+
+Run:
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+```
+
+Doctor prints `PASS`, `WARN`, or `FAIL`. Blocking `FAIL` rows exit with status `1` and include a `fix:` line. `--json` prints the same checks as JSON.
+
+Warnings do not fail doctor. Failures do.
+
+## Blocking checks
+
+| Check | Typical failure | Fix |
+| --- | --- | --- |
+| Node.js | Version is below `>=20.19.0` | Install Node.js `>=20.19.0` from https://nodejs.org and re-run doctor. |
+| npm | `npm` is missing or not on `PATH` | Install npm with Node.js, ensure `npm` is on `PATH`, then re-run doctor. |
+| git | `git` is missing or not on `PATH` | Install Git from https://git-scm.com and ensure `git` is on `PATH`. |
+| Data dir write | `~/.scopekeep` (or `SCOPEKEEP_DIR`) is not writable | Fix permissions on the data directory or set `SCOPEKEEP_DIR` to a writable path. |
+| Native SQLite | `better-sqlite3-multiple-ciphers` failed to load and no fallback is available | Use Node.js 20/22/24 LTS or run `npm rebuild better-sqlite3-multiple-ciphers`. |
+| Memory mode | Workspace mode or global DB could not be read | Re-run with `SCOPEKEEP_DEBUG=1` and fix the reported database error. |
+| Workspace access | Workspace root is not readable and writable | Grant read/write access, or set `SCOPEKEEP_WORKSPACE_ROOT` to a writable path. |
+| SQLite integrity | Database could not be opened or `quick_check` failed | Fix the native addon / encryption error printed by doctor, then re-run. |
+| VS Code MCP | `.vscode/mcp.json` exists but is invalid, unpinned, or missing the server | Re-run `scopekeep init --mcp=vscode` after fixing or removing the broken file. |
+| Cursor MCP | `~/.cursor/mcp.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=cursor` after fixing the file. |
+| Claude Code MCP | `~/.claude.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=claude-code` after fixing the file. |
+| Claude Desktop | Claude Desktop config exists but is invalid JSON | Re-run `scopekeep init --mcp=claude-desktop` after fixing the file. |
+| Continue MCP | `~/.continue/config.json` exists but is invalid JSON | Re-run `scopekeep init --mcp=continue` after fixing the file. |
+| Gemini MCP | Gemini MCP config exists but is invalid JSON | Re-run `scopekeep init --mcp=gemini` after fixing the file. |
+| Aider MCP | `~/.aider.conf.yml` exists but cannot be read | Re-run `scopekeep init --mcp=aider` after fixing the file. |
+| MCP server startup | stdio `initialize` / `tools/list` failed or timed out | Run `scopekeep --help` and `node index.js` from the package, then fix Node/native SQLite errors shown on stderr. |
+| Doctor | Unexpected exception while collecting checks | Re-run with `SCOPEKEEP_DEBUG=1` or `--debug` for details. |
+
+## Warnings
+
+| Check | Meaning | Fix |
+| --- | --- | --- |
+| Native SQLite | Native addon failed, but `node:sqlite` fallback is available for unencrypted databases | Prefer Node.js 20/22/24 LTS or rebuild the native addon if you need encryption. |
+| sqlite-vec | Optional `sqlite-vec` package is missing | Reinstall dependencies with `npm install`. Search still works with the JS fallback. |
+| Database encryption | Encryption is disabled by configuration or native-addon fallback | Enable the native SQLCipher addon, or leave encryption off only if you set `SCOPEKEEP_DISABLE_DB_ENCRYPTION=1` on purpose. |
+| Editors detected | Informational list of editors found on this machine | Run `scopekeep init --mcp=<editor>` for the editor you use. |
+| VS Code MCP | Config not found | Run `scopekeep init --mcp=vscode`. |
+| Cursor MCP | Config not found | Run `scopekeep init --mcp=cursor` if you use Cursor. |
+| Claude Code MCP | Config not found | Run `scopekeep init --mcp=claude-code` if you use Claude Code. |
+| Claude Desktop | Config not found | Run `scopekeep init --mcp=claude-desktop` if you use Claude Desktop. |
+| Continue MCP | Config not found | Run `scopekeep init --mcp=continue` if you use Continue. |
+| Gemini MCP | Config not found | Run `scopekeep init --mcp=gemini` if you use Gemini. |
+| Aider MCP | Config not found | Run `scopekeep init --mcp=aider` if you use Aider. |
+| Portable boundary | VS Code config does not use `${workspaceFolder}` | Re-run `scopekeep init --mcp=vscode`. |
+| Claude compaction | SessionStart hook is missing or does not cover `compact` | Run `scopekeep setup`. |
+| Git post-commit hook | Git repo has no ScopeKeep `post-commit` hook | Re-run `scopekeep init` without `--no-hook`. |
+| Transcript capture | Capture is explicitly enabled | Leave capture off unless you opted in with `SCOPEKEEP_CAPTURE_ENABLED=1`. |
+
+## JSON mode
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor --json
+```
+
+`ok` is `true` only when `failures` is `0`.

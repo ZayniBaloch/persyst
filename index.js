@@ -80,6 +80,18 @@ if (process.platform === 'win32') {
 }
 
 // Handle subcommands before starting the server
+const {
+  formatCliError,
+  isDebugEnabled,
+  printCommandHelp,
+  printRootHelp,
+  stripCliFlags
+} = await import('./src/cli-ux.js');
+
+if (process.argv.includes('--debug') || process.argv.includes('--no-color')) {
+  process.argv = [process.argv[0], process.argv[1], ...stripCliFlags(process.argv.slice(2))];
+}
+
 const subcommand = process.argv[2];
 
 const COMMANDS = {
@@ -103,22 +115,7 @@ const COMMANDS = {
 };
 
 function printHelp() {
-  console.log('ScopeKeep - governed memory for AI coding tools (shared by default, opt-in sealed mode)');
-  console.log('');
-  console.log('Usage:');
-  console.log('  scopekeep [--profile core|full|compact]  Start the MCP server on stdio (default profile: core)');
-  console.log('  scopekeep <command>                      Run a command');
-  console.log('  scopekeep --help                         Show this help');
-  console.log('  scopekeep --version                      Show the version');
-  console.log('');
-  console.log('Server flags:');
-  console.log('  --profile <mode>  MCP tool profile: core (default, 8 tools), full (all 23), compact (5 + router)');
-  console.log('  --compact         Legacy alias for --profile compact');
-  console.log('');
-  console.log('Commands:');
-  for (const [name, desc] of Object.entries(COMMANDS)) {
-    console.log(`  ${name.padEnd(16)} ${desc}`);
-  }
+  printRootHelp(COMMANDS);
 }
 
 if (subcommand === '--help' || subcommand === '-h' || subcommand === 'help') {
@@ -165,6 +162,13 @@ if (subcommand && !KNOWN_SUBCOMMANDS.has(subcommand) && !isServerStartupFlag(sub
   process.exit(2);
 }
 
+if (subcommand && KNOWN_SUBCOMMANDS.has(subcommand) && (process.argv.includes('--help') || process.argv.includes('-h'))) {
+  if (subcommand !== 'init') {
+    printCommandHelp(subcommand);
+    process.exit(0);
+  }
+}
+
 try {
   if (subcommand === 'daemon') {
     await import('./bin/daemon.js');
@@ -208,7 +212,7 @@ try {
     await runPrivacyCommand(subcommand);
   } else if (subcommand === 'doctor' || subcommand === 'status') {
     const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
-    if (subcommand === 'doctor') runDoctor();
+    if (subcommand === 'doctor') await runDoctor();
     else runStatus();
   } else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
     const { runSavings } = await import('./bin/savings.js');
@@ -239,11 +243,12 @@ try {
     await startServer().catch(async err => {
       const { formatCliDatabaseError } = await import('./src/sqlite-compat.js');
       console.error('[ERROR] ScopeKeep failed to start:', formatCliDatabaseError(err));
+      if (isDebugEnabled() && err?.stack) console.error(err.stack);
       process.exit(1);
     });
   }
 } catch (err) {
   const { formatCliDatabaseError } = await import('./src/sqlite-compat.js');
-  console.error(formatCliDatabaseError(err));
+  console.error(formatCliDatabaseError(err) || formatCliError(err));
   process.exit(1);
 }

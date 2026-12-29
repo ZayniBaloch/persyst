@@ -25,6 +25,7 @@ import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
 import { getScopeKeepDir } from '../src/paths.js';
+import { ensurePrivateDir } from '../src/fs-secure.js';
 import { computeWorkspaceId } from '../src/workspace.js';
 import { formatCliDatabaseError } from '../src/sqlite-compat.js';
 import {
@@ -465,6 +466,12 @@ function printInitHelp() {
   console.log('                   if --sealed/--shared); no rule files, git hook, or ingestion');
   console.log('  --no-ingest      Skip baseline repository ingestion');
   console.log('  --no-hook        Skip the git post-commit hook');
+  console.log('');
+  console.log('Examples:');
+  console.log('  scopekeep init');
+  console.log('  scopekeep init --mcp=vscode,cursor');
+  console.log('  scopekeep init --sealed --commit-config');
+  console.log('  scopekeep init --dry-run');
 }
 
 const HOOK_MARKER = '# ScopeKeep Git Commit Ingestion Hook';
@@ -601,7 +608,7 @@ async function runSetup(options) {
 
   if (!options.minimal) {
     console.log('  [1/4] Initializing keypairs & DB folders...');
-    mkdirSync(CONFIG_DIR, { recursive: true });
+    ensurePrivateDir(CONFIG_DIR);
     initializeKeys();
     console.log('     [OK] Cryptographic keypairs generated');
 
@@ -683,10 +690,20 @@ async function runSetup(options) {
     console.log('  Setup complete: ScopeKeep is configured for this workspace.');
     console.log('');
     console.log('  Next steps:');
-    console.log('    1. In VS Code, run "MCP: List Servers" and start ScopeKeep.');
-    console.log('    2. Review the configuration and approve the first-run trust prompt.');
+    console.log('    1. Restart your editor and start the ScopeKeep MCP server.');
+    console.log('    2. Approve the first-run trust prompt if your editor asks.');
+    console.log('    3. Run `scopekeep doctor` if a client cannot see the server.');
   }
   console.log('');
+
+  if (!options.dryRun) {
+    const { runDoctor } = await import('./diagnostics.js');
+    const doctor = await runDoctor([]);
+    if (doctor.failures > 0) {
+      failures += doctor.failures;
+      process.exitCode = 1;
+    }
+  }
   return { failures };
 }
 

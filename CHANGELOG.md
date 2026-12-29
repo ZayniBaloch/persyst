@@ -8,7 +8,26 @@ public alpha; versions before 3.0.0 may break without notice.
 - **Cross-platform CI**:
   - GitHub Actions now tests Ubuntu, macOS, and Windows across Node 20.19.0, 20, 22, 24, and 26, plus npm 9/10, Docker Alpine/Debian, and a restricted-HOME job (with macOS in a non-blocking job so runner queue cancellations never block releases).
   - Added `npm run lint` and a packed-tarball `npx` smoke test covering init, MCP profiles, memory add/search/export, sealed vs shared mode, and the compact hook.
-  - Windows smoke cleanup waits for MCP children and retries directory removal. Restricted-HOME runs keep the npm cache on a writable path. Node 20 on Windows points `npm_config_node_gyp` at node-gyp 12 so both `npm ci` and nested tarball installs detect Visual Studio 2026. Alpine/musl accepts the documented sqlite-vec JS fallback when the glibc prebuild cannot load.
+  - Windows smoke cleanup waits for MCP children and retries directory removal. Restricted-HOME runs keep the npm cache on a writable path. Node 20 on Windows upgrades to npm 11 (bundling node-gyp 12.4+) so both `npm ci` and nested tarball installs detect Visual Studio 2026. Alpine/musl accepts the documented sqlite-vec JS fallback when the glibc prebuild cannot load.
+- **CLI UX**:
+  - Every command supports `--help` with examples. Root help documents zero-flag `scopekeep init`.
+  - CLI errors print a message without a stack trace unless `--debug` or `SCOPEKEEP_DEBUG=1`.
+  - ANSI color is disabled for `NO_COLOR`, `CI`, non-TTY, `--no-color`, and `--json`.
+  - Successful `init` prints a short next-steps list.
+- **Docs and guides (#58, #53)**:
+  - README now points to `docs/` for prerequisites, quickstart, editor setup, troubleshooting, Windows/WSL notes, and `--profile`.
+  - Public HTML docs describe the default `core` profile (8 tools) and the `--profile full` opt-in.
+- **`scopekeep doctor` preflight (#57)**:
+  - Doctor now checks Node/npm against `engines`, git, data-dir write access, native SQLite, optional sqlite-vec, detected editors and config validity, git/Claude hooks, and MCP stdio startup.
+  - Failures print a pass/fail table with exact fix instructions and exit non-zero. `--json` emits the same report as JSON.
+  - `init` runs the same checks after a non-dry-run setup.
+- **Security hardening (#60)**:
+  - Data directories are created with POSIX `0700`; key, token, and database files are restricted to `0600`, with best-effort Windows ACL tightening via `icacls`.
+  - `hashFileNormalized` refuses to hash a symlink path so a swapped link cannot be followed during anchor hashing.
+  - npm overrides updated to patched transitive versions that still support Node.js 20 (`hono@4.13.28`, `@hono/node-server@2.1.6`, `body-parser@2.4.0`, `fast-uri@3.1.9`, and related packages).
+- **Code anchors treat unverifiable recall paths as stale (#54)**:
+  - If an anchored file is later replaced by an escaping symlink, a secret/credential path, or otherwise fails recall-time validation, the memory is marked `stale: true` with `stale_reason: "anchor_unverifiable"` and the path listed in `stale_paths`. The rejected target is never read or hashed.
+  - `workspace_root_missing` still produces no stale flag.
 - **Hook npx child no longer passes `--profile` to published alpha.3 (#70)**:
   - The npx launch path now runs `npx -y <packageSpec>` with no `--profile` flag. Setup's pin and the `@alpha` fallback both resolve to published `@zainbaluch/scopekeep@3.0.0-alpha.3`, which rejects `--profile` with `Unknown command: --profile` and exits 2.
   - The hook still forces `SCOPEKEEP_TOOL_PROFILE=full` plus the legacy aliases, which published alpha.3 honors (23 tools). The local entry path continues to pass `--profile full`.

@@ -199,7 +199,7 @@
         <p class="section-copy">Everything ships inside one local package &mdash; no cloud sync, no external vector DB, no accounts. Run the bundled verification suite on your own machine anytime.</p>
         <div class="spec-grid">
           <article class="spec"><div class="spec-number">100%</div><div class="spec-label">Local-first &amp; slim default</div><div class="spec-detail">SQLite + 384-dim deterministic lightweight embeddings by default (zero ONNX download). Optional MiniLM semantic search via <code>npm install @huggingface/transformers</code> (~700 MB with ONNX runtimes).</div></article>
-          <article class="spec"><div class="spec-number">23 Tools</div><div class="spec-label">Full MCP tool surface</div><div class="spec-detail">Auto-recall, auto-save, hybrid RRF search, bi-temporal time travel, git ingest, knowledge graph, token ROI, and audit verification.</div></article>
+          <article class="spec"><div class="spec-number">8 Tools</div><div class="spec-label">Core MCP profile by default</div><div class="spec-detail">Default <code>core</code> profile exposes 8 everyday tools. Opt into the complete surface with <code>--profile full</code>.</div></article>
           <article class="spec"><div class="spec-number">Ed25519</div><div class="spec-label">Signed retrieval evidence</div><div class="spec-detail">SHA-256 hash-chained attestations record scope and mode (<code>shared</code> or <code>sealed</code>), proving what was returned, when, and to which agent.</div></article>
           <article class="spec"><div class="spec-number">$0</div><div class="spec-label">MIT-licensed core</div><span class="free-badge">Public alpha &middot; Zero telemetry</span><div class="spec-detail">Free local engine with JSONL &amp; privacy exports and verified <code>purge-workspace</code> / <code>purge-global</code> commands.</div></article>
         </div>
@@ -210,7 +210,7 @@
       <div class="container">
         <div class="mono section-kicker">AT-A-GLANCE REFERENCE</div>
         <h2 class="section-title" id="ref-title">The stack behind the memory.</h2>
-        <p class="section-copy">Need CLI flags, environment variables, HTTP endpoints, or all 23 MCP tools? Jump straight into the <a href="docs.html" style="color:var(--blue);font-weight:800">complete searchable documentation &rarr;</a></p>
+        <p class="section-copy">Need CLI flags, environment variables, HTTP endpoints, or the full MCP tool profile? Jump straight into the <a href="docs.html" style="color:var(--blue);font-weight:800">complete searchable documentation &rarr;</a></p>
         <div class="table-wrap"><table class="model-table">
           <caption>ScopeKeep technical reference</caption>
           <thead><tr><th scope="col">Component</th><th scope="col">Details</th></tr></thead>
@@ -272,7 +272,7 @@
     <div class="container cta">
       <div>
         <h2>Ready for the full operations manual?</h2>
-        <p>Every CLI command, all 23 MCP tools, client configs, HTTP gateway API, and Linux/macOS/Windows instructions in one searchable page.</p>
+        <p>Every CLI command, core and full MCP tool profiles, client configs, HTTP gateway API, and Linux/macOS/Windows instructions in one searchable page.</p>
       </div>
       <div class="cta-actions">
         <a class="button blue" href="docs.html">Open Full Docs <span class="arrow">&rarr;</span></a>
@@ -289,7 +289,7 @@
         <div class="socials"><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">GitHub</a><a href="docs.html">Docs</a></div>
       </div>
       <div class="footer-col"><h4>Documentation</h4><a href="docs.html#connection-lifecycle">How It Connects</a><a href="docs.html#clients">Client Setup</a><a href="docs.html#cross-platform">Linux / macOS / Windows</a><a href="docs.html#memory-ops">Inspect &amp; Export</a></div>
-      <div class="footer-col"><h4>Reference</h4><a href="docs.html#cli-reference">CLI Commands</a><a href="docs.html#mcp-tools">23 MCP Tools</a><a href="docs.html#http-gateway">HTTP Gateway &amp; Monitor</a><a href="docs.html#env-vars">Environment Variables</a></div>
+      <div class="footer-col"><h4>Reference</h4><a href="docs.html#cli-reference">CLI Commands</a><a href="docs.html#mcp-tools">MCP Tools</a><a href="docs.html#http-gateway">HTTP Gateway &amp; Monitor</a><a href="docs.html#env-vars">Environment Variables</a></div>
       <div class="footer-col"><h4>Architecture</h4><a href="docs.html#architecture">Encryption &amp; Bi-Temporal</a><a href="#governance">Governance &amp; Audits</a><a href="docs.html#troubleshooting">Troubleshooting</a></div>
       <div class="footer-col"><h4>Project</h4><a href="https://github.com/ZayniBaloch/persyst" target="_blank" rel="noopener">Repository</a><a href="https://github.com/ZayniBaloch/persyst/issues" target="_blank" rel="noopener">Issues</a><a href="https://github.com/ZayniBaloch/persyst/blob/master/LICENSE" target="_blank" rel="noopener">MIT License</a></div>
     </div>

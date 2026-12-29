@@ -5,6 +5,9 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Docs and guides (#58, #53)**:
+  - README now points to `docs/` for prerequisites, quickstart, editor setup, troubleshooting, Windows/WSL notes, and `--profile`.
+  - Public HTML docs describe the default `core` profile (8 tools) and the `--profile full` opt-in.
 - **`scopekeep doctor` preflight (#57)**:
   - Doctor now checks Node/npm against `engines`, git, data-dir write access, native SQLite, optional sqlite-vec, detected editors and config validity, git/Claude hooks, and MCP stdio startup.
   - Failures print a pass/fail table with exact fix instructions and exit non-zero. `--json` emits the same report as JSON.

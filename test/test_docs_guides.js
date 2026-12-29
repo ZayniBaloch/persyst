@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+
+import assert from 'node:assert/strict';
+import { existsSync, readFileSync } from 'node:fs';
+import { join, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+const GUIDES = [
+  'docs/prerequisites.md',
+  'docs/quickstart.md',
+  'docs/editors.md',
+  'docs/troubleshooting.md',
+  'docs/windows-wsl.md',
+  'docs/profiles.md'
+];
+
+test('required docs guides exist and README stays scannable', () => {
+  for (const relative of GUIDES) {
+    assert.equal(existsSync(join(REPO, relative)), true, `${relative} must exist`);
+  }
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+  assert.match(readme, /docs\/prerequisites\.md/);
+  assert.match(readme, /docs\/quickstart\.md/);
+  assert.match(readme, /docs\/editors\.md/);
+  assert.match(readme, /docs\/troubleshooting\.md/);
+  assert.match(readme, /docs\/windows-wsl\.md/);
+  assert.match(readme, /docs\/profiles\.md/);
+  assert.ok(readme.split('\n').length < 220, 'README should stay short; deep content belongs in docs/');
+});
+
+test('troubleshooting maps every doctor check label', () => {
+  const troubleshooting = readFileSync(join(REPO, 'docs/troubleshooting.md'), 'utf8');
+  for (const label of [
+    'Node.js', 'npm', 'git', 'Data dir write', 'Native SQLite', 'sqlite-vec',
+    'Memory mode', 'Workspace access', 'SQLite integrity', 'Database encryption',
+    'Editors detected', 'VS Code MCP', 'Cursor MCP', 'Claude Code MCP',
+    'Claude Desktop', 'Continue MCP', 'Gemini MCP', 'Aider MCP',
+    'Portable boundary', 'Claude compaction', 'Git post-commit hook',
+    'MCP server startup', 'Transcript capture', 'Doctor'
+  ]) {
+    assert.match(troubleshooting, new RegExp(label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+});
+
+test('#53 public HTML docs describe core as the default profile', () => {
+  const docs = readFileSync(join(REPO, 'docs/docs.html'), 'utf8');
+  const index = readFileSync(join(REPO, 'docs/index.html'), 'utf8');
+  assert.match(docs, /SCOPEKEEP_TOOL_PROFILE/);
+  assert.match(docs, /--profile core\|full\|compact/);
+  assert.match(docs, /default <code>core<\/code> profile exposes 8 tools/);
+  assert.doesNotMatch(docs, /All 23 MCP Tools/);
+  assert.match(docs, /All 23 Registered MCP Tools \(full profile\)/);
+  assert.match(index, /8 Tools/);
+  assert.doesNotMatch(index, /23 Tools/);
+  const leftover = [...docs.matchAll(/23/g), ...index.matchAll(/23/g)];
+  for (const match of leftover) {
+    const source = match.input;
+    const start = Math.max(0, match.index - 80);
+    const snippet = source.slice(start, match.index + 80);
+    assert.match(snippet, /full|opt-in|complete|profile/i, `bare 23-tool claim: ${snippet}`);
+  }
+});

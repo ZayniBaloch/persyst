@@ -6,7 +6,8 @@
  */
 
 import crypto from 'crypto';
-import { mkdirSync, readFileSync, writeFileSync, existsSync, chmodSync } from 'fs';
+import { readFileSync, writeFileSync, existsSync } from 'fs';
+import { ensurePrivateDir, restrictPrivateFile } from './fs-secure.js';
 import { join } from 'path';
 import db, {
   stmts,
@@ -25,7 +26,7 @@ const KEYS_DIR = getKeysDir();
  * Initialize keypair if it doesn't already exist.
  */
 export function initializeKeys() {
-  mkdirSync(KEYS_DIR, { recursive: true });
+  ensurePrivateDir(KEYS_DIR);
   const pubPath = join(KEYS_DIR, 'public.pem');
   const privPath = join(KEYS_DIR, 'private.pem');
 
@@ -36,7 +37,7 @@ export function initializeKeys() {
     });
     writeFileSync(pubPath, publicKey, { mode: 0o644 });
     writeFileSync(privPath, privateKey, { mode: 0o600 });
-    try { chmodSync(privPath, 0o600); } catch (_) { /* Windows ACLs are managed by the OS. */ }
+    restrictPrivateFile(privPath);
     console.error('[scopekeep] Generated new Ed25519 keypair for attestation');
   }
 }

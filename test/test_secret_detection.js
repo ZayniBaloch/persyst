@@ -243,5 +243,15 @@ line3"`;
     assert.equal(redactSecrets('client_secret=super_secret_value_12345'), 'client_secret=[REDACTED]');
     assert.equal(redactSecrets('auth token: abcdef1234567890'), 'auth token: [REDACTED]');
   });
+
+  await t.test('21. #115 short prose passwords with digits/symbols are redacted', () => {
+    // Known tradeoff (#105/#115): pure-letter unquoted words after prose operators
+    // (e.g. "password is required", "password is correcthorsebatterystaple") are
+    // intentionally left unredacted to avoid false-positiving ordinary English prose.
+    // Values >= 6 chars with a credential noun and mixed letter + digit/symbol redact.
+    assert.equal(redactSecrets('password is hunter2'), 'password is [REDACTED]');
+    assert.equal(redactSecrets('my password is hunter2'), 'my password is [REDACTED]');
+    assert.equal(redactSecrets('the db password is s3cret'), 'the db password is [REDACTED]');
+  });
 });
 

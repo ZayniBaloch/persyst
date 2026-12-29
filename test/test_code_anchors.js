@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { evaluateMemoryStaleness, resolveCodeAnchors } from '../src/anchors.js';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -409,6 +410,101 @@ test('#40 git repo anchors record HEAD sha; sealed mode anchoring never creates 
     assert.doesNotMatch(readFileSync(join(ws, 'src', 'auth.js'), 'utf8'), /scopekeep/);
   } finally {
     await sess.close();
+    removeTempDir(base);
+  }
+});
+
+test('#54 anchored file swapped for escaping symlink or secret is stale and unread', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-anchor-symlink-'));
+  const homeDir = join(base, 'home');
+  const ws = join(base, 'ws');
+  const outsideDir = join(base, 'outside');
+  mkdirSync(homeDir, { recursive: true });
+  mkdirSync(join(ws, 'src'), { recursive: true });
+  mkdirSync(outsideDir, { recursive: true });
+  writeFileSync(join(ws, 'src', 'a.js'), 'export const VALUE = 1;\n');
+  writeFileSync(join(ws, 'src', 'b.js'), 'export const VALUE = 2;\n');
+  const outsideSecret = 'OUTSIDE_SECRET_TOKEN_should_never_be_read_54';
+  const envSecret = 'ENV_SECRET_TOKEN_should_never_be_read_54';
+  writeFileSync(join(outsideDir, 'x.js'), `${outsideSecret}\n`);
+  writeFileSync(join(ws, '.env'), `${envSecret}\n`);
+
+  const { anchors } = resolveCodeAnchors({
+    explicitAnchors: ['src/a.js'],
+    projectRoot: ws
+  });
+  assert.equal(anchors.length, 1);
+
+  try {
+    unlinkSync(join(ws, 'src', 'a.js'));
+    symlinkSync(join(outsideDir, 'x.js'), join(ws, 'src', 'a.js'));
+  } catch (err) {
+    removeTempDir(base);
+    if (process.platform === 'win32') return;
+    throw err;
+  }
+
+  const escaped = evaluateMemoryStaleness({ code_anchors: JSON.stringify(anchors) }, ws, new Map());
+  assert.equal(escaped?.stale, true);
+  assert.equal(escaped?.stale_reason, 'anchor_unverifiable');
+  assert.deepEqual(escaped?.stale_paths, ['src/a.js']);
+  assert.doesNotMatch(JSON.stringify(escaped), new RegExp(outsideSecret));
+
+  const missingRoot = evaluateMemoryStaleness(
+    { code_anchors: JSON.stringify(anchors) },
+    join(base, 'does-not-exist'),
+    new Map()
+  );
+  assert.equal(missingRoot, null, 'workspace_root_missing must not flag stale');
+
+  const { anchors: secretAnchors } = resolveCodeAnchors({
+    explicitAnchors: ['src/b.js'],
+    projectRoot: ws
+  });
+  unlinkSync(join(ws, 'src', 'b.js'));
+  symlinkSync(join(ws, '.env'), join(ws, 'src', 'b.js'));
+  const secretSwap = evaluateMemoryStaleness({ code_anchors: JSON.stringify(secretAnchors) }, ws, new Map());
+  assert.equal(secretSwap?.stale, true);
+  assert.equal(secretSwap?.stale_reason, 'anchor_unverifiable');
+  assert.deepEqual(secretSwap?.stale_paths, ['src/b.js']);
+  assert.doesNotMatch(JSON.stringify(secretSwap), new RegExp(envSecret));
+
+  // Recreate a regular file, store through MCP, then swap and recall + compact hook.
+  try { unlinkSync(join(ws, 'src', 'a.js')); } catch (_) {}
+  writeFileSync(join(ws, 'src', 'a.js'), 'export const VALUE = 1;\n');
+  const sess2 = startMcpSession(ws, homeDir);
+  try {
+    await sess2.init();
+    const added = await sess2.callTool('add_memory', {
+      content: 'Decision: AnchorSymlink7721 keep src/a.js verified',
+      anchors: ['src/a.js']
+    });
+    assert.equal(added.success, true, JSON.stringify(added));
+    unlinkSync(join(ws, 'src', 'a.js'));
+    symlinkSync(join(outsideDir, 'x.js'), join(ws, 'src', 'a.js'));
+    const got = await sess2.callTool('get_memory', { ref: added.ref });
+    assert.equal(got.stale, true);
+    assert.equal(got.stale_reason, 'anchor_unverifiable');
+    assert.deepEqual(got.stale_paths, ['src/a.js']);
+    assert.doesNotMatch(JSON.stringify(got), new RegExp(outsideSecret));
+  } finally {
+    await sess2.close();
+  }
+
+  const hookRun = spawnSync(process.execPath, [HOOK_JS], {
+    cwd: ws,
+    input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact', cwd: ws, session_id: 'anchor-symlink' }),
+    encoding: 'utf8',
+    timeout: 30000,
+    env: { ...baseEnv(ws, homeDir), SCOPEKEEP_HOOK_DISABLE_HTTP: '1' }
+  });
+  try {
+    assert.equal(hookRun.status, 0, hookRun.stderr);
+    const out = JSON.parse(hookRun.stdout.trim());
+    const injected = out.hookSpecificOutput?.additionalContext || '';
+    assert.match(injected, /\[stale — verify against src\/a\.js\]/, `compact injection must flag unverifiable anchor:\n${injected}`);
+    assert.doesNotMatch(injected, new RegExp(outsideSecret));
+  } finally {
     removeTempDir(base);
   }
 });

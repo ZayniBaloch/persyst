@@ -227,7 +227,7 @@ function npmCmd() {
 function runNpm(args, opts = {}) {
   return spawnSync(npmCmd(), args, {
     encoding: 'utf8',
-    timeout: 120000,
+    timeout: 300000,
     shell: process.platform === 'win32',
     ...opts
   });

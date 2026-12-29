@@ -38,12 +38,14 @@ test('#82 init and setup write absolute Node / sibling npx paths instead of bare
     assert.equal(isAbsolute(localCfg.command), true);
 
     delete process.env.SCOPEKEEP_USE_LOCAL_ENTRY;
-    const npxCfg = getServerConfig('proj', '/tmp/proj');
-    assert.equal(npxCfg.command, resolveAbsoluteNpxPath());
-    assert.match(npxCfg.command, /(^|[\\/])npx(\.cmd|\.exe)?$/i);
-    if (existsSync(join(dirname(process.execPath), process.platform === 'win32' ? 'npx.cmd' : 'npx'))) {
-      assert.equal(isAbsolute(npxCfg.command), true);
-    }
+    const portableCfg = getServerConfig('proj', '/tmp/proj', true);
+    assert.equal(isAbsolute(portableCfg.command), true);
+    assert.match(portableCfg.command, /(^|[\\/])(node|npx)(\.cmd|\.exe)?$/i);
+    assert.notEqual(portableCfg.command, 'npx');
+    assert.notEqual(portableCfg.command, 'node');
+    const globalCfg = getServerConfig('proj', '/tmp/proj', false);
+    assert.equal(globalCfg.command, process.execPath);
+    assert.equal(isAbsolute(globalCfg.command), true);
   } finally {
     if (prevLocal === undefined) delete process.env.SCOPEKEEP_USE_LOCAL_ENTRY;
     else process.env.SCOPEKEEP_USE_LOCAL_ENTRY = prevLocal;

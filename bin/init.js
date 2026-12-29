@@ -16,7 +16,7 @@
  *   5. Detects and configures VS Code, Cursor, Aider, Claude Code, and Continue
  */
 
-import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, copyFileSync, statSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, chmodSync, copyFileSync, statSync, realpathSync } from 'fs';
 import { join, resolve, dirname, basename } from 'path';
 import { homedir } from 'os';
 import { fileURLToPath } from 'url';
@@ -171,6 +171,37 @@ export function resolveAbsoluteNpxPath(nodeExecPath = process.execPath) {
   return 'npx';
 }
 
+export function resolveNpxCliPath(nodeExecPath = process.execPath) {
+  const binDir = dirname(nodeExecPath);
+  const candidates = [
+    resolve(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, '..', 'libexec', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js')
+  ];
+  for (const candidate of candidates) {
+    if (existsSync(candidate)) return candidate;
+  }
+  const siblingNpx = join(binDir, 'npx');
+  if (existsSync(siblingNpx)) {
+    try {
+      const target = realpathSync(siblingNpx);
+      if (/\.(c|m)?js$/i.test(target) && existsSync(target)) {
+        return target;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
+export function isTransientNpxInstall(entryPath) {
+  return /[\\/]_npx[\\/]/i.test(String(entryPath || ''));
+}
+
+export function resolveLocalEntryPath() {
+  return resolve(dirname(__dirname), 'index.js');
+}
+
 export function detectCursorCli(home = homedir()) {
   if (
     existsSync(join(home, '.local', 'share', 'cursor-agent')) ||
@@ -261,13 +292,31 @@ export function getServerConfig(projectName, workspaceRoot, portable = false) {
     SCOPEKEEP_WORKSPACE_ROOT: portable ? '${workspaceFolder}' : workspaceRoot,
   };
 
-  // Use the absolute path of the Node (or sibling npx) that ran init so editors
-  // with their own bundled Node never launch ScopeKeep under a mismatched ABI (#82).
-  if (process.env.SCOPEKEEP_USE_LOCAL_ENTRY === '1') {
+  const localEntry = resolveLocalEntryPath();
+  const useLocalEntry =
+    process.env.SCOPEKEEP_USE_LOCAL_ENTRY === '1' ||
+    (!portable && existsSync(localEntry) && !isTransientNpxInstall(localEntry) && process.env.SCOPEKEEP_PREFER_NPX !== '1');
+
+  // Prefer absolute process.execPath + resolved index.js when installed locally/globally
+  // so GUI apps (minimal PATH), Windows direct spawn (shell: false / no .cmd EINVAL),
+  // and offline/corporate-proxy environments all launch reliably (#82, #87).
+  if (useLocalEntry) {
     return {
       type: 'stdio',
       command: process.execPath,
-      args: [resolve(dirname(__dirname), 'index.js').replace(/\\/g, '/')],
+      args: [localEntry.replace(/\\/g, '/')],
+      env,
+    };
+  }
+
+  // For portable/npx configs, invoke process.execPath + absolute npx-cli.js so
+  // neither GUI minimal PATH nor Windows shell:false .cmd spawn (CVE-2024-27980) breaks.
+  const npxCli = resolveNpxCliPath(process.execPath);
+  if (npxCli) {
+    return {
+      type: 'stdio',
+      command: process.execPath,
+      args: [npxCli.replace(/\\/g, '/'), '-y', PINNED_PACKAGE],
       env,
     };
   }
@@ -546,10 +595,18 @@ export function installPostCommitHook(cwd) {
   const hooksDir = resolveHooksDir(cwd);
   mkdirSync(hooksDir, { recursive: true });
   const postCommitPath = join(hooksDir, 'post-commit');
+  const localEntry = resolveLocalEntryPath();
+  const npxCli = resolveNpxCliPath(process.execPath);
+  const shQuote = value => `'${String(value).replace(/'/g, "'\\''")}'`;
+  const ingestCmd = existsSync(localEntry) && !isTransientNpxInstall(localEntry)
+    ? `${shQuote(process.execPath)} ${shQuote(localEntry)} ingest "$PWD" 5`
+    : npxCli
+      ? `${shQuote(process.execPath)} ${shQuote(npxCli)} -y ${PINNED_PACKAGE} ingest "$PWD" 5`
+      : `${shQuote(resolveAbsoluteNpxPath())} -y ${PINNED_PACKAGE} ingest "$PWD" 5`;
   const block = `
 ${HOOK_MARKER}
 # Ingests recent commits into ScopeKeep memory on every commit.
-npx -y ${PINNED_PACKAGE} ingest "$PWD" 5 >/dev/null 2>&1 || true
+${ingestCmd} >/dev/null 2>&1 || true
 `;
 
   let statusMessage;

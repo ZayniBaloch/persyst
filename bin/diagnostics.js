@@ -76,7 +76,14 @@ function inspectJsonMcpConfig(configPath, containerKey, label) {
     const config = JSON.parse(readFileSync(configPath, 'utf8'));
     const server = config?.[containerKey]?.scopekeep;
     if (!server) return { configured: false, valid: false, path: configPath, reason: `${label} scopekeep server missing` };
-    return { configured: true, valid: true, path: configPath, command: server.command, args: server.args || [] };
+    return {
+      configured: true,
+      valid: true,
+      path: configPath,
+      command: server.command,
+      args: server.args || [],
+      env: server.env || {}
+    };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
@@ -118,7 +125,14 @@ function inspectContinueConfig(configPath) {
     const servers = Array.isArray(config?.mcpServers) ? config.mcpServers : [];
     const server = servers.find(entry => entry?.name === 'scopekeep');
     if (!server) return { configured: false, valid: false, path: configPath, reason: 'scopekeep server missing' };
-    return { configured: true, valid: true, path: configPath, command: server.command, args: server.args || [] };
+    return {
+      configured: true,
+      valid: true,
+      path: configPath,
+      command: server.command,
+      args: server.args || [],
+      env: server.env || {}
+    };
   } catch (error) {
     return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
   }
@@ -223,6 +237,40 @@ function inspectCursorAgentStatus() {
     return { available: true, status: 'ready', line: scopeLine };
   }
   return { available: true, status: 'unknown', line: scopeLine };
+}
+
+export function detectWsl2(procVersionPath = process.env.SCOPEKEEP_PROC_VERSION_PATH || '/proc/version') {
+  if (process.platform !== 'linux' && !process.env.SCOPEKEEP_PROC_VERSION_PATH) return false;
+  try {
+    if (!existsSync(procVersionPath)) return false;
+    const raw = readFileSync(procVersionPath, 'utf8');
+    return /microsoft|wsl/i.test(raw);
+  } catch (_) {
+    return false;
+  }
+}
+
+export function findLaunchConfigIssues(configuredEntries) {
+  const issues = [];
+  for (const [editorName, entry, opts = {}] of configuredEntries) {
+    const cmd = String(entry?.command || '').trim();
+    const isGlobal = Boolean(opts.globalConfig);
+    const isGui = Boolean(opts.guiClient);
+
+    if (/^(npx|node)(\.cmd|\.exe)?$/i.test(cmd)) {
+      if (process.platform === 'win32' || isGui) {
+        issues.push(`${editorName} uses bare "${cmd}" (fails in GUI apps with minimal PATH or Windows shell:false); re-run \`scopekeep init\``);
+      }
+    } else if (process.platform === 'win32' && /\.(cmd|bat)$/i.test(cmd)) {
+      issues.push(`${editorName} points at "${cmd}" (direct spawn with shell:false throws EINVAL on Windows); re-run \`scopekeep init\``);
+    }
+
+    const wsRoot = entry?.env?.SCOPEKEEP_WORKSPACE_ROOT;
+    if (isGlobal && typeof wsRoot === 'string' && /\$\{[^}]+\}/.test(wsRoot)) {
+      issues.push(`${editorName} global config has unexpanded "${wsRoot}" in SCOPEKEEP_WORKSPACE_ROOT; re-run \`scopekeep init\` to write a concrete workspace path`);
+    }
+  }
+  return issues;
 }
 
 function checkEditorConfig(check, label, inspection, initFlag, isDetected = false) {
@@ -369,6 +417,16 @@ export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
       const target = (args[0] || '').replaceAll('${workspaceFolder}', workspaceRoot);
       if (!target || !existsSync(target)) {
         return { ...base, valid: false, reason: `server entry does not exist: ${args[0] || '(none)'}; re-run \`scopekeep init --mcp=vscode\`` };
+      }
+      if (/npx-cli\.js$/i.test(target)) {
+        const scopedPkg = args.find(a => a === SCOPED_PACKAGE_NAME || a.startsWith(`${SCOPED_PACKAGE_NAME}@`));
+        if (scopedPkg && !isPinnedSemverSpec(scopedPkg, SCOPED_PACKAGE_NAME)) {
+          return {
+            ...base,
+            valid: false,
+            reason: `unpinned package "${scopedPkg}" auto-upgrades on every start; pin ${PINNED_PACKAGE_SPEC} by re-running \`npx -y ${PINNED_PACKAGE_SPEC} init --mcp=vscode\``
+          };
+        }
       }
       return { ...base, valid: true };
     }
@@ -791,14 +849,42 @@ export async function collectDoctorReport() {
     checkEditorConfig(check, 'Aider MCP', aiderInspection, 'aider', detectedSet.has('aider'));
 
     const configuredEditorEntries = [
-      ['VS Code', vscode],
-      ['Cursor', cursorInspection],
-      ['Claude Code', claudeCodeInspection],
-      ['Claude Desktop', claudeDesktopInspection],
-      ['Continue', continueInspection],
-      ['Gemini', geminiInspection],
-      ['Aider', aiderInspection]
+      ['VS Code', vscode, { globalConfig: false, guiClient: true }],
+      ['Cursor', cursorInspection, { globalConfig: true, guiClient: true }],
+      ['Claude Code', claudeCodeInspection, { globalConfig: true, guiClient: false }],
+      ['Claude Desktop', claudeDesktopInspection, { globalConfig: true, guiClient: true }],
+      ['Continue', continueInspection, { globalConfig: true, guiClient: true }],
+      ['Gemini', geminiInspection, { globalConfig: true, guiClient: true }],
+      ['Aider', aiderInspection, { globalConfig: true, guiClient: false }]
     ].filter(([, entry]) => entry.configured && entry.valid && entry.command);
+
+    const launchIssues = findLaunchConfigIssues(configuredEditorEntries);
+    if (launchIssues.length > 0) {
+      check(
+        'Editor launch config',
+        false,
+        launchIssues.join('; '),
+        'warning',
+        'Re-run `scopekeep init` so editor configs use an absolute Node.js path and concrete workspace paths for global configs.'
+      );
+    } else if (configuredEditorEntries.length > 0) {
+      check(
+        'Editor launch config',
+        true,
+        `${configuredEditorEntries.length} configured editor(s) use hardened absolute launch paths`
+      );
+    } else {
+      check('Editor launch config', false, 'no configured editors (skipped)', 'info');
+    }
+
+    if (detectWsl2()) {
+      check(
+        'WSL2 environment',
+        true,
+        'WSL2 detected — for Windows editors launching WSL2 workspaces, use wsl.exe guidance in docs/windows-wsl.md',
+        'info'
+      );
+    }
 
     if (configuredEditorEntries.length === 0) {
       check('Editor Node ABI', false, 'no configured editors (skipped)', 'info');

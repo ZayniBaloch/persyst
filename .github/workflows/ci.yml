@@ -60,21 +60,15 @@ jobs:
         run: |
           node -v
           npm -v
-          # Node 20's bundled npm ships node-gyp 10, which cannot detect
-          # Visual Studio 2026 on current windows-latest images. Point npm at
-          # node-gyp 12 for both `npm ci` and nested `npm install` calls in
-          # `npm run test:e2e` so Visual Studio 18 is detected consistently.
+          # Node 20's bundled npm 10 ships node-gyp 10, which cannot detect
+          # Visual Studio 2026 on current windows-latest images. Upgrade to
+          # npm 11 (supports Node >=20.17.0 and bundles node-gyp 12.4+) so both
+          # `npm ci` and nested `npm install` calls in `npm run test:e2e` work.
           if [ "$RUNNER_OS" = "Windows" ]; then
             major="$(node -p "process.versions.node.split('.')[0]")"
             if [ "$major" = "20" ]; then
-              GYP_DIR="$RUNNER_TEMP/node-gyp-12"
-              mkdir -p "$GYP_DIR"
-              npm install --prefix "$GYP_DIR" --no-save --no-audit --no-fund node-gyp@12.2.0
-              GYP_BIN="$(node -p "require('path').resolve(process.env.RUNNER_TEMP, 'node-gyp-12', 'node_modules', 'node-gyp', 'bin', 'node-gyp.js')")"
-              GYP_BIN_DIR="$(node -p "require('path').resolve(process.env.RUNNER_TEMP, 'node-gyp-12', 'node_modules', '.bin')")"
-              echo "npm_config_node_gyp=$GYP_BIN" >> "$GITHUB_ENV"
-              echo "$GYP_BIN_DIR" >> "$GITHUB_PATH"
-              export npm_config_node_gyp="$GYP_BIN"
+              npm install -g npm@11
+              npm -v
             fi
           fi
           npm ci

@@ -110,7 +110,10 @@ test('#52 hook child launch forces full profile for local and npx branches', asy
     env: inherited
   });
   assert.equal(npx.hasLocalEntry, false);
-  assert.deepEqual(npx.args, ['-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
+  assert.notEqual(npx.command, 'npx');
+  assert.notEqual(npx.command, 'node');
+  assert.doesNotMatch(String(npx.command || ''), /\.(cmd|bat)$/i);
+  assert.deepEqual(npx.args.slice(-2), ['-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
   assert.equal(npx.args.includes('--profile'), false);
   assert.equal(npx.env.SCOPEKEEP_TOOL_PROFILE, 'full');
   assert.equal(npx.env.PERSYST_TOOL_PROFILE, 'full');
@@ -323,7 +326,7 @@ test('#70 npx hook args start packed published 3.0.0-alpha.3 with full tools', a
     env: inherited
   });
   assert.equal(launch.hasLocalEntry, false);
-  assert.deepEqual(launch.args, ['-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
+  assert.deepEqual(launch.args.slice(-2), ['-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
   assert.equal(launch.args.some((arg) => String(arg).includes('profile')), false);
   assert.equal(launch.env.SCOPEKEEP_TOOL_PROFILE, 'full');
 
@@ -356,7 +359,8 @@ test('#70 npx hook args start packed published 3.0.0-alpha.3 with full tools', a
 
   // npx resolves the package and then forwards any args after the spec.
   // The hook must not append flags that alpha.3 treats as unknown commands.
-  const extraArgs = launch.args.slice(2);
+  const specIdx = launch.args.indexOf('@zainbaluch/scopekeep@3.0.0-alpha.3');
+  const extraArgs = specIdx >= 0 ? launch.args.slice(specIdx + 1) : [];
   const { names, results } = await listToolsAndCall(
     () => spawn(process.execPath, [publishedIndex, ...extraArgs], {
       cwd: ws,
@@ -443,6 +447,120 @@ test('#52 interactive MCP default stays core (8 tools) even after hook changes',
     assert.equal(names.includes('ingest_git_commits'), false);
   } finally {
     await stopChild(proc);
+    removeTempDir(base);
+  }
+});
+
+test('#117 buildHookChildLaunch never emits bare npx/node or .cmd/.bat on win32/posix, handles compact gracefully, and doctor flags broken hook index', async () => {
+  const { buildHookChildLaunch } = await import(pathToFileURL(HOOK_JS).href);
+  const { inspectClaudeHooks } = await import(pathToFileURL(join(REPO, 'bin', 'diagnostics.js')).href);
+  const { readFileSync } = await import('node:fs');
+
+  // 1. win32 missing index with only npx.cmd -> wraps via cmd /c <abs npx.cmd>, never command: *.cmd
+  const winLaunch = buildHookChildLaunch('C:\\repo', {
+    persystPath: 'C:\\missing\\index.js',
+    packageSpec: '@zainbaluch/scopekeep@3.0.0-alpha.3',
+    nodeExecPath: 'C:\\volta\\bin\\node.exe',
+    platform: 'win32',
+    exists: p => p === 'C:\\volta\\bin\\npx.cmd',
+    resolveNpxCli: () => null,
+    comSpec: 'C:\\Windows\\System32\\cmd.exe',
+    env: {}
+  });
+  assert.equal(winLaunch.hasLocalEntry, false);
+  assert.equal(winLaunch.command, 'C:\\Windows\\System32\\cmd.exe');
+  assert.doesNotMatch(winLaunch.command, /\.(cmd|bat)$/i);
+  assert.deepEqual(winLaunch.args, ['/c', 'C:\\volta\\bin\\npx.cmd', '-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
+
+  // 2. posix transient _npx index with npx-cli.js -> uses absolute node + npx-cli.js
+  const posixCli = '/opt/node/lib/node_modules/npm/bin/npx-cli.js';
+  const posixLaunch = buildHookChildLaunch('/tmp/repo', {
+    persystPath: '/tmp/.npm/_npx/deadbeef/node_modules/@zainbaluch/scopekeep/index.js',
+    packageSpec: '@zainbaluch/scopekeep@3.0.0-alpha.3',
+    nodeExecPath: '/opt/node/bin/node',
+    platform: 'linux',
+    exists: p => p === posixCli || p.includes('_npx'),
+    resolveNpxCli: () => posixCli,
+    env: {}
+  });
+  assert.equal(posixLaunch.hasLocalEntry, false);
+  assert.equal(posixLaunch.command, '/opt/node/bin/node');
+  assert.deepEqual(posixLaunch.args, [posixCli, '-y', '@zainbaluch/scopekeep@3.0.0-alpha.3']);
+
+  // 3. Unresolved launcher (nothing exists on posix or win32) -> returns command: null, never bare npx/.cmd
+  for (const plat of ['linux', 'win32']) {
+    const noneLaunch = buildHookChildLaunch('/tmp/repo', {
+      persystPath: '/nonexistent/index.js',
+      packageSpec: '@zainbaluch/scopekeep@3.0.0-alpha.3',
+      nodeExecPath: plat === 'win32' ? 'C:\\isolated\\node.exe' : '/isolated/node',
+      platform: plat,
+      exists: () => false,
+      resolveNpxCli: () => null,
+      resolveAbsNpx: () => null,
+      env: {}
+    });
+    assert.equal(noneLaunch.command, null);
+    assert.ok(noneLaunch.unresolvedReason);
+  }
+
+  // 4. End-to-end simulated SessionStart compact hook with missing baked index & no npx launcher exits 0 cleanly
+  const base = mkdtempSync(join(tmpdir(), 'scopekeep-hook-117-'));
+  const home = join(base, 'home');
+  const ws = join(base, 'ws');
+  const hooksDir = join(home, '.scopekeep', 'hooks');
+  const claudeDir = join(home, '.claude');
+  mkdirSync(hooksDir, { recursive: true });
+  mkdirSync(claudeDir, { recursive: true });
+  mkdirSync(ws, { recursive: true });
+
+  try {
+    const missingHookPath = join(hooksDir, 'persyst-hook.js');
+    const hookSrc = readFileSync(HOOK_JS, 'utf8')
+      .replaceAll('{{PERSYST_INDEX_PATH}}', join(base, 'deleted-index.js').replace(/\\/g, '/'))
+      .replaceAll('{{PERSYST_WORKER_PATH}}', join(base, 'deleted-worker.js').replace(/\\/g, '/'))
+      .replaceAll('{{PERSYST_PACKAGE_SPEC}}', '@zainbaluch/scopekeep@3.0.0-alpha.3')
+      .replaceAll('{{PERSYST_NPX_CLI_PATH}}', '');
+    writeFileSync(missingHookPath, hookSrc, 'utf8');
+    writeFileSync(join(hooksDir, 'package.json'), '{"type":"module"}\n', 'utf8');
+
+    const compactRes = spawnSync(process.execPath, [missingHookPath], {
+      cwd: ws,
+      input: JSON.stringify({ hook_event_name: 'SessionStart', source: 'compact', cwd: ws }),
+      encoding: 'utf8',
+      timeout: 15000,
+      env: {
+        HOME: home,
+        USERPROFILE: home,
+        PATH: '',
+        SCOPEKEEP_DIR: join(home, '.scopekeep'),
+        SCOPEKEEP_HOOK_DISABLE_HTTP: '1',
+        SCOPEKEEP_DEBUG: '1'
+      }
+    });
+    assert.equal(compactRes.status, 0, `hook must exit 0 gracefully even when launcher is unresolved: ${compactRes.stderr}`);
+
+    // 5. doctor's inspectClaudeHooks reports missing and transient _npx baked index paths
+    writeFileSync(
+      join(claudeDir, 'settings.json'),
+      JSON.stringify({
+        hooks: {
+          SessionStart: [{ matcher: '', hooks: [{ type: 'command', command: `"${process.execPath}" "${missingHookPath}"` }] }]
+        }
+      }),
+      'utf8'
+    );
+    const missingCheck = inspectClaudeHooks(home);
+    assert.match(missingCheck.hook_launcher_issue || '', /missing entrypoint/i, JSON.stringify(missingCheck));
+
+    const transientHookSrc = readFileSync(HOOK_JS, 'utf8')
+      .replaceAll('{{PERSYST_INDEX_PATH}}', '/tmp/.npm/_npx/deadbeef/node_modules/@zainbaluch/scopekeep/index.js')
+      .replaceAll('{{PERSYST_WORKER_PATH}}', '/tmp/w.js')
+      .replaceAll('{{PERSYST_PACKAGE_SPEC}}', '@zainbaluch/scopekeep@3.0.0-alpha.3')
+      .replaceAll('{{PERSYST_NPX_CLI_PATH}}', '');
+    writeFileSync(missingHookPath, transientHookSrc, 'utf8');
+    const transientCheck = inspectClaudeHooks(home);
+    assert.match(transientCheck.hook_launcher_issue || '', /transient npx cache path/i, JSON.stringify(transientCheck));
+  } finally {
     removeTempDir(base);
   }
 });

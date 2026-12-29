@@ -211,6 +211,23 @@ export function runSetup({ homeDir = homedir(), quiet = false } = {}) {
   ensureDir(scopekeepHooksDir);
   const INDEX_PATH = resolve(__dirname, '..', 'index.js');
   const WORKER_PATH = resolve(__dirname, '..', 'bin', 'extract-worker.js');
+  const binDir = dirname(process.execPath);
+  let npxCliPath = '';
+  for (const candidate of [
+    resolve(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, '..', 'libexec', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    resolve(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js')
+  ]) {
+    if (existsSync(candidate)) {
+      npxCliPath = candidate;
+      break;
+    }
+  }
+  const isTransientNpx = /[\\/]_npx[\\/]/i.test(INDEX_PATH);
+  const bakedIndexPath = isTransientNpx && npxCliPath
+    ? ''
+    : INDEX_PATH.replace(/\\/g, '/');
   let packageSpec = '@zainbaluch/scopekeep@alpha';
   try {
     const pkg = JSON.parse(readFileSync(resolve(__dirname, '..', 'package.json'), 'utf8'));
@@ -218,9 +235,10 @@ export function runSetup({ homeDir = homedir(), quiet = false } = {}) {
   } catch { /* fallback to @alpha */ }
 
   let hookContent = readFileSync(HOOK_SOURCE, 'utf8');
-  hookContent = hookContent.replaceAll('{{PERSYST_INDEX_PATH}}', INDEX_PATH.replace(/\\/g, '/'));
+  hookContent = hookContent.replaceAll('{{PERSYST_INDEX_PATH}}', bakedIndexPath);
   hookContent = hookContent.replaceAll('{{PERSYST_WORKER_PATH}}', WORKER_PATH.replace(/\\/g, '/'));
   hookContent = hookContent.replaceAll('{{PERSYST_PACKAGE_SPEC}}', packageSpec);
+  hookContent = hookContent.replaceAll('{{PERSYST_NPX_CLI_PATH}}', npxCliPath.replace(/\\/g, '/'));
   writeFileSync(hookDest, hookContent, 'utf8');
   writeFileSync(join(scopekeepHooksDir, 'package.json'), JSON.stringify({ type: 'module' }, null, 2) + '\n', 'utf8');
   log(`        [OK] Copied & templated to ${hookDest}`);

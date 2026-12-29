@@ -35,8 +35,8 @@
  */
 
 import { fileURLToPath } from 'url';
-import { dirname, resolve, join } from 'path';
-import { spawn } from 'child_process';
+import { dirname, resolve, join, win32 as win32Path, posix as posixPath } from 'path';
+import { spawn, spawnSync } from 'child_process';
 import { writeFileSync, readdirSync, mkdirSync, existsSync, readFileSync, realpathSync } from 'fs';
 import { homedir } from 'os';
 import http from 'http';
@@ -317,10 +317,104 @@ function createStdioMcpClient({ command, args, env, timeoutMs = CONNECTION_TIMEO
  * surface (`ingest_git_commits`, `get_recent_memories`, `get_important_memories`).
  * Never inherit the user's interactive SCOPEKEEP_TOOL_PROFILE / TOOLSET.
  */
+function isTransientNpxPath(entryPath) {
+  return /[\\/]_npx[\\/]/i.test(String(entryPath || ''));
+}
+
+function resolveHookNpxCliPath(nodeExecPath = process.execPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const realpath = options.realpath || realpathSync;
+  const pathMod = platform === 'win32' ? win32Path : posixPath;
+  const binDir = pathMod.dirname(nodeExecPath);
+  const candidates = [
+    pathMod.resolve(binDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, '..', 'libexec', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    pathMod.resolve(binDir, '..', 'node_modules', 'npm', 'bin', 'npx-cli.js')
+  ];
+  for (const candidate of candidates) {
+    if (exists(candidate)) return candidate;
+  }
+  const siblingNpx = pathMod.join(binDir, 'npx');
+  if (exists(siblingNpx)) {
+    try {
+      const target = realpath(siblingNpx);
+      if (/\.(c|m)?js$/i.test(target) && exists(target)) {
+        return target;
+      }
+    } catch (_) {}
+  }
+
+  if (!options.skipSystemLookup) {
+    try {
+      let prefix = '';
+      if (typeof options.runNpmPrefix === 'function') {
+        prefix = String(options.runNpmPrefix() || '').trim();
+      } else {
+        const npmBin = platform === 'win32' ? 'npm.cmd' : 'npm';
+        const res = spawnSync(npmBin, ['prefix', '-g'], {
+          encoding: 'utf8',
+          timeout: 3000,
+          windowsHide: true,
+          shell: platform === 'win32'
+        });
+        if (res.status === 0 && res.stdout) {
+          prefix = res.stdout.trim();
+        }
+      }
+      if (prefix) {
+        const prefixCandidates = [
+          pathMod.join(prefix, 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+          pathMod.join(prefix, 'node_modules', 'npm', 'bin', 'npx-cli.js')
+        ];
+        for (const candidate of prefixCandidates) {
+          if (exists(candidate)) return candidate;
+        }
+      }
+    } catch (_) {}
+  }
+
+  return null;
+}
+
+function resolveHookAbsoluteNpxPath(nodeExecPath = process.execPath, options = {}) {
+  const platform = options.platform || process.platform;
+  const exists = options.exists || existsSync;
+  const env = options.env || process.env;
+  const pathMod = platform === 'win32' ? win32Path : posixPath;
+  const binDir = pathMod.dirname(nodeExecPath);
+  const names = platform === 'win32' ? ['npx.cmd', 'npx.exe', 'npx'] : ['npx'];
+  for (const name of names) {
+    const candidate = pathMod.join(binDir, name);
+    if (exists(candidate)) return candidate;
+  }
+
+  const rawPath = platform === 'win32' ? (env.PATH || env.Path || '') : (env.PATH || '');
+  const sep = platform === 'win32' ? ';' : ':';
+  for (const dir of String(rawPath).split(sep).map(s => s.trim()).filter(Boolean)) {
+    for (const name of names) {
+      const candidate = pathMod.join(dir, name);
+      if (pathMod.isAbsolute(candidate) && exists(candidate)) {
+        return candidate;
+      }
+    }
+  }
+  return null;
+}
+
 export function buildHookChildLaunch(cwd, {
   persystPath: persystPathOverride,
   packageSpec: packageSpecOverride,
-  env = process.env
+  bakedNpxCli: bakedNpxCliOverride,
+  env = process.env,
+  nodeExecPath = process.execPath,
+  platform = process.platform,
+  exists = existsSync,
+  realpath = realpathSync,
+  resolveNpxCli,
+  resolveAbsNpx,
+  comSpec
 } = {}) {
   let persystPath = persystPathOverride ?? '{{PERSYST_INDEX_PATH}}';
   if (String(persystPath).startsWith('{{')) {
@@ -330,6 +424,11 @@ export function buildHookChildLaunch(cwd, {
   let packageSpec = packageSpecOverride ?? '{{PERSYST_PACKAGE_SPEC}}';
   if (String(packageSpec).startsWith('{{')) {
     packageSpec = '@zainbaluch/scopekeep@alpha';
+  }
+
+  let bakedNpxCli = bakedNpxCliOverride ?? '{{PERSYST_NPX_CLI_PATH}}';
+  if (String(bakedNpxCli).startsWith('{{')) {
+    bakedNpxCli = '';
   }
 
   const workspaceRoot = cwd || env.SCOPEKEEP_WORKSPACE_ROOT || env.PERSYST_WORKSPACE_ROOT || process.cwd();
@@ -342,26 +441,87 @@ export function buildHookChildLaunch(cwd, {
     PERSYST_TOOLSET: 'full'
   };
 
-  const hasLocalEntry = existsSync(persystPath);
-  const command = hasLocalEntry
-    ? process.execPath
-    : (process.platform === 'win32' ? 'npx.cmd' : 'npx');
-  // Local entry is this checkout/install, which understands --profile.
-  // The npx branch resolves the setup pin / @alpha tag, currently published
-  // 3.0.0-alpha.3, which treats --profile as an unknown command and exits 2.
-  // Env vars above are understood by both current source and published alpha.3.
-  const args = hasLocalEntry
-    ? [persystPath, '--profile', 'full']
-    : ['-y', packageSpec];
+  // 1. Prefer local non-transient entrypoint with absolute process.execPath (#117)
+  const hasLocalEntry = Boolean(persystPath) && exists(persystPath) && !isTransientNpxPath(persystPath);
+  if (hasLocalEntry) {
+    return {
+      command: nodeExecPath,
+      args: [persystPath, '--profile', 'full'],
+      env: childEnv,
+      hasLocalEntry: true,
+      persystPath,
+      packageSpec
+    };
+  }
 
-  return { command, args, env: childEnv, hasLocalEntry, persystPath, packageSpec };
+  // 2. Fallback to absolute process.execPath + absolute npx-cli.js (no --profile so
+  //    published alpha.3 stays compatible; full profile is enforced via env vars).
+  const npxCli = (bakedNpxCli && exists(bakedNpxCli))
+    ? bakedNpxCli
+    : (resolveNpxCli
+        ? resolveNpxCli(nodeExecPath)
+        : resolveHookNpxCliPath(nodeExecPath, { platform, exists, realpath }));
+  if (npxCli) {
+    return {
+      command: nodeExecPath,
+      args: [npxCli.replace(/\\/g, '/'), '-y', packageSpec],
+      env: childEnv,
+      hasLocalEntry: false,
+      persystPath,
+      packageSpec
+    };
+  }
+
+  // 3. Fallback to absolute npx binary (wrapping .cmd/.bat via cmd /c on Windows
+  //    so direct spawn with shell: false never throws EINVAL, #117).
+  const absNpx = resolveAbsNpx
+    ? resolveAbsNpx(nodeExecPath)
+    : resolveHookAbsoluteNpxPath(nodeExecPath, { platform, exists, env });
+  if (absNpx) {
+    if (platform === 'win32' && /\.(cmd|bat)$/i.test(absNpx)) {
+      const cmdExe = comSpec || (process.platform === 'win32' && process.env.ComSpec) || 'cmd';
+      return {
+        command: cmdExe,
+        args: ['/c', absNpx, '-y', packageSpec],
+        env: childEnv,
+        hasLocalEntry: false,
+        persystPath,
+        packageSpec
+      };
+    }
+    return {
+      command: absNpx,
+      args: ['-y', packageSpec],
+      env: childEnv,
+      hasLocalEntry: false,
+      persystPath,
+      packageSpec
+    };
+  }
+
+  // 4. Nothing resolved: never return bare "npx"/"node" or a ".cmd"/".bat" command.
+  return {
+    command: null,
+    args: [],
+    env: childEnv,
+    hasLocalEntry: false,
+    persystPath,
+    packageSpec,
+    unresolvedReason: `Could not resolve a local ScopeKeep entrypoint or absolute npx launcher (missing/transient: ${persystPath}).`
+  };
 }
 
 /**
  * Connect to the ScopeKeep MCP server as a client over stdio JSON-RPC.
  */
 async function connectToScopeKeep(cwd) {
-  const { command, args, env: childEnv } = buildHookChildLaunch(cwd);
+  const { command, args, env: childEnv, unresolvedReason } = buildHookChildLaunch(cwd);
+  if (!command) {
+    if (process.env.SCOPEKEEP_DEBUG === '1' || process.env.PERSYST_DEBUG === '1') {
+      process.stderr.write(`[scopekeep-hook] ${unresolvedReason}\n`);
+    }
+    throw new Error(unresolvedReason || 'No ScopeKeep launcher resolved.');
+  }
 
   const client = createStdioMcpClient({
     command,

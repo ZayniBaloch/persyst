@@ -770,6 +770,41 @@ export function inspectVSCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
   }
 }
 
+function inspectInstalledClaudeHookLauncher(settings, homeDir) {
+  const candidatePaths = new Set();
+  const defaultHookPath = join(getScopeKeepDir(homeDir), 'hooks', 'persyst-hook.js');
+  if (existsSync(defaultHookPath)) candidatePaths.add(defaultHookPath);
+
+  const sessionStartGroups = Array.isArray(settings?.hooks?.SessionStart)
+    ? settings.hooks.SessionStart
+    : [];
+  for (const group of sessionStartGroups) {
+    for (const h of group?.hooks || []) {
+      if (!isScopeKeepHookCommand(h?.command)) continue;
+      const quoted = String(h.command).match(/"([^"]*(?:persyst-hook|scopekeep-hook)[^"]*)"/);
+      if (quoted && quoted[1]) candidatePaths.add(quoted[1]);
+    }
+  }
+
+  for (const hookFile of candidatePaths) {
+    if (!existsSync(hookFile)) continue;
+    try {
+      const content = readFileSync(hookFile, 'utf8');
+      const match = content.match(/persystPathOverride\s*\?\?\s*'([^']*)'/);
+      if (!match) continue;
+      const bakedPath = match[1];
+      if (!bakedPath || bakedPath.startsWith('{{')) continue;
+      if (/[\\/]_npx[\\/]/i.test(bakedPath)) {
+        return `installed hook (${hookFile}) bakes transient npx cache path "${bakedPath}"; re-run \`scopekeep setup\``;
+      }
+      if (!existsSync(bakedPath)) {
+        return `installed hook (${hookFile}) bakes missing entrypoint "${bakedPath}"; re-run \`scopekeep setup\``;
+      }
+    } catch (_) {}
+  }
+  return null;
+}
+
 export function inspectClaudeHooks(homeDir = homedir()) {
   const settingsPath = join(homeDir, '.claude', 'settings.json');
   if (!existsSync(settingsPath)) {
@@ -777,6 +812,7 @@ export function inspectClaudeHooks(homeDir = homedir()) {
       configured: false,
       compaction_ready: false,
       has_legacy_post_compact: false,
+      hook_launcher_issue: null,
       path: settingsPath,
       reason: 'not found (run `scopekeep setup` if you use Claude Code)'
     };
@@ -784,6 +820,7 @@ export function inspectClaudeHooks(homeDir = homedir()) {
 
   try {
     const settings = JSON.parse(readFileSync(settingsPath, 'utf8'));
+    const hookLauncherIssue = inspectInstalledClaudeHookLauncher(settings, homeDir);
     const sessionStartGroups = Array.isArray(settings?.hooks?.SessionStart)
       ? settings.hooks.SessionStart
       : [];
@@ -808,6 +845,7 @@ export function inspectClaudeHooks(homeDir = homedir()) {
         configured: true,
         compaction_ready: true,
         has_legacy_post_compact: hasLegacyPostCompact,
+        hook_launcher_issue: hookLauncherIssue,
         path: settingsPath,
         reason: hasLegacyPostCompact
           ? 'SessionStart registered for compaction (legacy PostCompact entry present; re-run `scopekeep setup` to clean up)'
@@ -820,6 +858,7 @@ export function inspectClaudeHooks(homeDir = homedir()) {
         configured: true,
         compaction_ready: false,
         has_legacy_post_compact: hasLegacyPostCompact,
+        hook_launcher_issue: hookLauncherIssue,
         path: settingsPath,
         reason: 'SessionStart matcher excludes "compact"; re-run `scopekeep setup` for compaction re-injection'
       };
@@ -830,6 +869,7 @@ export function inspectClaudeHooks(homeDir = homedir()) {
         configured: true,
         compaction_ready: false,
         has_legacy_post_compact: true,
+        hook_launcher_issue: hookLauncherIssue,
         path: settingsPath,
         reason: 'only legacy PostCompact is registered (cannot inject context); re-run `scopekeep setup`'
       };
@@ -838,6 +878,8 @@ export function inspectClaudeHooks(homeDir = homedir()) {
     return {
       configured: false,
       compaction_ready: false,
+      has_legacy_post_compact: false,
+      hook_launcher_issue: hookLauncherIssue,
       has_legacy_post_compact: false,
       path: settingsPath,
       reason: 'ScopeKeep SessionStart hook not registered; run `scopekeep setup`'
@@ -1280,8 +1322,16 @@ export async function collectDoctorReport() {
     }
 
     const claudeHooks = inspectClaudeHooks();
-    if (claudeHooks.compaction_ready) {
+    if (claudeHooks.compaction_ready && !claudeHooks.hook_launcher_issue) {
       check('Claude compaction', true, `${claudeHooks.path} (${claudeHooks.reason})`);
+    } else if (claudeHooks.hook_launcher_issue) {
+      check(
+        'Claude compaction',
+        false,
+        claudeHooks.hook_launcher_issue,
+        'warning',
+        'Re-run `scopekeep setup` from a persistent install so the hook launcher points at a valid entrypoint.'
+      );
     } else if (detectedSet.has('claude-code') || existsSync(claudeHooks.path)) {
       check(
         'Claude compaction',

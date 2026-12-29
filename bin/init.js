@@ -23,6 +23,7 @@ import { fileURLToPath } from 'url';
 import { execSync, spawnSync } from 'child_process';
 import { initializeKeys } from '../src/attestation.js';
 import { updateWorkspaceRules } from '../src/rules-updater.js';
+import { discoverRuleFiles } from '../src/rules-importer.js';
 import { autoRepoIngest } from '../src/repo-ingest.js';
 import { getScopeKeepDir } from '../src/paths.js';
 import { ensurePrivateDir } from '../src/fs-secure.js';
@@ -805,6 +806,12 @@ async function runSetup(options) {
     console.log('    1. Restart your editor and start the ScopeKeep MCP server.');
     console.log('    2. Approve the first-run trust prompt if your editor asks.');
     console.log('    3. Run `scopekeep doctor` if a client cannot see the server.');
+    try {
+      const existingRuleFiles = discoverRuleFiles(cwd);
+      if (existingRuleFiles.length > 0) {
+        console.log(`    4. Existing rule files detected (${existingRuleFiles.length}) — run \`scopekeep import-rules\` to seed memory with code anchors.`);
+      }
+    } catch (_) {}
   }
   console.log('');
 

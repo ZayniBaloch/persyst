@@ -204,12 +204,12 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
         noteWin: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
       },
       antigravity: {
-        label: 'ANTIGRAVITY / GEMINI',
-        unix: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+        label: 'ANTIGRAVITY',
+        unix: `# Configure Antigravity MCP & workspace AGENTS.md
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=antigravity
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor && npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
-        win: `# Configure Antigravity / Gemini MCP & workspace AGENTS.md
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini
+        win: `# Configure Antigravity MCP & workspace AGENTS.md
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=antigravity
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor; npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status`,
         noteUnix: 'Writes <code>~/.gemini/config/mcp_config.json</code> and injects live context into <code>.agents/AGENTS.md</code>. Spawns on-demand over stdio.',
         noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\config\\mcp_config.json</code> and injects live context into <code>.agents\\AGENTS.md</code>.'

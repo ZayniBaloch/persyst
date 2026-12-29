@@ -38,7 +38,7 @@ import {
   writeFileSync
 } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, dirname } from 'node:path';
+import { join, dirname, delimiter } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
@@ -82,6 +82,14 @@ function runCli(args, cwd, env = {}) {
   });
 }
 
+function resolveHostBinary(name) {
+  const finder = process.platform === 'win32' ? 'where' : 'which';
+  const res = spawnSync(finder, [name], { encoding: 'utf8', timeout: 5000, windowsHide: true });
+  if (res.status !== 0) return null;
+  const first = String(res.stdout || '').trim().split(/\r?\n/).find(Boolean);
+  return first ? first.trim() : null;
+}
+
 function isolatedEnv(base) {
   const home = join(base, 'home');
   const ws = join(base, 'ws');
@@ -89,15 +97,36 @@ function isolatedEnv(base) {
   mkdirSync(home, { recursive: true });
   mkdirSync(ws, { recursive: true });
   mkdirSync(fakeBin, { recursive: true });
-  // Provide only node/npm/git on PATH so doctor's Node/npm/git checks pass,
-  // while host editor binaries (code, cursor-agent, aider, ...) are NOT
-  // resolvable and therefore NOT auto-detected. Only the client passed via
-  // --mcp= is configured. process.execPath is used directly for spawned
-  // commands, so trimming PATH does not break index.js or the MCP probe.
-  const binDir = dirname(process.execPath);
-  for (const bin of ['node', 'npm', 'git']) {
-    try { symlinkSync(join(binDir, bin), join(fakeBin, bin)); } catch (_) {}
+
+  const nodeBinDir = dirname(process.execPath);
+  const gitBin = resolveHostBinary('git');
+  const npmBin = resolveHostBinary(process.platform === 'win32' ? 'npm.cmd' : 'npm');
+
+  let testPath;
+  if (process.platform === 'win32') {
+    const dirs = [
+      nodeBinDir,
+      gitBin ? dirname(gitBin) : null,
+      npmBin ? dirname(npmBin) : null,
+      join(process.env.SystemRoot || 'C:\\Windows', 'System32')
+    ].filter(Boolean);
+    testPath = [...new Set(dirs)].join(delimiter);
+  } else {
+    // Provide only node/npm/git on PATH so doctor's Node/npm/git checks pass
+    // while host editor binaries (code, cursor-agent, aider, ...) are hidden.
+    const targets = [
+      ['node', process.execPath],
+      ['npm', existsSync(join(nodeBinDir, 'npm')) ? join(nodeBinDir, 'npm') : npmBin],
+      ['git', gitBin || '/usr/bin/git']
+    ];
+    for (const [name, target] of targets) {
+      if (target && existsSync(target)) {
+        try { symlinkSync(target, join(fakeBin, name)); } catch (_) {}
+      }
+    }
+    testPath = fakeBin;
   }
+
   return {
     home, ws,
     env: {
@@ -110,7 +139,7 @@ function isolatedEnv(base) {
       SCOPEKEEP_DIR: join(home, '.scopekeep'),
       SCOPEKEEP_WORKSPACE_ROOT: ws,
       SCOPEKEEP_DISABLE_DB_ENCRYPTION: '1',
-      PATH: fakeBin
+      PATH: testPath
     }
   };
 }
@@ -151,7 +180,14 @@ function getConfigPath(client, home, ws) {
     case 'continue': return join(ws, '.continue', 'mcpServers', 'scopekeep.yaml');
     case 'zed': return join(home, '.config', 'zed', 'settings.json');
     case 'cline': return join(home, '.cline', 'data', 'settings', 'cline_mcp_settings.json');
-    case 'roo': return join(home, '.config', 'Code', 'User', 'globalStorage', 'rooveterinaryinc.roo-cline', 'settings', 'mcp_settings.json');
+    case 'roo': {
+      const codeUserDir = process.platform === 'darwin'
+        ? join(home, 'Library', 'Application Support', 'Code', 'User')
+        : process.platform === 'win32'
+          ? join(home, 'AppData', 'Roaming', 'Code', 'User')
+          : join(home, '.config', 'Code', 'User');
+      return join(codeUserDir, 'globalStorage', 'rooveterinaryinc.roo-cline', 'settings', 'mcp_settings.json');
+    }
     case 'aider': return join(home, '.aider.conf.yml');
     default: return null;
   }

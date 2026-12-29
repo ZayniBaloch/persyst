@@ -91,3 +91,18 @@ test('#72 docs version pins match package.json, flag unreleased alpha.3 drift, a
     'docs/docs.html should link to the rendered GitHub blob URL for docs/troubleshooting.md'
   );
 });
+
+test('#74 README dist-tag wording matches alpha-only publish workflow and separates callout paragraphs', () => {
+  const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
+  const readme = readFileSync(join(REPO, 'README.md'), 'utf8');
+  if (pkg.version.includes('-')) {
+    assert.doesNotMatch(readme, /not `latest`/i, 'README must not claim alpha is "not latest" while npm latest points at an alpha');
+    assert.match(readme, /`latest` also points at the newest alpha/i);
+  }
+  if (readme.includes('**Unreleased on `master`')) {
+    assert.match(readme, />\r?\n> \*\*Unreleased on `master`/, 'Unreleased callout must be separated by a blank ">" line');
+  }
+  const ci = readFileSync(join(REPO, '.github/workflows/ci.yml'), 'utf8');
+  assert.match(ci, /npm dist-tag add "@zainbaluch\/scopekeep@\$PKG_VERSION" latest/, 'publish job must keep latest synced with alpha while no stable release exists');
+  assert.match(ci, /LATEST_TAG=\$\(npm view @zainbaluch\/scopekeep dist-tags\.latest/, 'verify step must assert latest tag stays synced for alpha-only releases');
+});

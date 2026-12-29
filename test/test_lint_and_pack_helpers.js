@@ -38,3 +38,24 @@ test('Windows smoke quoting keeps spaces and non-ASCII path segments intact', as
   removeTree(dir);
   assert.equal(existsSync(dir), false);
 });
+
+test('#78 CI workflow cancels stale PR runs, blocks on macOS, pins runners, and gates publish on full matrix', async () => {
+  const { readFileSync } = await import('node:fs');
+  const ci = readFileSync(join(REPO, '.github', 'workflows', 'ci.yml'), 'utf8');
+
+  assert.match(ci, /^concurrency:\r?\n\s+group:\s+ci-\$\{\{\s*github\.workflow\s*\}\}-\$\{\{\s*github\.ref\s*\}\}\r?\n\s+cancel-in-progress:\s+\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}/m);
+  assert.doesNotMatch(ci, /continue-on-error:\s*true/, 'macOS CI must be blocking, not continue-on-error');
+  assert.match(ci, /macos-15/);
+  assert.match(ci, /macos-15-intel/);
+  assert.match(ci, /needs:\s*\[test,\s*test-macos,\s*npm-compat,\s*docker,\s*restricted-env\]/);
+
+  // Every job must declare timeout-minutes.
+  const jobsSection = ci.split(/\r?\njobs:\r?\n/)[1] || '';
+  const jobBlocks = jobsSection.split(/\r?\n  (?=[a-z0-9-]+:\r?\n)/);
+  assert.ok(jobBlocks.length >= 6, `expected >= 6 CI jobs, found ${jobBlocks.length}`);
+  for (const block of jobBlocks) {
+    const nameMatch = block.trim().match(/^([a-z0-9-]+):/);
+    if (!nameMatch) continue;
+    assert.match(block, /timeout-minutes:\s*\d+/, `CI job "${nameMatch[1]}" must define timeout-minutes`);
+  }
+});

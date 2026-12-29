@@ -21,7 +21,8 @@
 
 import http from 'http';
 import crypto from 'crypto';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, chmodSync } from 'fs';
+import { existsSync, readFileSync, writeFileSync } from 'fs';
+import { ensurePrivateDir, restrictPrivateFile } from './fs-secure.js';
 import { dirname, join } from 'path';
 import { createRequire } from 'module';
 import { URL } from 'url';
@@ -55,7 +56,7 @@ function getGatewayToken(configuredToken) {
   if (configuredToken) return configuredToken;
 
   const tokenPath = getGatewayTokenPath();
-  mkdirSync(dirname(tokenPath), { recursive: true });
+  ensurePrivateDir(dirname(tokenPath));
 
   if (existsSync(tokenPath)) {
     const existing = readFileSync(tokenPath, 'utf8').trim();
@@ -64,7 +65,7 @@ function getGatewayToken(configuredToken) {
 
   const generated = crypto.randomBytes(32).toString('hex');
   writeFileSync(tokenPath, `${generated}\n`, { encoding: 'utf8', mode: 0o600 });
-  try { chmodSync(tokenPath, 0o600); } catch (_) { /* Windows ACLs are managed by the OS. */ }
+  restrictPrivateFile(tokenPath);
   return generated;
 }
 

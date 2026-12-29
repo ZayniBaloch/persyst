@@ -17,7 +17,7 @@
 
 import crypto from 'crypto';
 import { execFileSync } from 'child_process';
-import { existsSync, lstatSync, readFileSync, realpathSync } from 'fs';
+import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, readSync, realpathSync } from 'fs';
 import { basename, extname, isAbsolute, relative, resolve, sep } from 'path';
 
 export const MAX_EXPLICIT_ANCHORS = 10;
@@ -227,7 +227,32 @@ export function validateAnchorPath(rawPath, projectRoot, { allowMissing = false 
  * Compute SHA-256 hex digest of a file with CRLF normalized to LF.
  */
 export function hashFileNormalized(filePath) {
-  const buf = readFileSync(filePath);
+  const lst = lstatSync(filePath);
+  if (lst.isSymbolicLink()) {
+    throw new Error('refusing to hash a symlink');
+  }
+  if (!lst.isFile()) {
+    throw new Error('refusing to hash a non-file');
+  }
+  const noFollow = constants.O_NOFOLLOW || 0;
+  let buf;
+  if (noFollow) {
+    const fd = openSync(filePath, constants.O_RDONLY | noFollow);
+    try {
+      buf = Buffer.alloc(lst.size);
+      let offset = 0;
+      while (offset < buf.length) {
+        const n = readSync(fd, buf, offset, buf.length - offset, offset);
+        if (n <= 0) break;
+        offset += n;
+      }
+      buf = buf.subarray(0, offset);
+    } finally {
+      closeSync(fd);
+    }
+  } else {
+    buf = readFileSync(filePath);
+  }
   // Normalize CRLF (\r\n) -> LF (\n) on raw bytes without corrupting non-UTF8 sequences
   let hasCrLf = false;
   for (let i = 0; i < buf.length - 1; i++) {
@@ -422,8 +447,12 @@ export function parseStoredAnchors(raw) {
  * are hashed at most once per recall.
  *
  * Returns `null` when fresh or unanchored, or a staleness metadata object:
- *   - `{ stale: true, stale_reason: 'file_modified'|'file_deleted', stale_paths: [...] }`
+ *   - `{ stale: true, stale_reason: 'file_modified'|'file_deleted'|'anchor_unverifiable', stale_paths: [...] }`
  *   - `{ stale_reason: 'skipped_too_large', skipped_paths: [...] }` (not marked stale)
+ *
+ * Anchors that fail recall-time validation (symlink escape, secret swap, stat
+ * failure) are treated as stale with `anchor_unverifiable`. The rejected target
+ * is never read or hashed. `workspace_root_missing` still returns no flag.
  */
 export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map()) {
   if (!memory || !projectRoot) return null;
@@ -432,6 +461,7 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
 
   const modifiedPaths = [];
   const deletedPaths = [];
+  const unverifiablePaths = [];
   const tooLargePaths = [];
 
   for (const anchor of anchors) {
@@ -441,7 +471,9 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
     if (!fileState) {
       const check = validateAnchorPath(anchor.path, projectRoot, { allowMissing: true });
       if (!check.valid) {
-        fileState = { status: 'rejected', reason: check.reason };
+        fileState = check.reason === 'workspace_root_missing'
+          ? { status: 'root_missing', reason: check.reason }
+          : { status: 'rejected', reason: check.reason };
       } else if (!check.exists) {
         fileState = { status: 'missing' };
       } else if (check.isTooLarge) {
@@ -456,8 +488,12 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
       hashCache.set(cacheKey, fileState);
     }
 
-    if (fileState.status === 'missing') {
+    if (fileState.status === 'root_missing') {
+      return null;
+    } else if (fileState.status === 'missing') {
       deletedPaths.push(anchor.path);
+    } else if (fileState.status === 'rejected') {
+      unverifiablePaths.push(anchor.path);
     } else if (fileState.status === 'too_large') {
       tooLargePaths.push(anchor.path);
     } else if (fileState.status === 'ok' && fileState.hash !== anchor.content_hash) {
@@ -465,12 +501,16 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
     }
   }
 
-  if (modifiedPaths.length > 0 || deletedPaths.length > 0) {
-    const staleReason = modifiedPaths.length > 0 ? 'file_modified' : 'file_deleted';
+  if (modifiedPaths.length > 0 || deletedPaths.length > 0 || unverifiablePaths.length > 0) {
+    const staleReason = modifiedPaths.length > 0
+      ? 'file_modified'
+      : deletedPaths.length > 0
+        ? 'file_deleted'
+        : 'anchor_unverifiable';
     return {
       stale: true,
       stale_reason: staleReason,
-      stale_paths: [...modifiedPaths, ...deletedPaths]
+      stale_paths: [...modifiedPaths, ...deletedPaths, ...unverifiablePaths]
     };
   }
 

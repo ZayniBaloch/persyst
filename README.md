@@ -24,17 +24,24 @@ ScopeKeep is governed, local-first memory shared by default across your AI codin
 ## Requirements
 
 - Node.js 20.19 or newer
+- npm (bundled with Node.js)
 - Git
+
+Details: [docs/prerequisites.md](docs/prerequisites.md). Windows/WSL: [docs/windows-wsl.md](docs/windows-wsl.md).
 
 ## Quick start
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 ```
 
-No global install is required; every command goes through the same pinned `npx` invocation. `init --dry-run` prints every file it would create or modify without writing anything, and `init --minimal` writes only the editor MCP config. Existing editor configs and git hooks are backed up before modification, never overwritten.
+No global install is required. `init` auto-detects editors and then runs doctor. Guides:
+
+- [Quickstart](docs/quickstart.md)
+- [Editor setup](docs/editors.md)
+- [Tool profiles](docs/profiles.md)
+- [Troubleshooting](docs/troubleshooting.md)
 
 For confidential or client repos that must never read or write your global preference layer, opt into **sealed mode**:
 
@@ -57,26 +64,9 @@ npm install
 node index.js
 ```
 
-## VS Code MCP configuration
+## Editor configuration
 
-The generated workspace configuration follows VS Code's native MCP format:
-
-```json
-{
-  "servers": {
-    "scopekeep": {
-      "type": "stdio",
-      "command": "npx",
-      "args": ["-y", "@zainbaluch/scopekeep@3.0.0-alpha.3"],
-      "env": {
-        "SCOPEKEEP_WORKSPACE_ROOT": "${workspaceFolder}"
-      }
-    }
-  }
-}
-```
-
-This makes the direct MCP connection deterministic and project-portable. Passive IDE transcript capture is a separate opt-in feature and is not required for MCP retrieval.
+`init --mcp=vscode` writes `.vscode/mcp.json` with a pinned stdio server and `SCOPEKEEP_WORKSPACE_ROOT=${workspaceFolder}`. Other editors are covered in [docs/editors.md](docs/editors.md).
 
 ## Local-first boundary
 
@@ -144,7 +134,7 @@ The legacy `compact` profile (`--profile compact` / `--compact` / `SCOPEKEEP_TOO
 Technical memories (`Decision:`, `Rule:`, `Config:`, `Stack:`, etc.) can be anchored to repo-relative source files via `anchors` (alias `file_paths`, up to 10 paths) on `add_memory`, `save_conversation_insights`, and `update_memory`, or auto-detected from explicit repo-relative paths in project-scoped technical memories (up to 5 existing files).
 
 - Stores portable repo-relative paths, CRLF-normalized SHA-256 content hashes, and optional `git rev-parse HEAD` SHA (`null` outside git repos) in a nullable `code_anchors` column.
-- On recall (`search_memories`, `get_memory`, `get_optimized_context`, `get_recent_memories`, `get_memories_as_of`, `get_important_memories`, `search_by_entity`, `get_memory_history`, `get_file_history`) and `SessionStart (source: "compact")`, changed or deleted anchored files return non-destructive warnings (`stale: true`, `stale_reason: "file_modified" | "file_deleted"`, `stale_paths`) and prefix injected compaction context with `[stale — verify against <path>]`.
+- On recall (`search_memories`, `get_memory`, `get_optimized_context`, `get_recent_memories`, `get_memories_as_of`, `get_important_memories`, `search_by_entity`, `get_memory_history`, `get_file_history`) and `SessionStart (source: "compact")`, changed, deleted, or unverifiable anchored files return non-destructive warnings (`stale: true`, `stale_reason: "file_modified" | "file_deleted" | "anchor_unverifiable"`, `stale_paths`) and prefix injected compaction context with `[stale — verify against <path>]`. An anchored path that is later replaced by an escaping symlink or a secret file is `anchor_unverifiable`; ScopeKeep does not read or hash that target.
 - Rejects path traversal (`..`), absolute/drive/UNC paths, escaping symlinks, secret/credential files (`.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.git/`), and skips files over 1 MB (`stale_reason: "skipped_too_large"`).
 
 ## Optional HTTP gateway

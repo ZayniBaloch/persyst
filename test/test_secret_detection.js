@@ -198,5 +198,50 @@ line3"`;
     ]) assert.equal(redactSecrets(text), text);
     assert.equal(redactSecrets('stripe_api_key=' + 'sk_' + 'live_' + '1234567890abcdefghijklmnop'), 'stripe_api_key=[REDACTED]');
   });
+
+  await t.test('20. #105 AWS secret keys are redacted and prose/slugs are preserved', () => {
+    // Case A: real AWS credentials must be redacted
+    assert.equal(
+      redactSecrets('aws_secret_access_key=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'),
+      'aws_secret_access_key=[REDACTED]'
+    );
+    assert.equal(
+      redactSecrets('AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'),
+      'AWS_SECRET_ACCESS_KEY=[REDACTED]'
+    );
+    assert.equal(
+      redactSecrets('aws_access_key_id=AKIAIOSFODNN7EXAMPLE'),
+      'aws_access_key_id=[REDACTED]'
+    );
+
+    // Case B: every prose false-positive row must remain untouched
+    const proseCases = [
+      'auth uses pkce flow',
+      'auth is pkce',
+      'we migrated from stripe to skrill',
+      'we migrated auth to pk-based login',
+      'auth uses session-cookies-v2',
+      'auth uses supabase-auth-v2.1',
+      'The client secret is stored in vault',
+      'password is required for login',
+      'secret is rotated monthly',
+      'the stripe key is in 1Password'
+    ];
+    for (const text of proseCases) {
+      assert.equal(redactSecrets(text), text, `Expected prose not to be redacted: ${text}`);
+    }
+
+    // Keep-redacting list from #105
+    assert.equal(redactSecrets('stripe_api_key=' + 'sk_' + 'live_' + '1234567890abcdefghijklmnop'), 'stripe_api_key=[REDACTED]');
+    assert.equal(redactSecrets('STRIPE_SECRET_KEY=' + 'sk_' + 'test_' + '1234567890abcdefghijklmnop'), 'STRIPE_SECRET_KEY=[REDACTED]');
+    assert.equal(redactSecrets('password=hunter2hunter2'), 'password=[REDACTED]');
+    assert.equal(redactSecrets('github token is ' + 'ghp_' + '123456789012345678901234567890123456'), 'github token is [REDACTED]');
+    assert.equal(redactSecrets('stripe: ' + 'sk_' + 'live_' + '1234567890abcdefghijklmnop'), 'stripe: [REDACTED]');
+    assert.equal(redactSecrets('openai key is ' + 'sk-proj-' + '12345678901234567890123456789012345678901234'), 'openai key is [REDACTED]');
+    assert.equal(redactSecrets('postgres://user:pass@host'), 'postgres://user:[REDACTED]@host');
+    assert.equal(redactSecrets('slack token ' + 'xoxb-' + '123456789012-abcdefghijklmnopqrstuvwx'), 'slack token [REDACTED]');
+    assert.equal(redactSecrets('client_secret=super_secret_value_12345'), 'client_secret=[REDACTED]');
+    assert.equal(redactSecrets('auth token: abcdef1234567890'), 'auth token: [REDACTED]');
+  });
 });
 

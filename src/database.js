@@ -1049,6 +1049,48 @@ stmtsInstance = {
 // SECRET DETECTION & REDACTION HELPERS
 // ============================================================
 
+function shannonEntropy(str) {
+  if (!str || str.length === 0) return 0;
+  const freq = new Map();
+  for (let i = 0; i < str.length; i++) {
+    const ch = str[i];
+    freq.set(ch, (freq.get(ch) || 0) + 1);
+  }
+  let entropy = 0;
+  for (const count of freq.values()) {
+    const p = count / str.length;
+    entropy -= p * Math.log2(p);
+  }
+  return entropy;
+}
+
+function isHyphenatedSlug(val) {
+  if (!val) return false;
+  // Matches prose/versioned slugs such as "pk-based", "session-cookies-v2", "supabase-auth-v2.1"
+  return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)+(?:\.[0-9]+)*$/i.test(val) && !/[A-Z]{2,}/.test(val);
+}
+
+function isSecretShapedValue(rawVal) {
+  const val = String(rawVal || '').trim();
+  if (!val) return false;
+  // Real vendor token prefix shapes with separator + minimum length (#105)
+  if (/^(?:sk|rk|pk)[_-](?:live|test|proj)[_-][A-Za-z0-9_-]{12,}/i.test(val)) return true;
+  if (/^(?:sk|rk|pk)[_-][A-Za-z0-9]{16,}/.test(val)) return true;
+  if (/^gh[pous]_[A-Za-z0-9]{36,}/.test(val)) return true;
+  if (/^github_pat_[A-Za-z0-9_]{20,}/.test(val)) return true;
+  if (/^xox[abpr]-[A-Za-z0-9-]{10,}/.test(val)) return true;
+  if (/^AKIA[0-9A-Z]{16,}\b/.test(val)) return true;
+  if (/^AIza[0-9A-Za-z_-]{35}\b/.test(val)) return true;
+  if (/^npm_[A-Za-z0-9]{36,}/.test(val)) return true;
+  if (/^ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/.test(val)) return true;
+  if (isHyphenatedSlug(val)) return false;
+  // High-entropy hex or mixed-character tokens
+  if (val.length >= 16 && /^[A-Fa-f0-9]+$/.test(val) && shannonEntropy(val) >= 3.0) return true;
+  if (val.length >= 16 && /[0-9]/.test(val) && /[a-zA-Z]/.test(val) && shannonEntropy(val) >= 3.3) return true;
+  if (val.length >= 12 && /[a-z]/.test(val) && /[A-Z]/.test(val) && /[0-9]/.test(val) && shannonEntropy(val) >= 3.3) return true;
+  return false;
+}
+
 /**
  * Detects sensitive/credential patterns in a string and replaces values with [REDACTED].
  * @param {string} content - The content to sanitize
@@ -1067,23 +1109,43 @@ export function redactSecrets(content) {
   });
 
   // 2. Redact key-value pairs matching credentials (retaining key/operator, redacting value)
-  // Supports single-quoted, double-quoted, and unquoted values (non-whitespace).
-  const kvRegex = /['"]?\b(api[_-]?key|secret[_-]?key|secret|password|passwd|pwd|passphrase|auth[_-]?token|access[_-]?token|client[_-]?secret|private[_-]?key|auth|access|client|aws|gcp|google|stripe|github|openai|vercel|heroku|slack|ssh[_-]?(?:key|password|passphrase|pass)?|credential|aws_secret|secret_access_key|aws_access_key|ssh_passphrase|ssh_password|ssh_key_pass)\b['"]?\s*(?:key|token|secret|password|pwd|passwd|value|string|id)?(?:\b|(?<=['"]))\s*([:=]|is|of|to|set\s+to|\(|\buses\b)\s*(?:'([^']{6,2048})'|"([^"]{6,2048})"|([^\s]+(?:\n(?![a-zA-Z0-9_-]+\s*[:=])(?=[^\s]+(?:\n|$))[^\s]+)*))/gi;
+  // Put compound credential keys (e.g. aws_secret_access_key, stripe_api_key) before shorter vendor prefixes (#105).
+  const kvRegex = /['"]?\b((?:[a-z0-9]+_)*(?:secret_access_key|access_key_id|session_token|api[_-]?key|secret[_-]?key|auth[_-]?token|access[_-]?token|client[_-]?secret|private[_-]?key|ssh_passphrase|ssh_password|ssh_key_pass|ssh[_-]?(?:key|password|passphrase|pass)|password|passwd|pwd|passphrase|secret|credential)|aws_secret|aws_access_key|auth|access|client|aws|gcp|google|stripe|github|openai|vercel|heroku|slack|ssh)\b['"]?\s*(?:key|token|secret|password|pwd|passwd|value|string|id)?(?:\b|(?<=['"]))\s*([:=]|is|of|to|set\s+to|\(|\buses\b)\s*(?:'([^']{6,2048})'|"([^"]{6,2048})"|([^\s]+(?:\n(?![a-zA-Z0-9_-]+\s*[:=])(?=[^\s]+(?:\n|$))[^\s]+)*))/gi;
 
   redacted = redacted.replace(kvRegex, (match, key, op, sqVal, dqVal, uqVal) => {
     const val = sqVal || dqVal || uqVal;
     if (!val) return match;
-    // #89: vendor/generic words in prose are not credentials without a credential noun or secret-shaped value
-    const vendorGeneric = /^(stripe|github|openai|vercel|heroku|slack|aws|gcp|google|auth|access|client)$/i.test(key);
-    const hasCredNoun = /(key|token|secret|password|passwd|pwd|passphrase|credential)/i.test(match.slice(0, match.indexOf(op)));
-    const secretShaped = /^(sk|rk|pk|ghp|github_pat|xox|AIza|AKIA|npm_)/.test(val) || (val.length >= 16 && /[0-9]/.test(val) && /[a-zA-Z]/.test(val) && /[^a-zA-Z0-9]/.test(val));
-    if (vendorGeneric && !hasCredNoun && !secretShaped) return match;
-    if (/^<[^>]+>$/.test(val.trim())) return match;
 
     // Strip trailing parenthesis if operator is '(' and value has trailing parenthesis
     let cleanVal = val;
     if (op === '(' && val.endsWith(')')) {
       cleanVal = val.slice(0, -1);
+    }
+
+    if (/^<[^>]+>$/.test(cleanVal.trim())) return match;
+
+    // #89 / #105: vendor/generic words and prose operators (is/to/uses/of) require
+    // real secret shapes or high-entropy credential-like values, never ordinary words or slugs.
+    const vendorGeneric = /^(stripe|github|openai|vercel|heroku|slack|aws|gcp|google|auth|access|client)$/i.test(key);
+    const hasCredNoun = /(key|token|secret|password|passwd|pwd|passphrase|credential)/i.test(match.slice(0, match.indexOf(op)));
+    const opTrimmed = String(op || '').trim().toLowerCase();
+    const isProseOp = /^(is|of|to|uses)$/.test(opTrimmed);
+    const isQuoted = Boolean(sqVal || dqVal);
+    const secretShaped = isSecretShapedValue(cleanVal);
+
+    if (vendorGeneric && !hasCredNoun && !secretShaped) return match;
+
+    if (isProseOp && !isQuoted && !secretShaped) {
+      if (/^[a-zA-Z]+$/.test(cleanVal) || isHyphenatedSlug(cleanVal)) {
+        return match;
+      }
+      const looksLikeInlinePassword =
+        hasCredNoun &&
+        cleanVal.length >= 8 &&
+        /[a-zA-Z]/.test(cleanVal) &&
+        /[0-9@#$%^&*+=!~]/.test(cleanVal) &&
+        shannonEntropy(cleanVal) >= 2.8;
+      if (!looksLikeInlinePassword) return match;
     }
 
     const lastIdx = match.lastIndexOf(cleanVal);
@@ -1119,8 +1181,11 @@ export function redactSecrets(content) {
     const tokenRegex = /\b([a-zA-Z0-9_@#$%^&*+!~\-]{6,64})(?!\w)/g;
     
     redacted = redacted.replace(tokenRegex, (match) => {
-      // Skip common query words and technical keywords
-      if (/^(password|passwd|pwd|passphrase|pass|secret|token|api|credential|auth|ssh|uses|with|key|from|here|what|have|this|that|your|same|then|want|more|base64|base64-like|base64-encoded|sha256|sha1|md5|aes256|aes128|utf8|utf-8|url|uri|ipv4|ipv6|http|https|sha-256|sha-1|oauth2|oauth|openid|saml|sso|jwt)$/i.test(match)) {
+      // Skip common query words, technical keywords, and hyphenated versioned slugs (#105)
+      if (/^(password|passwd|pwd|passphrase|pass|secret|token|api|credential|auth|ssh|uses|with|key|from|here|what|have|this|that|your|same|then|want|more|base64|base64-like|base64-encoded|sha256|sha1|md5|aes256|aes128|utf8|utf-8|url|uri|ipv4|ipv6|http|https|sha-256|sha-1|oauth2|oauth|openid|saml|sso|jwt|1password)$/i.test(match)) {
+        return match;
+      }
+      if (isHyphenatedSlug(match)) {
         return match;
       }
       

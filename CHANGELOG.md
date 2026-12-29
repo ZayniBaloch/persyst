@@ -5,6 +5,9 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Code anchors treat unverifiable recall paths as stale (#54)**:
+  - If an anchored file is later replaced by an escaping symlink, a secret/credential path, or otherwise fails recall-time validation, the memory is marked `stale: true` with `stale_reason: "anchor_unverifiable"` and the path listed in `stale_paths`. The rejected target is never read or hashed.
+  - `workspace_root_missing` still produces no stale flag.
 - **Hook child MCP profile isolation (#52)**:
   - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
   - The interactive MCP server default remains `core` (8 tools).

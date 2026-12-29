@@ -422,8 +422,12 @@ export function parseStoredAnchors(raw) {
  * are hashed at most once per recall.
  *
  * Returns `null` when fresh or unanchored, or a staleness metadata object:
- *   - `{ stale: true, stale_reason: 'file_modified'|'file_deleted', stale_paths: [...] }`
+ *   - `{ stale: true, stale_reason: 'file_modified'|'file_deleted'|'anchor_unverifiable', stale_paths: [...] }`
  *   - `{ stale_reason: 'skipped_too_large', skipped_paths: [...] }` (not marked stale)
+ *
+ * Anchors that fail recall-time validation (symlink escape, secret swap, stat
+ * failure) are treated as stale with `anchor_unverifiable`. The rejected target
+ * is never read or hashed. `workspace_root_missing` still returns no flag.
  */
 export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map()) {
   if (!memory || !projectRoot) return null;
@@ -432,6 +436,7 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
 
   const modifiedPaths = [];
   const deletedPaths = [];
+  const unverifiablePaths = [];
   const tooLargePaths = [];
 
   for (const anchor of anchors) {
@@ -441,7 +446,9 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
     if (!fileState) {
       const check = validateAnchorPath(anchor.path, projectRoot, { allowMissing: true });
       if (!check.valid) {
-        fileState = { status: 'rejected', reason: check.reason };
+        fileState = check.reason === 'workspace_root_missing'
+          ? { status: 'root_missing', reason: check.reason }
+          : { status: 'rejected', reason: check.reason };
       } else if (!check.exists) {
         fileState = { status: 'missing' };
       } else if (check.isTooLarge) {
@@ -456,8 +463,12 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
       hashCache.set(cacheKey, fileState);
     }
 
-    if (fileState.status === 'missing') {
+    if (fileState.status === 'root_missing') {
+      return null;
+    } else if (fileState.status === 'missing') {
       deletedPaths.push(anchor.path);
+    } else if (fileState.status === 'rejected') {
+      unverifiablePaths.push(anchor.path);
     } else if (fileState.status === 'too_large') {
       tooLargePaths.push(anchor.path);
     } else if (fileState.status === 'ok' && fileState.hash !== anchor.content_hash) {
@@ -465,12 +476,16 @@ export function evaluateMemoryStaleness(memory, projectRoot, hashCache = new Map
     }
   }
 
-  if (modifiedPaths.length > 0 || deletedPaths.length > 0) {
-    const staleReason = modifiedPaths.length > 0 ? 'file_modified' : 'file_deleted';
+  if (modifiedPaths.length > 0 || deletedPaths.length > 0 || unverifiablePaths.length > 0) {
+    const staleReason = modifiedPaths.length > 0
+      ? 'file_modified'
+      : deletedPaths.length > 0
+        ? 'file_deleted'
+        : 'anchor_unverifiable';
     return {
       stale: true,
       stale_reason: staleReason,
-      stale_paths: [...modifiedPaths, ...deletedPaths]
+      stale_paths: [...modifiedPaths, ...deletedPaths, ...unverifiablePaths]
     };
   }
 

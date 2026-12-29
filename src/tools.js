@@ -361,7 +361,7 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
             const trustNew = 1.0 * newReputation;
             const isSelfUpdate = oldProv && oldProv.source_type === 'agent' && oldProv.source_id === normalizedAgentId;
 
-            if (isSelfUpdate && !shouldAutoSupersede) {
+            if (isSelfUpdate && !shouldAutoSupersede && !ruleEval.contradicts) {
               continue;
             }
 

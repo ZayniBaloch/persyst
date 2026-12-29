@@ -16,7 +16,8 @@ import { openSqliteConnection, isPlaintextSqlite, isEncryptedSqliteFile } from '
 import { compressFact } from './summarizer.js';
 import { dirname, join } from 'path';
 import { homedir } from 'os';
-import { chmodSync, mkdirSync, readFileSync, existsSync, statSync, writeFileSync } from 'fs';
+import { readFileSync, existsSync, statSync, writeFileSync } from 'fs';
+import { ensurePrivateDir, restrictPrivateFile } from './fs-secure.js';
 import { createHash, randomBytes } from 'crypto';
 
 const require = createRequire(import.meta.url);
@@ -47,7 +48,7 @@ export const WORKSPACE_ID = resolveWorkspaceId(WORKSPACE_ROOT);
 
 export function getWorkspaceDatabasePath(workspaceId = WORKSPACE_ID, { ensureDir = false } = {}) {
   const wsDir = join(DB_DIR, 'workspaces', workspaceId);
-  if (ensureDir) mkdirSync(wsDir, { recursive: true });
+  if (ensureDir) ensurePrivateDir(wsDir);
   return join(wsDir, 'scopekeep.db');
 }
 
@@ -129,14 +130,14 @@ function getDatabaseKey() {
 
   const keyPath = process.env.SCOPEKEEP_DB_KEY_FILE || join(dirname(DB_PATH === ':memory:' ? join(DB_DIR, 'scopekeep.db') : DB_PATH), 'scopekeep.key');
   if (!existsSync(keyPath)) {
-    mkdirSync(dirname(keyPath), { recursive: true });
+    ensurePrivateDir(dirname(keyPath));
     writeFileSync(keyPath, `${randomBytes(32).toString('hex')}\n`, {
       encoding: 'utf8',
       mode: 0o600,
       flag: 'wx'
     });
   }
-  try { chmodSync(keyPath, 0o600); } catch (_) { /* Windows ACLs remain controlled by the user profile. */ }
+  restrictPrivateFile(keyPath);
   const material = readFileSync(keyPath, 'utf8').trim();
   if (material.length < 32) {
     throw new Error(`ScopeKeep database key file is invalid: ${keyPath}`);
@@ -264,9 +265,9 @@ function initializeDatabase() {
 
 function initializeDatabaseUnsafe() {
   if (DB_PATH !== ':memory:') {
-    mkdirSync(dirname(DB_PATH), { recursive: true });
+    ensurePrivateDir(dirname(DB_PATH));
   } else if (!isTestEnv || forceEncryptedTestDatabase) {
-    mkdirSync(DB_DIR, { recursive: true });
+    ensurePrivateDir(DB_DIR);
   }
 
 const openedDb = openDatabase(DB_PATH);
@@ -283,6 +284,9 @@ DATABASE_ENCRYPTION_STATUS = Object.freeze({
     : 'none',
   ...(openedDb.fallbackReason ? { fallback_reason: 'native-abi-mismatch' } : {})
 });
+if (DB_PATH !== ':memory:' && existsSync(DB_PATH)) {
+  restrictPrivateFile(DB_PATH);
+}
 db.pragma('journal_mode = WAL');   // Better performance for concurrent reads
 db.pragma('foreign_keys = ON');    // Enforce referential integrity
 db.pragma('secure_delete = ON');   // Overwrite deleted content before pages are reused

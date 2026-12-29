@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Security hardening (#60)**:
+  - Data directories are created with POSIX `0700`; key, token, and database files are restricted to `0600`, with best-effort Windows ACL tightening via `icacls`.
+  - `hashFileNormalized` refuses to hash a symlink path so a swapped link cannot be followed during anchor hashing.
+  - npm overrides updated to patched transitive versions that still support Node.js 20 (`hono@4.13.28`, `@hono/node-server@2.1.6`, `body-parser@2.4.0`, `fast-uri@3.1.9`, and related packages).
 - **Hook child MCP profile isolation (#52)**:
   - `hooks/persyst-hook.js` now always launches its internal MCP child with `--profile full` and forces `SCOPEKEEP_TOOL_PROFILE=full` (plus legacy aliases), so a user shell exporting `SCOPEKEEP_TOOL_PROFILE=core` or `compact` no longer hides `ingest_git_commits`, `get_recent_memories`, or `get_important_memories` from the hook.
   - The interactive MCP server default remains `core` (8 tools).

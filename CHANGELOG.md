@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **`scopekeep doctor` preflight (#57)**:
+  - Doctor now checks Node/npm against `engines`, git, data-dir write access, native SQLite, optional sqlite-vec, detected editors and config validity, git/Claude hooks, and MCP stdio startup.
+  - Failures print a pass/fail table with exact fix instructions and exit non-zero. `--json` emits the same report as JSON.
+  - `init` runs the same checks after a non-dry-run setup.
 - **Security hardening (#60)**:
   - Data directories are created with POSIX `0700`; key, token, and database files are restricted to `0600`, with best-effort Windows ACL tightening via `icacls`.
   - `hashFileNormalized` refuses to hash a symlink path so a swapped link cannot be followed during anchor hashing.

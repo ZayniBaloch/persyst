@@ -287,7 +287,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     const dryRun = spawnSync(process.execPath, [INDEX_JS, 'init', '--sealed', '--commit-config', '--minimal', '--dry-run'], {
       cwd: sealedInitRepo,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: cliEnv
     });
     assert.equal(dryRun.status, 0, dryRun.stderr);
@@ -297,10 +297,10 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     const initSealed = spawnSync(process.execPath, [INDEX_JS, 'init', '--sealed', '--commit-config', '--minimal', '--mcp=vscode'], {
       cwd: sealedInitRepo,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: cliEnv
     });
-    assert.equal(initSealed.status, 0, initSealed.stderr);
+    assert.equal(initSealed.status, 0, `${initSealed.stdout}\n${initSealed.stderr}`);
     const committedCfg = JSON.parse(readFileSync(join(sealedInitRepo, '.scopekeep.json'), 'utf8'));
     assert.equal(committedCfg.sealed, true);
 
@@ -308,7 +308,7 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     const statusSealed = spawnSync(process.execPath, [INDEX_JS, 'status'], {
       cwd: sealedInitRepo,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: cliEnv
     });
     assert.equal(statusSealed.status, 0, statusSealed.stderr);
@@ -318,20 +318,20 @@ test('#28 sealed mode via env, .scopekeep.json, and init --sealed: never opens/c
     const doctorSealed = spawnSync(process.execPath, [INDEX_JS, 'doctor'], {
       cwd: sealedInitRepo,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: cliEnv
     });
-    assert.equal(doctorSealed.status, 0, doctorSealed.stderr);
+    assert.equal(doctorSealed.status, 0, `${doctorSealed.stdout}\n${doctorSealed.stderr}`);
     assert.match(doctorSealed.stdout, /Memory mode.*sealed/);
 
     // init --shared removes workspace setting and warns without editing committed .scopekeep.json
     const initShared = spawnSync(process.execPath, [INDEX_JS, 'init', '--shared', '--minimal', '--mcp=vscode'], {
       cwd: sealedInitRepo,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: cliEnv
     });
-    assert.equal(initShared.status, 0, initShared.stderr);
+    assert.equal(initShared.status, 0, `${initShared.stdout}\n${initShared.stderr}`);
     assert.match(initShared.stdout, /was NOT edited/);
     assert.equal(JSON.parse(readFileSync(join(sealedInitRepo, '.scopekeep.json'), 'utf8')).sealed, true);
 

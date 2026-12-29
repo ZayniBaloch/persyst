@@ -324,7 +324,7 @@ test('#39 bin/init.js generated VS Code config remains valid and launches core p
     const initRun = spawnSync(process.execPath, [INDEX_JS, 'init', '--mcp=vscode', '--minimal'], {
       cwd: ws,
       encoding: 'utf8',
-      timeout: 15000,
+      timeout: 45000,
       env: {
         ...process.env,
         HOME: homeDir,

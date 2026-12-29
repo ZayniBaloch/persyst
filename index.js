@@ -208,7 +208,7 @@ try {
     await runPrivacyCommand(subcommand);
   } else if (subcommand === 'doctor' || subcommand === 'status') {
     const { runDoctor, runStatus } = await import('./bin/diagnostics.js');
-    if (subcommand === 'doctor') runDoctor();
+    if (subcommand === 'doctor') await runDoctor();
     else runStatus();
   } else if (subcommand === 'savings' || subcommand === 'roi' || subcommand === 'metrics') {
     const { runSavings } = await import('./bin/savings.js');

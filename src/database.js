@@ -1073,6 +1073,12 @@ export function redactSecrets(content) {
   redacted = redacted.replace(kvRegex, (match, key, op, sqVal, dqVal, uqVal) => {
     const val = sqVal || dqVal || uqVal;
     if (!val) return match;
+    // #89: vendor/generic words in prose are not credentials without a credential noun or secret-shaped value
+    const vendorGeneric = /^(stripe|github|openai|vercel|heroku|slack|aws|gcp|google|auth|access|client)$/i.test(key);
+    const hasCredNoun = /(key|token|secret|password|passwd|pwd|passphrase|credential)/i.test(match.slice(0, match.indexOf(op)));
+    const secretShaped = /^(sk|rk|pk|ghp|github_pat|xox|AIza|AKIA|npm_)/.test(val) || (val.length >= 16 && /[0-9]/.test(val) && /[a-zA-Z]/.test(val) && /[^a-zA-Z0-9]/.test(val));
+    if (vendorGeneric && !hasCredNoun && !secretShaped) return match;
+    if (/^<[^>]+>$/.test(val.trim())) return match;
 
     // Strip trailing parenthesis if operator is '(' and value has trailing parenthesis
     let cleanVal = val;
@@ -1114,7 +1120,7 @@ export function redactSecrets(content) {
     
     redacted = redacted.replace(tokenRegex, (match) => {
       // Skip common query words and technical keywords
-      if (/^(password|passwd|pwd|passphrase|pass|secret|token|api|credential|auth|ssh|uses|with|key|from|here|what|have|this|that|your|same|then|want|more|base64|base64-like|base64-encoded|sha256|sha1|md5|aes256|aes128|utf8|utf-8|url|uri|ipv4|ipv6|http|https|sha-256|sha-1)$/i.test(match)) {
+      if (/^(password|passwd|pwd|passphrase|pass|secret|token|api|credential|auth|ssh|uses|with|key|from|here|what|have|this|that|your|same|then|want|more|base64|base64-like|base64-encoded|sha256|sha1|md5|aes256|aes128|utf8|utf-8|url|uri|ipv4|ipv6|http|https|sha-256|sha-1|oauth2|oauth|openid|saml|sso|jwt)$/i.test(match)) {
         return match;
       }
       

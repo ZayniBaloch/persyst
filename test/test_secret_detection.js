@@ -189,5 +189,14 @@ line3"`;
       assert.equal(redactSecrets(text), text);
     }
   });
+  await t.test('19. #89 migration prose is not redacted', () => {
+    for (const text of [
+      'We switched from Stripe to Paddle for payments',
+      'migrated from Vercel to Cloudflare',
+      'auth uses OAuth2',
+      'src/payments.ts implements chargeCard using Stripe webhook verification and returns stripe:<amount>'
+    ]) assert.equal(redactSecrets(text), text);
+    assert.equal(redactSecrets('stripe_api_key=' + 'sk_' + 'live_' + '1234567890abcdefghijklmnop'), 'stripe_api_key=[REDACTED]');
+  });
 });
 

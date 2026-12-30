@@ -82,22 +82,25 @@ Historical incident review is available through the read-only `get_memories_as_o
 
 ```bash
 node index.js privacy-export workspace-data.json                # add --include-global in shared mode
-node index.js purge-workspace --confirm=<workspace-id>          # verified wipe + WAL checkpoint + VACUUM (never exposed to MCP)
+node index.js purge-workspace --confirm=<workspace-id>          # purge active workspace
 node index.js purge-global --confirm=global                     # purge global preference layer separately
-node index.js export memories.jsonl                             # JSONL backup
-node index.js import memories.jsonl --dry-run                   # preview JSONL import (omit --dry-run to write)
+node index.js export memories.jsonl                             # portable JSONL backup (schema v1.0)
+node index.js import memories.jsonl --dry-run                   # preview JSONL import
+node index.js import memories.jsonl                             # write JSONL import
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall            # remove workspace wiring without deleting memories
 ```
+
+`purge-workspace` leaves the global user preference layer intact, requires the exact active workspace ID, is unavailable to MCP agents, deletes all workspace-owned records, verifies zero rows remain, checkpoints the SQLite WAL, and runs `VACUUM`.
 
 ## Importing existing project rules (`import-rules`)
 
 ```bash
-scopekeep import-rules --dry-run              # strictly read-only preview (writes no DB/keys)
-scopekeep import-rules                        # alias: scopekeep import --from=rules
-scopekeep import-rules CLAUDE.md --scope=global --skip-embeddings
+scopekeep import-rules --dry-run                                # strictly read-only preview (writes no DB/keys)
+scopekeep import-rules                                          # alias: scopekeep import --from=rules
+scopekeep import-rules CLAUDE.md --scope=project --namespace=shared --skip-embeddings
 ```
 
-Discovers `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` (or an explicit path). Auto-attaches code anchors for staleness detection, redacts secrets via `redactSecrets()` before output/dedup/storage, skips boilerplate sections (`License`, `Overview`, and ScopeKeep's injected context block), and deduplicates repeated or existing equivalent memories (with `--dry-run`, `--scope=project|global`, and `--skip-embeddings`).
+Discovers `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` (or an explicit path). Flags: `--dry-run` (read-only), `--scope=project|global`, `--namespace=<ns>` (default `shared`), and `--skip-embeddings`. Code anchors and staleness detection apply only to `--scope=project` imports; `--scope=global` is unavailable in sealed mode (`--sealed`). Secrets are redacted with `redactSecrets()` before output/dedup/storage, boilerplate sections (`License`, `Overview`, and ScopeKeep's injected context block) are skipped, and repeated or existing equivalent memories are deduplicated.
 
 ## MCP tool profiles (lean `core` default)
 

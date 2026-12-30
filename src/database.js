@@ -1141,10 +1141,10 @@ export function redactSecrets(content) {
       }
       const looksLikeInlinePassword =
         hasCredNoun &&
-        cleanVal.length >= 8 &&
+        cleanVal.length >= 6 &&
         /[a-zA-Z]/.test(cleanVal) &&
         /[0-9@#$%^&*+=!~]/.test(cleanVal) &&
-        shannonEntropy(cleanVal) >= 2.8;
+        !/^(?:oauth2|1password|base64|sha256|sha1|md5|aes256|aes128|utf8|ipv4|ipv6)$/i.test(cleanVal);
       if (!looksLikeInlinePassword) return match;
     }
 

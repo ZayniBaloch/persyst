@@ -525,7 +525,7 @@ node index.js import memories.jsonl --skip-embeddings</code></pre>
           </div>
 
           <h3>Importing Existing Project Rules (<code>import-rules</code>)</h3>
-          <p>Bootstrap ScopeKeep from existing repository instructions in <code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursorrules</code>, <code>.cursor/rules/*.mdc</code>, and <code>.github/copilot-instructions.md</code>. Referenced file paths automatically receive code anchors for staleness detection; secrets are redacted before printing, deduplicating, or storing; boilerplate sections (<code>License</code>, <code>Overview</code>, and the ScopeKeep-injected context block) are skipped; and duplicates (including existing unprefixed memories) are skipped.</p>
+          <p>Bootstrap ScopeKeep from existing repository instructions in <code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursorrules</code>, <code>.cursor/rules/*.mdc</code>, and <code>.github/copilot-instructions.md</code>. Supported flags: <code>--dry-run</code> (strictly read-only), <code>--scope=project|global</code>, <code>--namespace=&lt;ns&gt;</code> (default <code>shared</code>), and <code>--skip-embeddings</code>. Automatic code anchors and staleness detection apply only to <code>--scope=project</code> imports, and <code>--scope=global</code> is unavailable in sealed mode (<code>--sealed</code>). Secrets are redacted before printing, deduplicating, or storing; boilerplate sections (<code>License</code>, <code>Overview</code>, and the ScopeKeep-injected context block) are skipped; and duplicates (including existing unprefixed memories) are skipped.</p>
           <div class="code-panel">
             <div class="code-head"><span>IMPORT EXISTING RULES</span><button class="copy-button">Copy</button></div>
             <pre><code># Read-only preview (creates no DB/key files and modifies no records)
@@ -535,7 +535,8 @@ scopekeep import-rules --dry-run
 scopekeep import-rules
 scopekeep import --from=rules
 
-# Import into global scope or skip embeddings
+# Target a namespace, import into global scope (shared mode only), or skip embeddings
+scopekeep import-rules CLAUDE.md --namespace=shared
 scopekeep import-rules CLAUDE.md --scope=global
 scopekeep import-rules --skip-embeddings</code></pre>
           </div>

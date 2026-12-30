@@ -1,15 +1,9 @@
 # Troubleshooting
 
-> **Note (`master` vs. published `3.0.0-alpha.3`):** The expanded preflight checks below (npm, git, data-dir write, Native SQLite, all editor configs, MCP startup) and `doctor --json` require the next release (`3.0.0-alpha.4`) or a `master` checkout. Published `@zainbaluch/scopekeep@3.0.0-alpha.3` runs the original 8 checks and prints human-readable output even with `--json`. To run the expanded doctor from `master` today:
-> ```bash
-> git clone https://github.com/ZayniBaloch/persyst.git && cd persyst && npm install
-> node index.js doctor --json
-> ```
-
 Run:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
 ```
 
 Doctor prints `PASS`, `WARN`, or `FAIL`. Blocking `FAIL` rows exit with status `1` and include a `fix:` line. `--json` prints the same checks as JSON.
@@ -87,7 +81,7 @@ ScopeKeep prevents silent broken connections by failing at MCP server startup wi
 ## JSON mode
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor --json
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor --json
 ```
 
 `ok` is `true` only when `failures` is `0`.

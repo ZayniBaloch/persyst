@@ -8,7 +8,7 @@ Start the ScopeKeep MCP server in the background before running Aider, or run th
 
 ```bash
 # Terminal 1: Start the memory server
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4
 
 # Terminal 2: Run Aider
 aider

@@ -28,7 +28,7 @@
  *   5. On Stop: queues the conversation text for background LLM extraction.
  * 
  * Installation:
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 setup
  * 
  * Manual registration in ~/.claude/settings.json:
  *   { "hooks": { "SessionStart": [...], "UserPromptSubmit": [...], "Stop": [...] } }

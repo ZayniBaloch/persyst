@@ -4,7 +4,7 @@
  * persyst-ingest — Direct Git Commit Ingester
  * 
  * Usage:
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 ingest [repo_path] [count]
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 ingest [repo_path] [count]
  * 
  * This script runs directly without starting the MCP server, allowing
  * git hooks or direct CLI commands to populate the memory database.

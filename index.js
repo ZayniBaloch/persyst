@@ -8,10 +8,10 @@
  * 
  * Usage:
  *   node index.js                                        (direct - starts MCP server)
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3           (via npm - starts MCP server)
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup     (install Claude Code hooks)
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init      (initialize workspace rules and git hooks)
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 ingest    (manually ingest git commits)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4           (via npm - starts MCP server)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 setup     (install Claude Code hooks)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init      (initialize workspace rules and git hooks)
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 ingest    (manually ingest git commits)
  *   scopekeep                                            (if installed globally)
  */
 

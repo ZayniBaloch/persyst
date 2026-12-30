@@ -37,9 +37,7 @@ See [windows-wsl.md](windows-wsl.md) for path and hook notes.
 ## After install
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
 ```
-
-> **Note:** Expanded `doctor` checks (`npm`, `git`, data-dir write, MCP startup) and `doctor --json` require the next release (`3.0.0-alpha.4`) or a `master` checkout (`node index.js doctor`).
 
 Doctor exits `0` when every blocking check passes. Warnings do not fail the command.

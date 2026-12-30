@@ -42,7 +42,7 @@ test('#3 generated VS Code config launches the scoped pinned package without bar
   assert.notEqual(config.servers.scopekeep.command, 'npx');
   assert.deepEqual(config.servers.scopekeep.args.slice(-2), ['-y', PINNED_PACKAGE]);
   assert.equal(PINNED_PACKAGE, `${pkg.name}@${pkg.version}`);
-  assert.equal(PINNED_PACKAGE, '@zainbaluch/scopekeep@3.0.0-alpha.3');
+  assert.equal(PINNED_PACKAGE, '@zainbaluch/scopekeep@3.0.0-alpha.4');
 });
 
 test('#3/#7 invalid existing JSON config is refused and left unchanged', async () => {

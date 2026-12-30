@@ -5,22 +5,36 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
-- **Import existing project rules (`scopekeep import-rules`, #91, #109)**:
+## 3.0.0-alpha.4
+
+- **Zero-native WASM SQLCipher driver & concurrent init lock (#84, #98)**:
+  - Replaced native `better-sqlite3-multiple-ciphers` and `sqlite-vec` dependencies with `sqlite-wasm-cipher` (pure WebAssembly SQLCipher + FTS5 + pure-JS vector search), eliminating Node ABI mismatches and C++ toolchain / `node-gyp` build requirements across Node 20/22/24/26 and Alpine/musl.
+  - Added file-based lockfile serialization for concurrent fresh database and encryption-key initialization (`#98`).
+- **Complete 13-client MCP coverage & launch hardening (#85, #86, #87, #100, #106, #112, #117)**:
+  - Completed `scopekeep init --mcp=...`, `doctor`, and docs/site coverage for all 13 MCP clients: `vscode`, `cursor`, `claude-code`, `claude-desktop`, `codex`, `windsurf`, `gemini-cli`, `antigravity`, `continue`, `zed`, `cline`, `roo`, and `aider` (`#86`, `#112`).
+  - Hardened GUI/headless editor and hook launches (`#87`, `#100`, `#117`): resolved absolute `node` and `npx-cli.js` paths (eliminating bare `node`/`npx`/`.cmd` fallbacks in `bin/init.js`, `bin/setup.js`, `bin/diagnostics.js`, and `hooks/persyst-hook.js`), fixed workspace root resolution under arbitrary GUI `cwd`, and flagged missing or ephemeral `_npx` hook paths in `doctor`.
+  - Added an editor-launch E2E CI matrix (`#85`, `#106`) verifying minimal-PATH GUI launches, workspace overrides, and a bare-`npx` negative self-test across Linux, macOS, and Windows.
+- **Versioned JSONL `v1.0` export/import schema (#92)**:
+  - Added versioned JSONL `v1.0` export/import headers, schema validation, round-trip fidelity for metadata/anchors/timestamps, and `docs/EXPORT_FORMAT.md`.
+- **Prose secret redaction & same-agent rule reversal review mode (#89, #90, #104, #105, #115)**:
+  - Expanded `src/redact.js` to redact inline prose passwords (including short `>=6`-char passwords with digits/symbols), `aws_secret_access_key`, and vendor token prefixes while avoiding prose/slug false positives (`#89`, `#105`, `#115`).
+  - Ensured same-agent rule reversals flag contradictions in review mode without silently auto-closing `valid_until` (`#90`, `#104`).
+- **Import existing project rules (`scopekeep import-rules`, #91, #109, #114, #120)**:
   - Added `scopekeep import-rules [path]` (and alias `scopekeep import --from=rules`) to discover and import atomic rules from `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md`, with automatic SHA-256 code-anchor attachment for staleness detection.
-  - Supports `--dry-run`, `--scope=project|global`, and `--skip-embeddings`.
+  - Supports `--dry-run`, `--scope=project|global`, `--namespace=<ns>`, and `--skip-embeddings`.
   - Hardened (#109): redacts secrets before CLI output, deduplication, or embedding generation; deduplicates repeated redacted imports (including `--scope=global` and `--skip-embeddings`) and existing unprefixed memories; skips boilerplate sections (`License`, `Overview`, and ScopeKeep-injected context blocks); and keeps `--dry-run` strictly read-only with zero filesystem or database writes.
+  - Documented `import-rules` usage, `--namespace` / project-anchor / sealed-mode caveats in `README.md`, `docs/docs.html`, and `CHANGELOG.md` (`#114`, `#120`).
 - **Node ABI mismatch protection & Cursor CLI (`cursor-agent`) support (#82)**:
-  - `scopekeep init` and `scopekeep setup` now write the absolute Node (`process.execPath`) or sibling `npx` path into editor and hook configs so editors with bundled Node runtimes never launch ScopeKeep under a mismatched native SQLite ABI.
-  - MCP server startup now eagerly verifies the project SQLite connection before connecting stdio (`verifyDatabaseStartup()`), failing fast with running Node path/version/ABI, built-for ABI, and exact fix commands instead of advertising tools that crash on every call.
-  - `scopekeep init` and `doctor` now detect Cursor CLI (`cursor-agent` on `PATH`, `~/.local/share/cursor-agent`, `/opt/cursor-agent`, `~/.cursor/agent-cli-state.json`), auto-configure `~/.cursor/mcp.json`, print the `cursor-agent mcp enable scopekeep` approval step, and report `cursor-agent` readiness (`ready` vs `needs approval`) plus a new `Editor Node ABI` check.
-  - Added `test/test_abi_and_cursor_cli.js`, a cross-Node (Node 24 install → Node 26 runtime) CI job (`abi-mismatch`), and Cursor CLI / ABI mismatch troubleshooting docs.
+  - `scopekeep init` and `scopekeep setup` now write the absolute Node (`process.execPath`) or sibling `npx` path into editor and hook configs so editors with bundled Node runtimes never launch ScopeKeep under a mismatched runtime.
+  - MCP server startup now eagerly verifies the project SQLite connection before connecting stdio (`verifyDatabaseStartup()`), failing fast with clear diagnostics instead of advertising tools that crash on every call.
+  - `scopekeep init` and `doctor` now detect Cursor CLI (`cursor-agent` on `PATH`, `~/.local/share/cursor-agent`, `/opt/cursor-agent`, `~/.cursor/agent-cli-state.json`), auto-configure `~/.cursor/mcp.json`, print the `cursor-agent mcp enable scopekeep` approval step, and report `cursor-agent` readiness (`ready` vs `needs approval`).
 - **First-run UX polish (#77)**:
   - `scopekeep doctor` now marks undetected editors and undetected Claude Code hooks as `INFO` (`not detected (skipped)`) instead of counting them as warnings, and uses `not configured` wording (never `broken`) for missing editor configs.
   - `scopekeep init` and `doctor` now share `resolveHooksDir` (including `git rev-parse --git-path hooks`), and `init` verifies the written post-commit hook exists on disk before reporting `[OK]`.
   - `hooks/persyst-hook.js` now falls back from HTTP to stdio silently on `stderr` unless `SCOPEKEEP_DEBUG=1` (or `PERSYST_DEBUG=1`) is set.
   - `scopekeep init` now prints `.agents/AGENTS.md` instead of bare `AGENTS.md`.
-- **Blocking macOS CI & concurrency (#78)**:
-  - Added PR-only `concurrency` (`cancel-in-progress` for `pull_request`, never cancelling `master`/`v*` tags/`workflow_dispatch`), pinned Apple Silicon (`macos-15`) with a 2-version PR matrix (`20.19.0`, `24`) and full 5-version + Intel (`macos-15-intel`, replacing retired `macos-13`) matrix on `master`/tags, made `test-macos` blocking, added `timeout-minutes` to every job, and gated `publish` on the full matrix (`test`, `test-macos`, `npm-compat`, `docker`, `restricted-env`).
+- **Blocking macOS CI & concurrency (#78, #83)**:
+  - Added PR-only `concurrency` (`cancel-in-progress` for `pull_request`, never cancelling `master`/`v*` tags/`workflow_dispatch`), `max-parallel: 3` on `test-macos`, pinned Apple Silicon (`macos-15`) with a 2-version PR matrix (`20.19.0`, `24`) plus `Editor launch matrix (macos-15)`, and full 5-version + Intel (`macos-15-intel`, replacing retired `macos-13`) matrix on `master`/tags, made `test-macos` blocking, added `timeout-minutes` to every job, and gated `publish` on the full matrix.
   - Packed-tarball smoke (`test/e2e_pack_smoke.js`) now explicitly verifies `doctor --json` and exact tool counts (`8` core, `23` full).
 - **Zod 4 migration (#63)**:
   - Upgraded `zod` from `^3.23.0` to `^4.6.7`, resolving `GHSA-mrhx-c7xc-m3w5` (`npm audit` reports 0 vulnerabilities).

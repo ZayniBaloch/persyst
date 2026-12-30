@@ -47,7 +47,7 @@ This is the default configuration for individual developer workstations.
 +-------------------------------------------------------------+
 ```
 
-* **Command**: Run `npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init` to generate `.cursorrules` or `.persystrules.md`.
+* **Command**: Run `npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init` to generate `.cursorrules` or `.persystrules.md`.
 * **Execution**: The IDE agent calls the MCP server on stdio.
 * **Effect**: Facts are recorded automatically as the developer writes code, maintaining context across projects and branches.
 
@@ -73,7 +73,7 @@ This workflow is used by security teams to verify development integrity before m
 2. **Commit Verification**: Before pushing code, a pre-commit or CI/CD script runs the verification check:
    ```bash
    # Verify the integrity of the attestation ledger
-   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 verify_attestation --id <latest-id>
+   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 verify_attestation --id <latest-id>
    ```
 3. **Audit Export**: At the end of a sprint or release cycle, the team exports the cryptographic log via HTTP or the CLI:
    ```bash

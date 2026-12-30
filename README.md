@@ -80,61 +80,24 @@ Historical incident review is available through the read-only `get_memories_as_o
 
 ## Privacy controls
 
-Export all records owned by the active workspace (add `--include-global` in shared mode to include your global user layer):
-
 ```bash
-node index.js privacy-export workspace-data.json
-node index.js privacy-export workspace-and-global.json --include-global
-```
-
-Purge the active workspace (leaves the global user layer intact):
-
-```bash
-node index.js purge-workspace --confirm=<workspace-id>
-```
-
-Purge the global user preference layer separately:
-
-```bash
-node index.js purge-global --confirm=global
-```
-
-The purge command requires the exact active workspace ID, is unavailable to MCP agents, deletes all workspace-owned records, verifies that no rows remain, checkpoints the SQLite WAL, and runs `VACUUM`.
-
-The memory-only JSONL backup format remains available:
-
-```bash
-node index.js export memories.jsonl
-node index.js import memories.jsonl --dry-run
-node index.js import memories.jsonl
-```
-
-Remove ScopeKeep's workspace integration without deleting memories:
-
-```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
+node index.js privacy-export workspace-data.json                # add --include-global in shared mode
+node index.js purge-workspace --confirm=<workspace-id>          # verified wipe + WAL checkpoint + VACUUM (never exposed to MCP)
+node index.js purge-global --confirm=global                     # purge global preference layer separately
+node index.js export memories.jsonl                             # JSONL backup
+node index.js import memories.jsonl --dry-run                   # preview JSONL import (omit --dry-run to write)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall            # remove workspace wiring without deleting memories
 ```
 
 ## Importing existing project rules (`import-rules`)
 
-Bootstrap ScopeKeep from existing repo rule files without re-typing team conventions:
-
 ```bash
-# Preview without creating or modifying any database or key files (read-only)
-scopekeep import-rules --dry-run
-
-# Import discovered rules into project memory (or use the alias)
-scopekeep import-rules
-scopekeep import --from=rules
-
-# Optional flags: import into global scope, or skip embedding generation
-scopekeep import-rules CLAUDE.md --scope=global
-scopekeep import-rules --skip-embeddings
+scopekeep import-rules --dry-run              # strictly read-only preview (writes no DB/keys)
+scopekeep import-rules                        # alias: scopekeep import --from=rules
+scopekeep import-rules CLAUDE.md --scope=global --skip-embeddings
 ```
 
-- **Supported sources:** `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc` (and `.md`), and `.github/copilot-instructions.md` (plus `.agents/AGENTS.md`), or a single explicit path.
-- **Automatic code anchors & staleness:** Any rule referencing a repository file path automatically attaches a SHA-256 code anchor so recall flags the rule as stale when that file changes.
-- **Safe & idempotent:** Secrets are redacted with `redactSecrets()` before printing, deduplicating, or persisting; boilerplate sections (`License`, `Overview`, and the ScopeKeep-injected `# ScopeKeep Memory Integration` / `PERSYST_CONTEXT` block) are skipped; repeated runs and existing equivalent memories (with or without `Rule:` / `[Heading]` prefixes) are deduplicated; `--dry-run` is strictly read-only and leaves the filesystem and database untouched.
+Discovers `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` (or an explicit path). Auto-attaches code anchors for staleness detection, redacts secrets via `redactSecrets()` before output/dedup/storage, skips boilerplate sections (`License`, `Overview`, and ScopeKeep's injected context block), and deduplicates repeated or existing equivalent memories (with `--dry-run`, `--scope=project|global`, and `--skip-embeddings`).
 
 ## MCP tool profiles (lean `core` default)
 

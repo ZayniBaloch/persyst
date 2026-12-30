@@ -91,18 +91,18 @@ Examples:
   scopekeep extract --file ./notes.txt
   echo "always use camelCase" | scopekeep extract -`,
 
-  export: `Usage: scopekeep export [file.jsonl] [--namespace=<ns>] [--all]
+  export: `Usage: scopekeep export [file.jsonl] [--scope=project|global|all] [--namespace=<ns>] [--all]
 
-  Export active memories to JSONL. Default file: persyst-export-<timestamp>.jsonl
+  Export memories to versioned JSONL (schema v1.0). Default file: scopekeep-export-<timestamp>.jsonl
 
 Examples:
   scopekeep export
-  scopekeep export memories.jsonl --all`,
+  scopekeep export memories.jsonl --scope=all --all`,
 
-  import: `Usage: scopekeep import <file.jsonl> [--dry-run] [--namespace=<ns>] [--skip-embeddings]
+  import: `Usage: scopekeep import <file.jsonl> [--dry-run] [--scope=project|global] [--namespace=<ns>] [--skip-embeddings]
        scopekeep import --from=rules [path] [--dry-run] [--scope=project|global]
 
-  Import memories from a JSONL export, or project rules when --from=rules is passed.
+  Import memories from a JSONL export (schema v1.0 or legacy), or project rules when --from=rules is passed.
 
 Examples:
   scopekeep import memories.jsonl

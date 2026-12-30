@@ -1,19 +1,17 @@
 #!/usr/bin/env node
 
 /**
- * import.js — ScopeKeep Memory JSONL Import CLI
+ * import.js — ScopeKeep Memory JSONL Import CLI (Schema v1.0 + legacy compatible)
  *
- * Imports memories from a JSONL file created by `persyst-export`.
- * Regenerates vector embeddings for each imported memory.
- * Skips duplicates using both exact-content and semantic similarity checks.
+ * Imports memories from a versioned ScopeKeep JSONL export (docs/EXPORT_FORMAT.md)
+ * or legacy pre-v1 JSONL export, preserving `valid_until` and `anchors`.
  *
  * Usage:
- *   persyst-import memories.jsonl
- *   persyst-import memories.jsonl --dry-run          → preview without writing
- *   persyst-import memories.jsonl --namespace=shared  → force all into shared namespace
- *   persyst-import memories.jsonl --skip-embeddings   → skip re-generating embeddings (fast, no semantic search for these)
- *
- * Compatible with the JSONL format produced by `persyst-export`.
+ *   scopekeep import memories.jsonl
+ *   scopekeep import memories.jsonl --dry-run
+ *   scopekeep import memories.jsonl --scope=project|global
+ *   scopekeep import memories.jsonl --namespace=shared
+ *   scopekeep import memories.jsonl --skip-embeddings
  */
 
 import { createReadStream } from 'fs';
@@ -24,37 +22,56 @@ import db, {
   memoryExists,
   closeDatabase
 } from '../src/database.js';
+import {
+  assertGlobalAllowed,
+  closeGlobalStore,
+  getGlobalStore
+} from '../src/scopes.js';
 import { generateEmbedding } from '../src/embeddings.js';
 import { searchHybrid } from '../src/search.js';
-
-// ============================================================
-// ARG PARSING
-// ============================================================
 
 const args = process.argv.slice(2);
 const inputFile = args.find(a => !a.startsWith('--'));
 const isDryRun = args.includes('--dry-run');
-const forceNamespace = (args.find(a => a.startsWith('--namespace=')) || '').replace('--namespace=', '') || null;
+const forceNamespace = (args.find(a => a.startsWith('--namespace=')) || '').slice('--namespace='.length) || null;
+const forceScope = (args.find(a => a.startsWith('--scope=')) || '').slice('--scope='.length).trim().toLowerCase() || null;
 const skipEmbeddings = args.includes('--skip-embeddings');
+const activeOnly = args.includes('--active-only');
 
 const DEDUP_THRESHOLD = 0.85;
 
 if (!inputFile) {
-  console.error('[ERROR] Usage: scopekeep import <file.jsonl> [--dry-run] [--namespace=<ns>] [--skip-embeddings]');
+  console.error('[ERROR] Usage: scopekeep import <file.jsonl> [--dry-run] [--scope=project|global] [--namespace=<ns>] [--skip-embeddings]');
   console.error('Example: scopekeep import memories.jsonl');
   process.exit(1);
 }
 
-// ============================================================
-// MAIN
-// ============================================================
+if (forceScope && !['project', 'global'].includes(forceScope)) {
+  console.error(`[ERROR] Invalid --scope "${forceScope}". Expected "project" or "global".`);
+  process.exit(2);
+}
+
+function serializeImportedAnchors(record) {
+  if (Array.isArray(record.anchors) && record.anchors.length > 0) {
+    return JSON.stringify(record.anchors);
+  }
+  if (typeof record.code_anchors === 'string' && record.code_anchors.trim()) {
+    return record.code_anchors;
+  }
+  return null;
+}
 
 async function main() {
   console.log(`[IMPORT] ScopeKeep Import${isDryRun ? ' (DRY RUN — nothing will be written)' : ''}`);
   console.log(`         Source: ${inputFile}`);
+  if (forceScope) console.log(`         Target scope: ${forceScope}`);
   if (forceNamespace) console.log(`         Forcing namespace: "${forceNamespace}"`);
   if (skipEmbeddings) console.log('         Skipping embedding regeneration.');
   console.log('');
+
+  if (forceScope === 'global') {
+    assertGlobalAllowed('import memories into global scope');
+  }
 
   const rl = createInterface({
     input: createReadStream(inputFile, { encoding: 'utf8' }),
@@ -66,6 +83,9 @@ async function main() {
   let skipped = 0;
   let errors = 0;
 
+  let globalStore = null;
+  let globalCheckStore = null;
+
   for await (const line of rl) {
     lineNum++;
     const trimmed = line.trim();
@@ -74,13 +94,19 @@ async function main() {
     let record;
     try {
       record = JSON.parse(trimmed);
-    } catch (err) {
+    } catch (_) {
       console.error(`  [WARN] Line ${lineNum}: Invalid JSON — skipping`);
       errors++;
       continue;
     }
 
-    const { content, importance_score = 1.0, namespace, provenance, valid_until } = record;
+    const content = record.content;
+    const importance = record.importance ?? record.importance_score ?? 1.0;
+    const validUntil = record.valid_until ?? null;
+    const validFrom = record.valid_from ?? null;
+    const targetScope = forceScope || (record.scope === 'global' ? 'global' : 'project');
+    const targetNamespace = forceNamespace || record.namespace || 'shared';
+    const anchorsJson = targetScope === 'project' ? serializeImportedAnchors(record) : null;
 
     if (!content || typeof content !== 'string' || content.trim().length === 0) {
       console.error(`  [WARN] Line ${lineNum}: Empty content — skipping`);
@@ -88,52 +114,84 @@ async function main() {
       continue;
     }
 
-    // Skip archived memories (unless they have a parent_id, we skip them anyway)
-    if (valid_until !== null && valid_until !== undefined) {
+    if (activeOnly && validUntil !== null && validUntil !== undefined) {
       skipped++;
       continue;
     }
 
-    const targetNamespace = forceNamespace || namespace || 'shared';
-
-    // --- Dedup: exact content match ---
-    if (memoryExists(content, targetNamespace)) {
-      console.log(`  [SKIP] Line ${lineNum}: Already exists — skipping "${content.slice(0, 60)}..."`);
-      skipped++;
-      continue;
+    if (targetScope === 'global') {
+      assertGlobalAllowed('import global memory record');
+      if (!globalCheckStore) globalCheckStore = getGlobalStore({ createIfMissing: false });
     }
 
-    // --- Dedup: semantic similarity ---
-    if (!skipEmbeddings) {
-      try {
-        const similar = await searchHybrid(content, 1, null, null, targetNamespace);
-        if (similar.length > 0 && parseFloat(similar[0].similarity) >= DEDUP_THRESHOLD) {
-          console.log(`  [SKIP] Line ${lineNum}: Semantically similar to #${similar[0].id} (sim=${similar[0].similarity}) — skipping`);
-          skipped++;
-          continue;
-        }
-      } catch (_) {
-        // Non-critical: proceed with import if semantic check fails
+    const isArchived = validUntil !== null && validUntil !== undefined;
+
+    // --- Dedup: exact content match (for active records) ---
+    if (!isArchived) {
+      const exists = targetScope === 'global'
+        ? Boolean(globalCheckStore && globalCheckStore.db.prepare(
+            'SELECT 1 FROM memories WHERE content = ? AND namespace = ? AND valid_until IS NULL LIMIT 1'
+          ).get(content, targetNamespace))
+        : memoryExists(content, targetNamespace);
+      if (exists) {
+        console.log(`  [SKIP] Line ${lineNum}: Already exists — skipping "${content.slice(0, 60)}..."`);
+        skipped++;
+        continue;
+      }
+
+      // --- Dedup: semantic similarity ---
+      if (!skipEmbeddings && targetScope === 'project') {
+        try {
+          const similar = await searchHybrid(content, 1, null, null, targetNamespace);
+          if (similar.length > 0 && parseFloat(similar[0].similarity) >= DEDUP_THRESHOLD) {
+            console.log(`  [SKIP] Line ${lineNum}: Semantically similar to #${similar[0].id} (sim=${similar[0].similarity}) — skipping`);
+            skipped++;
+            continue;
+          }
+        } catch (_) {}
       }
     }
 
     if (isDryRun) {
-      console.log(`  [OK] Would import: "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}" → ns="${targetNamespace}"`);
+      console.log(`  [OK] Would import (${targetScope}): "${content.slice(0, 80)}${content.length > 80 ? '...' : ''}" → ns="${targetNamespace}"${isArchived ? ' [archived]' : ''}`);
       imported++;
       continue;
     }
 
-    // --- Write to DB ---
     try {
-      const prov = provenance || { source_type: 'import', source_id: 'persyst-import', confidence: 1.0 };
-      const id = insertMemory(content, importance_score, prov, targetNamespace);
+      const prov = record.provenance || {
+        source_type: record.source_type || 'import',
+        source_id: 'scopekeep-import',
+        confidence: 1.0
+      };
 
-      if (!skipEmbeddings) {
-        const embedding = await generateEmbedding(content);
-        insertVector(id, embedding);
+      let id;
+      if (targetScope === 'global') {
+        if (!globalStore) globalStore = getGlobalStore({ createIfMissing: true });
+        id = globalStore.insertMemory(content, importance, prov, targetNamespace, null, 3, null);
+        if (validFrom !== null || isArchived) {
+          globalStore.db.prepare(
+            'UPDATE memories SET valid_from = COALESCE(?, valid_from), valid_until = ? WHERE id = ?'
+          ).run(validFrom, validUntil, id);
+        }
+        if (!skipEmbeddings && !isArchived) {
+          const embedding = await generateEmbedding(content);
+          globalStore.insertVector(id, embedding);
+        }
+      } else {
+        id = insertMemory(content, importance, prov, targetNamespace, null, 3, anchorsJson);
+        if (validFrom !== null || isArchived) {
+          db.prepare(
+            'UPDATE memories SET valid_from = COALESCE(?, valid_from), valid_until = ? WHERE id = ?'
+          ).run(validFrom, validUntil, id);
+        }
+        if (!skipEmbeddings && !isArchived) {
+          const embedding = await generateEmbedding(content);
+          insertVector(id, embedding);
+        }
       }
 
-      console.log(`  [OK] Imported #${id}: "${content.slice(0, 70)}${content.length > 70 ? '...' : ''}"`);
+      console.log(`  [OK] Imported ${targetScope}:${id}: "${content.slice(0, 70)}${content.length > 70 ? '...' : ''}"${isArchived ? ' [archived]' : ''}`);
       imported++;
     } catch (err) {
       console.error(`  [ERROR] Line ${lineNum}: Failed to insert — ${err.message}`);
@@ -157,5 +215,6 @@ main()
     process.exit(1);
   })
   .finally(() => {
+    closeGlobalStore();
     closeDatabase();
   });

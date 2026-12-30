@@ -459,7 +459,7 @@ node index.js import demo-memories.jsonl</code></pre>
         </section>
 
         <!-- SECTION 5: INSPECT, EXPORT, IMPORT & PURGE -->
-        <section class="doc-section" id="memory-ops" data-keywords="view see inspect memory export import backup jsonl privacy-export purge delete wipe sqlite encrypted jq">
+        <section class="doc-section" id="memory-ops" data-keywords="view see inspect memory export import import-rules claude.md agents.md cursorrules backup jsonl privacy-export purge delete wipe sqlite encrypted jq">
           <div class="doc-section-head">
             <div>
               <div class="mono">05 / DATA CONTROL</div>
@@ -522,6 +522,22 @@ node index.js import memories.jsonl
 # Force imported records into a namespace, or skip embedding generation for speed
 node index.js import memories.jsonl --namespace=shared
 node index.js import memories.jsonl --skip-embeddings</code></pre>
+          </div>
+
+          <h3>Importing Existing Project Rules (<code>import-rules</code>)</h3>
+          <p>Bootstrap ScopeKeep from existing repository instructions in <code>CLAUDE.md</code>, <code>AGENTS.md</code>, <code>.cursorrules</code>, <code>.cursor/rules/*.mdc</code>, and <code>.github/copilot-instructions.md</code>. Referenced file paths automatically receive code anchors for staleness detection; secrets are redacted before printing, deduplicating, or storing; boilerplate sections (<code>License</code>, <code>Overview</code>, and the ScopeKeep-injected context block) are skipped; and duplicates (including existing unprefixed memories) are skipped.</p>
+          <div class="code-panel">
+            <div class="code-head"><span>IMPORT EXISTING RULES</span><button class="copy-button">Copy</button></div>
+            <pre><code># Read-only preview (creates no DB/key files and modifies no records)
+scopekeep import-rules --dry-run
+
+# Import discovered rules into project memory (or via alias)
+scopekeep import-rules
+scopekeep import --from=rules
+
+# Import into global scope or skip embeddings
+scopekeep import-rules CLAUDE.md --scope=global
+scopekeep import-rules --skip-embeddings</code></pre>
           </div>
 
           <h3>Verifiable Workspace Purge (Destructive)</h3>

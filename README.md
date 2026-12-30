@@ -80,40 +80,24 @@ Historical incident review is available through the read-only `get_memories_as_o
 
 ## Privacy controls
 
-Export all records owned by the active workspace (add `--include-global` in shared mode to include your global user layer):
-
 ```bash
-node index.js privacy-export workspace-data.json
-node index.js privacy-export workspace-and-global.json --include-global
+node index.js privacy-export workspace-data.json                # add --include-global in shared mode
+node index.js purge-workspace --confirm=<workspace-id>          # verified wipe + WAL checkpoint + VACUUM (never exposed to MCP)
+node index.js purge-global --confirm=global                     # purge global preference layer separately
+node index.js export memories.jsonl                             # JSONL backup
+node index.js import memories.jsonl --dry-run                   # preview JSONL import (omit --dry-run to write)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall            # remove workspace wiring without deleting memories
 ```
 
-Purge the active workspace (leaves the global user layer intact):
+## Importing existing project rules (`import-rules`)
 
 ```bash
-node index.js purge-workspace --confirm=<workspace-id>
+scopekeep import-rules --dry-run              # strictly read-only preview (writes no DB/keys)
+scopekeep import-rules                        # alias: scopekeep import --from=rules
+scopekeep import-rules CLAUDE.md --scope=global --skip-embeddings
 ```
 
-Purge the global user preference layer separately:
-
-```bash
-node index.js purge-global --confirm=global
-```
-
-The purge command requires the exact active workspace ID, is unavailable to MCP agents, deletes all workspace-owned records, verifies that no rows remain, checkpoints the SQLite WAL, and runs `VACUUM`.
-
-The memory-only JSONL backup format remains available:
-
-```bash
-node index.js export memories.jsonl
-node index.js import memories.jsonl --dry-run
-node index.js import memories.jsonl
-```
-
-Remove ScopeKeep's workspace integration without deleting memories:
-
-```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 uninstall
-```
+Discovers `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md` (or an explicit path). Auto-attaches code anchors for staleness detection, redacts secrets via `redactSecrets()` before output/dedup/storage, skips boilerplate sections (`License`, `Overview`, and ScopeKeep's injected context block), and deduplicates repeated or existing equivalent memories (with `--dry-run`, `--scope=project|global`, and `--skip-embeddings`).
 
 ## MCP tool profiles (lean `core` default)
 

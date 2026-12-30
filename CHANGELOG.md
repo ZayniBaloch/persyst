@@ -5,6 +5,10 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+- **Import existing project rules (`scopekeep import-rules`, #91, #109)**:
+  - Added `scopekeep import-rules [path]` (and alias `scopekeep import --from=rules`) to discover and import atomic rules from `CLAUDE.md`, `AGENTS.md`, `.cursorrules`, `.cursor/rules/*.mdc`, and `.github/copilot-instructions.md`, with automatic SHA-256 code-anchor attachment for staleness detection.
+  - Supports `--dry-run`, `--scope=project|global`, and `--skip-embeddings`.
+  - Hardened (#109): redacts secrets before CLI output, deduplication, or embedding generation; deduplicates repeated redacted imports (including `--scope=global` and `--skip-embeddings`) and existing unprefixed memories; skips boilerplate sections (`License`, `Overview`, and ScopeKeep-injected context blocks); and keeps `--dry-run` strictly read-only with zero filesystem or database writes.
 - **Node ABI mismatch protection & Cursor CLI (`cursor-agent`) support (#82)**:
   - `scopekeep init` and `scopekeep setup` now write the absolute Node (`process.execPath`) or sibling `npx` path into editor and hook configs so editors with bundled Node runtimes never launch ScopeKeep under a mismatched native SQLite ABI.
   - MCP server startup now eagerly verifies the project SQLite connection before connecting stdio (`verifyDatabaseStartup()`), failing fast with running Node path/version/ABI, built-for ABI, and exact fix commands instead of advertising tools that crash on every call.

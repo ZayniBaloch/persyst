@@ -87,7 +87,7 @@
         </div>
         <h1>Memory that survives<span>the session.</span>And the audit.</h1>
         <p class="hero-slogan">Shared by default across your coding tools (global preferences + project memory), with opt-in sealed mode per repo.</p>
-        <p class="hero-desc">ScopeKeep gives Claude Desktop, Claude Code, Antigravity, Cursor, VS Code, Codex, OpenCode, and any MCP client AES-256 encrypted local memory &mdash; sharing personal preferences across repos while keeping project memory isolated and opt-in sealable per client repo.</p>
+        <p class="hero-desc">ScopeKeep gives Claude Desktop, Claude Code, VS Code, Cursor, Codex CLI, Windsurf, Gemini CLI, Antigravity, Continue, Zed, Cline, Roo Code, Aider, OpenCode, and any MCP client AES-256 encrypted local memory &mdash; sharing personal preferences across repos while keeping project memory isolated and opt-in sealable per client repo.</p>
         <div class="hero-buttons">
           <a class="button blue" href="#quickstart">Quick start <span class="arrow">&rarr;</span></a>
           <a class="button light" href="docs.html">Full Documentation &rarr;</a>
@@ -130,7 +130,7 @@
           <article class="flow-step">
             <div class="flow-num">01</div>
             <h3>App starts ScopeKeep</h3>
-            <p>When you open Claude Desktop, Antigravity, VS Code, Cursor, or OpenCode, the app spawns <code>node index.js</code> automatically as a child process.</p>
+            <p>When you open any configured MCP client (VS Code, Cursor, Claude Code, Claude Desktop, Codex, Windsurf, Gemini CLI, Antigravity, Zed, Continue, Cline, Roo Code, Aider, or OpenCode), the app spawns ScopeKeep automatically as a child process.</p>
           </article>
           <article class="flow-step">
             <div class="flow-num">02</div>
@@ -176,9 +176,17 @@
             <button class="tab-btn active" data-qs-client="claude-desktop">Claude Desktop</button>
             <button class="tab-btn" data-qs-client="vscode">VS Code</button>
             <button class="tab-btn" data-qs-client="cursor">Cursor</button>
-            <button class="tab-btn" data-qs-client="antigravity">Antigravity</button>
-            <button class="tab-btn" data-qs-client="opencode">OpenCode</button>
             <button class="tab-btn" data-qs-client="claude-code">Claude Code</button>
+            <button class="tab-btn" data-qs-client="codex">Codex CLI</button>
+            <button class="tab-btn" data-qs-client="windsurf">Windsurf</button>
+            <button class="tab-btn" data-qs-client="gemini-cli">Gemini CLI</button>
+            <button class="tab-btn" data-qs-client="antigravity">Antigravity</button>
+            <button class="tab-btn" data-qs-client="continue">Continue</button>
+            <button class="tab-btn" data-qs-client="zed">Zed</button>
+            <button class="tab-btn" data-qs-client="cline">Cline</button>
+            <button class="tab-btn" data-qs-client="roo">Roo Code</button>
+            <button class="tab-btn" data-qs-client="aider">Aider</button>
+            <button class="tab-btn" data-qs-client="opencode">OpenCode</button>
           </div>
           <div class="code-panel">
             <div class="code-head">
@@ -221,7 +229,7 @@
             <tr><td>Contradiction Handling</td><td>Two-stage semantic + deterministic polarity/antonym/key-term detector. Proposal mode (&gt;0.70 cosine) returns review proposals; auto-supersede mode (<code>SCOPEKEEP_AUTO_SUPERSEDE=1</code>, alias <code>PERSYST_AUTO_SUPERSEDE</code>) closes <code>valid_until</code> on same-layer conflicts; cross-layer conflicts always return review proposals.</td></tr>
             <tr><td>Evidence &amp; Safety</td><td>Ed25519 signatures chained with SHA-256 (<code>verify_attestation</code>) covering scope and workspace mode, automatic secret/credential redaction before persistence across both layers, full JSON privacy export, and confirmation-gated <code>VACUUM</code> purge.</td></tr>
             <tr><td>Transport</td><td>MCP over stdio (default, on-demand per client, zero open ports). Optional loopback HTTP/SSE gateway on port <code>4321</code> gated behind <code>SCOPEKEEP_HTTP_ENABLED=1</code> (alias <code>PERSYST_HTTP_ENABLED</code>) + bearer token auth.</td></tr>
-            <tr><td>Supported Clients</td><td>Claude Desktop, VS Code, Cursor, Claude Code, Codex, Antigravity / Gemini, OpenCode, Aider, Continue.dev, and any standard MCP client across Linux, macOS, and Windows.</td></tr>
+            <tr><td>Supported Clients</td><td>Claude Desktop, VS Code / Copilot, Cursor (app + CLI), Claude Code, Codex CLI, Windsurf, Gemini CLI, Antigravity, Continue, Zed, Cline, Roo Code, Aider, OpenCode, and any standard MCP client across Linux, macOS, and Windows.</td></tr>
           </tbody>
         </table></div>
       </div>
@@ -231,7 +239,7 @@
       <div class="container">
         <div class="scene-heading">
           <div><div class="mono">DESIGNED FOR REAL WORKFLOWS</div><h2 id="scene-title">One store. Three ways it pays off.</h2></div>
-          <p>Switch between Claude Desktop, VS Code, Cursor, Antigravity, or OpenCode without losing project context.</p>
+          <p>Switch between VS Code, Cursor, Claude Code, Claude Desktop, Codex, Windsurf, Gemini CLI, Antigravity, Zed, Continue, Cline, Roo Code, Aider, or OpenCode without losing project context.</p>
         </div>
         <div class="scene-grid">
           <article class="scene"><span class="scene-icon" aria-hidden="true">&#8984;</span><span class="mono">01 / SOLO DEVS</span><h3>Stop re-explaining.</h3><p>Your preferences, project conventions, and past architecture changes follow every new chat across every editor.</p></article>

@@ -174,7 +174,7 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=claude-desktop --sealed`,
         noteWin: 'Writes <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>. Quit Claude completely from the system tray and reopen.'
       },
       vscode: {
-        label: 'VS CODE (.vscode/mcp.json)',
+        label: 'VS CODE (.mcp.json + .vscode/mcp.json)',
         unix: `# Inside your project folder:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor
@@ -189,8 +189,8 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 status
 
 # Optional: opt into sealed mode (project-only, no global layer):
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode --sealed`,
-        noteUnix: 'Creates a portable <code>.vscode/mcp.json</code> pinned to <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> and bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
-        noteWin: 'Creates a portable <code>.vscode\\mcp.json</code> pinned to <code>@zainbaluch/scopekeep@3.0.0-alpha.3</code> and bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
+        noteUnix: 'Creates both workspace <code>.mcp.json</code> (Copilot native <code>mcpServers</code>) and legacy <code>.vscode/mcp.json</code> (<code>servers</code>) bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
+        noteWin: 'Creates both workspace <code>.mcp.json</code> and legacy <code>.vscode\\mcp.json</code> bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
       },
       cursor: {
         label: 'CURSOR (~/.cursor/mcp.json)',
@@ -255,6 +255,94 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
         noteUnix: 'Registers ScopeKeep in <code>~/.claude.json</code> and installs Claude Code hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>setup</code>.',
         noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.claude.json</code> and installs hooks via <code>setup</code>.'
+      },
+      codex: {
+        label: 'CODEX CLI (~/.codex/config.toml)',
+        unix: `# Add [mcp_servers.scopekeep] to ~/.codex/config.toml (preserves existing TOML)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=codex
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Add [mcp_servers.scopekeep] to %USERPROFILE%\\.codex\\config.toml
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=codex
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Appends or updates <code>[mcp_servers.scopekeep]</code> in <code>~/.codex/config.toml</code> without clobbering existing tables or comments. Restart Codex and trust the project when prompted.',
+        noteWin: 'Updates <code>%USERPROFILE%\\.codex\\config.toml</code> cleanly without modifying other TOML tables.'
+      },
+      windsurf: {
+        label: 'WINDSURF (~/.codeium/windsurf/mcp_config.json)',
+        unix: `# Configure Windsurf / Devin Local MCP
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=windsurf
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Configure Windsurf / Devin Local MCP
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=windsurf
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes <code>~/.codeium/windsurf/mcp_config.json</code>. Open Cascade MCP settings and refresh/enable <strong>scopekeep</strong>.',
+        noteWin: 'Writes <code>%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json</code>. Refresh Cascade MCP settings to enable <strong>scopekeep</strong>.'
+      },
+      'gemini-cli': {
+        label: 'GEMINI CLI (~/.gemini/settings.json)',
+        unix: `# Configure Gemini CLI MCP (alias: --mcp=gemini)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini-cli
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Configure Gemini CLI MCP (alias: --mcp=gemini)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=gemini-cli
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes <code>~/.gemini/settings.json</code> (<code>mcpServers.scopekeep</code>). Run <code>/mcp</code> inside Gemini CLI to confirm.',
+        noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\settings.json</code>. Run <code>/mcp</code> inside Gemini CLI to confirm.'
+      },
+      continue: {
+        label: 'CONTINUE (.continue/mcpServers/scopekeep.yaml)',
+        unix: `# Write workspace YAML MCP config (and update legacy ~/.continue/config.json if present)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=continue
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Write workspace YAML MCP config for Continue
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=continue
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes <code>.continue/mcpServers/scopekeep.yaml</code> and updates legacy <code>~/.continue/config.json</code> if present.',
+        noteWin: 'Writes <code>.continue\\mcpServers\\scopekeep.yaml</code> in your workspace root.'
+      },
+      zed: {
+        label: 'ZED (~/.config/zed/settings.json)',
+        unix: `# Merge context_servers.scopekeep into Zed JSONC settings (comments preserved)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=zed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Merge context_servers.scopekeep into Zed settings.json
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=zed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Merges <code>context_servers.scopekeep</code> into <code>~/.config/zed/settings.json</code> while preserving JSONC comments. Confirm under <strong>Settings &rarr; AI &rarr; MCP Servers</strong>.',
+        noteWin: 'Merges <code>context_servers.scopekeep</code> into Zed settings while preserving JSONC comments.'
+      },
+      cline: {
+        label: 'CLINE (cline_mcp_settings.json)',
+        unix: `# Configure Cline MCP settings
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cline
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Configure Cline MCP settings
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=cline
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes <code>~/.cline/data/settings/cline_mcp_settings.json</code> (or <code>CLINE_MCP_SETTINGS_PATH</code> / VS Code globalStorage). Reload VS Code and approve in a new Cline task.',
+        noteWin: 'Writes Cline MCP settings (or <code>CLINE_MCP_SETTINGS_PATH</code>). Reload VS Code and approve in Cline.'
+      },
+      roo: {
+        label: 'ROO CODE (mcp_settings.json)',
+        unix: `# Configure Roo Code MCP settings
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=roo
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Configure Roo Code MCP settings
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=roo
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes VS Code <code>globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json</code> (or <code>ROO_MCP_SETTINGS_PATH</code>). Reload VS Code and approve in Roo Code.',
+        noteWin: 'Writes <code>%APPDATA%\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\settings\\mcp_settings.json</code>. Reload VS Code and approve in Roo Code.'
+      },
+      aider: {
+        label: 'AIDER (~/.aider.conf.yml)',
+        unix: `# Configure Aider MCP entry (or launch with \`scopekeep aider\`)
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=aider
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        win: `# Configure Aider MCP entry
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=aider
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 doctor`,
+        noteUnix: 'Writes the <code>mcp:</code> entry in <code>~/.aider.conf.yml</code>. Restart Aider to connect.',
+        noteWin: 'Writes the <code>mcp:</code> entry in <code>%USERPROFILE%\\.aider.conf.yml</code>. Restart Aider to connect.'
       }
     };
 

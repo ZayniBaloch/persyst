@@ -28,6 +28,8 @@ To configure one editor explicitly:
 npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode
 ```
 
+Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini-cli`, `antigravity`, `codex`, `windsurf`, `zed`, `cline`, `roo` (aliases: `vs-code`, `claude`, `gemini`). See the [per-client config paths and approval steps in docs/editors.md](editors.md#config-paths-and-approvals).
+
 Preview without writing files:
 
 ```bash

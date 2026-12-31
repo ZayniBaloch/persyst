@@ -64,24 +64,28 @@ test('#53 public HTML docs describe core as the default profile', () => {
   }
 });
 
-test('#72 docs version pins match package.json, flag unreleased alpha.3 drift, and link rendered troubleshooting', () => {
+test('#72 docs version pins match package.json and link rendered troubleshooting', () => {
   const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'));
-  const filesToCheck = ['README.md', ...GUIDES];
+  const filesToCheck = [
+    'README.md',
+    ...GUIDES,
+    'docs/docs.html',
+    'docs/index.html',
+    'docs/script.js',
+    'opencode.json'
+  ];
   for (const rel of filesToCheck) {
     const content = readFileSync(join(REPO, rel), 'utf8');
     const pins = [...content.matchAll(/@zainbaluch\/scopekeep@([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?)/g)];
+    assert.ok(pins.length > 0, `${rel} should contain at least one pinned @zainbaluch/scopekeep@<version> spec`);
     for (const [, pinnedVersion] of pins) {
       assert.equal(pinnedVersion, pkg.version, `${rel} pins ${pinnedVersion} but package.json is ${pkg.version}`);
     }
   }
 
-  if (pkg.version === '3.0.0-alpha.3') {
-    for (const rel of ['README.md', 'docs/quickstart.md', 'docs/profiles.md', 'docs/troubleshooting.md']) {
-      const content = readFileSync(join(REPO, rel), 'utf8');
-      assert.match(content, /3\.0\.0-alpha\.4|next release/i, `${rel} must flag unreleased features while pinned to 3.0.0-alpha.3`);
-      assert.match(content, /node index\.js/, `${rel} must include the source-checkout command for unreleased master features`);
-    }
-  }
+  const serverJson = JSON.parse(readFileSync(join(REPO, 'server.json'), 'utf8'));
+  assert.equal(serverJson.version, pkg.version, 'server.json version must match package.json');
+  assert.equal(serverJson.packages?.[0]?.version, pkg.version, 'server.json packages[0].version must match package.json');
 
   const docsHtml = readFileSync(join(REPO, 'docs/docs.html'), 'utf8');
   assert.doesNotMatch(docsHtml, /href="troubleshooting\.md"/, 'docs/docs.html must not link raw relative troubleshooting.md under .nojekyll');

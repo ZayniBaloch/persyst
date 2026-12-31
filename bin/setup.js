@@ -4,7 +4,7 @@
  * scopekeep-setup — One-command installer for ScopeKeep Claude Code hooks
  * 
  * Usage:
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 setup
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 setup
  * 
  * What it does:
  *   1. Copies persyst-hook.js to ~/.scopekeep/hooks/

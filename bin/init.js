@@ -4,9 +4,9 @@
  * ScopeKeep workspace rules generator and editor configuration builder.
  * 
  * Usage:
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp vscode,cursor
- *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.3 init --mcp=vscode,cursor
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp vscode,cursor
+ *   npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode,cursor
  * 
  * What it does:
  *   1. Safely creates or appends system instructions to `.cursorrules` and `.windsurfrules`

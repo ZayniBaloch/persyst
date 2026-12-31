@@ -14,7 +14,7 @@ on:
         default: false
         type: boolean
       tag:
-        description: 'Optional tag/ref to check out and verify when publishing (e.g. v3.0.0-alpha.3)'
+        description: 'Optional tag/ref to check out and verify when publishing (e.g. v3.0.0-alpha.4)'
         required: false
         default: ''
         type: string

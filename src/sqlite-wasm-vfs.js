@@ -630,8 +630,15 @@ sqlite3.vfs.installVfs({
       },
 
       xSleep(_pVfs, microseconds) {
-        syncSleepMs(Math.max(1, Math.ceil(microseconds / 1000)));
-        return microseconds;
+        const requestedMs = Math.max(1, Math.ceil(microseconds / 1000));
+        // Cap long fixed SQLite busy-handler backoffs (e.g. 50-100ms) with small
+        // randomized jitter so concurrent writer processes avoid synchronized
+        // thundering-herd lock retries (#125).
+        const actualMs = requestedMs > 15
+          ? Math.min(requestedMs, 6 + Math.floor(Math.random() * 14))
+          : requestedMs;
+        syncSleepMs(actualMs);
+        return actualMs * 1000;
       },
 
       xCurrentTime(_pVfs, prNow) {

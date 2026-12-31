@@ -7,6 +7,30 @@ let useFallbackEmbeddings = false;
 let modelLoadAttempted = false;
 
 const EMBEDDING_DIMENSIONS = 384;
+const EMBEDDING_CACHE_MAX = 512;
+const embeddingCache = new Map();
+
+function getCachedEmbedding(key) {
+  const cached = embeddingCache.get(key);
+  if (!cached) return null;
+  embeddingCache.delete(key);
+  embeddingCache.set(key, cached);
+  return cached;
+}
+
+function setCachedEmbedding(key, vec) {
+  if (embeddingCache.has(key)) {
+    embeddingCache.delete(key);
+  } else if (embeddingCache.size >= EMBEDDING_CACHE_MAX) {
+    const oldest = embeddingCache.keys().next().value;
+    embeddingCache.delete(oldest);
+  }
+  embeddingCache.set(key, vec);
+}
+
+export function clearEmbeddingCache() {
+  embeddingCache.clear();
+}
 const SYNONYM_MAP = new Map([
   ['night', 'dark'],
   ['theme', 'mode'],
@@ -87,25 +111,103 @@ function generateFallbackEmbedding(text) {
 }
 
 export async function generateEmbedding(text) {
+  const key = String(text ?? '');
+  const cached = getCachedEmbedding(key);
+  if (cached) return cached;
+
   await loadModel();
 
   if (useFallbackEmbeddings || !extractor) {
-    return generateFallbackEmbedding(text);
+    const vec = generateFallbackEmbedding(key);
+    setCachedEmbedding(key, vec);
+    return vec;
   }
 
   try {
-    const output = await extractor(text, {
+    const output = await extractor(key, {
       pooling: 'mean',     // Average all token embeddings into one vector
       normalize: true      // Normalize to unit length (required for cosine similarity)
     });
 
     // output.data is already a flat Float32Array from the tensor
-    return new Float32Array(output.data);
+    const vec = new Float32Array(output.data);
+    setCachedEmbedding(key, vec);
+    return vec;
   } catch (error) {
     useFallbackEmbeddings = true;
     const message = error instanceof Error ? error.message : String(error);
     logInfo(`[scopekeep] Embedding inference failed, using deterministic fallback embeddings (${message})`);
-    return generateFallbackEmbedding(text);
+    const vec = generateFallbackEmbedding(key);
+    setCachedEmbedding(key, vec);
+    return vec;
+  }
+}
+
+/**
+ * Generate embeddings for a batch of strings, reusing cached vectors and
+ * batching transformer inference when the optional semantic model is loaded (#125).
+ * @param {string[]} texts
+ * @returns {Promise<Float32Array[]>}
+ */
+export async function generateEmbeddingsBatch(texts) {
+  if (!Array.isArray(texts) || texts.length === 0) return [];
+  const keys = texts.map(t => String(t ?? ''));
+  const results = new Array(keys.length);
+  const missingIndices = [];
+  const missingTexts = [];
+
+  for (let i = 0; i < keys.length; i++) {
+    const cached = getCachedEmbedding(keys[i]);
+    if (cached) {
+      results[i] = cached;
+    } else {
+      missingIndices.push(i);
+      missingTexts.push(keys[i]);
+    }
+  }
+
+  if (missingIndices.length === 0) return results;
+
+  await loadModel();
+
+  if (useFallbackEmbeddings || !extractor) {
+    for (let j = 0; j < missingIndices.length; j++) {
+      const idx = missingIndices[j];
+      const vec = generateFallbackEmbedding(missingTexts[j]);
+      setCachedEmbedding(missingTexts[j], vec);
+      results[idx] = vec;
+    }
+    return results;
+  }
+
+  try {
+    const output = await extractor(missingTexts, {
+      pooling: 'mean',
+      normalize: true
+    });
+    const data = output.data;
+    for (let j = 0; j < missingIndices.length; j++) {
+      const idx = missingIndices[j];
+      const slice = new Float32Array(EMBEDDING_DIMENSIONS);
+      const offset = j * EMBEDDING_DIMENSIONS;
+      for (let d = 0; d < EMBEDDING_DIMENSIONS; d++) {
+        slice[d] = data[offset + d];
+      }
+      setCachedEmbedding(missingTexts[j], slice);
+      results[idx] = slice;
+    }
+    return results;
+  } catch (error) {
+    useFallbackEmbeddings = true;
+    const message = error instanceof Error ? error.message : String(error);
+    logInfo(`[scopekeep] Batch embedding inference failed, using deterministic fallback embeddings (${message})`);
+    for (let j = 0; j < missingIndices.length; j++) {
+      const idx = missingIndices[j];
+      const vec = generateFallbackEmbedding(missingTexts[j]);
+      setCachedEmbedding(missingTexts[j], vec);
+      results[idx] = vec;
+    }
+    return results;
   }
 }
 

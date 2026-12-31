@@ -13,10 +13,12 @@
 
 import { z } from 'zod';
 import { relative, resolve } from 'path';
-import { generateEmbedding } from './embeddings.js';
+import { generateEmbedding, generateEmbeddingsBatch } from './embeddings.js';
 import db, {
   stmts,
   insertMemory,
+  insertMemoryWithVector,
+  runInTransaction,
   insertVector,
   redactSecrets,
   getMemory,
@@ -191,11 +193,42 @@ function validateMemoryContent(content) {
   return { valid: true };
 }
 
+// Debounce workspace rules file writes during rapid write bursts (#125)
+let pendingRulesUpdateTimer = null;
+function scheduleWorkspaceRulesUpdate(root) {
+  if (process.env.NODE_ENV === 'test') return;
+  if (pendingRulesUpdateTimer) clearTimeout(pendingRulesUpdateTimer);
+  pendingRulesUpdateTimer = setTimeout(() => {
+    pendingRulesUpdateTimer = null;
+    updateWorkspaceRules(root).catch(() => {});
+  }, 200);
+  if (typeof pendingRulesUpdateTimer.unref === 'function') {
+    pendingRulesUpdateTimer.unref();
+  }
+}
+
+// Lightweight corpus stats cache for search_memories token ROI accounting (#125)
+let cachedCorpusSnapshot = null;
+function getCachedCorpusStats() {
+  let dv = 0;
+  try { dv = db.pragma('data_version', { simple: true }); } catch (_) {}
+  const activeCountRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(MAX(id), 0) AS m FROM memories WHERE workspace_id = ? AND valid_until IS NULL').get(WORKSPACE_ID);
+  const key = `${dv}:${activeCountRow?.c || 0}:${activeCountRow?.m || 0}`;
+  if (cachedCorpusSnapshot && cachedCorpusSnapshot.key === key) {
+    return cachedCorpusSnapshot.data;
+  }
+  const corpusStats = getContentStats();
+  const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+  const data = { corpusStats, archivedRow };
+  cachedCorpusSnapshot = { key, data };
+  return data;
+}
+
 /**
  * Internal logic for storing a new memory (dedup, vector creation, contradiction detection).
  * Shared by both the stdio MCP tool and the HTTP Gateway server.
  */
-export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false, scope = 'project', anchors, file_paths }) {
+export async function addMemoryInternal({ content, importance = 1.0, agent_id, session_id, shared = true, auto_supersede = false, scope = 'project', anchors, file_paths, precomputedEmbedding = null, deferSideEffects = false }) {
   try {
     const modeInfo = resolveWorkspaceMode();
     const targetScope = String(scope || 'project').trim().toLowerCase();
@@ -283,21 +316,20 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       confidence: 1.0
     };
 
-    const id = targetScope === 'global'
-      ? globalStore.insertMemory(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json)
-      : insertMemory(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json);
+    // Compute embedding before acquiring DB write lock so lock hold time stays minimal (#125)
+    const embedding = precomputedEmbedding || await generateEmbedding(redactedContent);
 
-    const embedding = await generateEmbedding(redactedContent);
-    if (targetScope === 'global') {
-      globalStore.insertVector(id, embedding);
-    } else {
-      insertVector(id, embedding);
-    }
+    const id = targetScope === 'global'
+      ? globalStore.insertMemoryWithVector(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json, embedding)
+      : insertMemoryWithVector(redactedContent, importance, provPayload, namespace, null, 3, anchorResult.json, embedding);
 
     const newRef = formatMemoryRef(targetScope, id);
 
     // Feature 1: Invalidate search cache on write
-    searchCache.invalidate();
+    if (!deferSideEffects) {
+      searchCache.invalidate();
+      cachedCorpusSnapshot = null;
+    }
 
     // Broadcast to SSE subscribers (HTTP gateway + SSE clients)
     memoryEventBus.emit('memory_added', {
@@ -504,13 +536,108 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       }
     }
 
-    if (targetScope === 'project' && process.env.NODE_ENV !== 'test') {
-      updateWorkspaceRules(WORKSPACE_ROOT).catch(() => {});
+    if (targetScope === 'project' && !deferSideEffects) {
+      scheduleWorkspaceRulesUpdate(WORKSPACE_ROOT);
     }
     return result;
   } catch (err) {
     return { error: err.message };
   }
+}
+
+/**
+ * Batch-embed and store multiple memories in a single SQLite transaction per
+ * target layer, preserving redaction, dedup, code anchors, and contradiction checks (#125).
+ */
+export async function addMemoriesBatch(items, defaults = {}) {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const modeInfo = resolveWorkspaceMode();
+
+  // Step 1: Pre-redact & compute embeddings in a single batch call before opening DB transaction
+  const prepared = items.map(item => {
+    const rawContent = typeof item === 'string' ? item : item.content;
+    const sanitized = scanAndSanitize(rawContent);
+    const redactedContent = redactSecrets(sanitized.sanitizedText);
+    return {
+      ...defaults,
+      ...(typeof item === 'string' ? { content: item } : item),
+      _redacted: redactedContent
+    };
+  });
+
+  const embeddings = await generateEmbeddingsBatch(prepared.map(p => p._redacted));
+
+  // Step 2: Execute writes inside a single transaction per layer to avoid N fsyncs/lock cycles
+  const results = new Array(prepared.length);
+  const projectIndices = [];
+  const globalIndices = [];
+  for (let i = 0; i < prepared.length; i++) {
+    const scope = String(prepared[i].scope || 'project').trim().toLowerCase();
+    if (scope === 'global' && !modeInfo.sealed) globalIndices.push(i);
+    else projectIndices.push(i);
+  }
+
+  const runBatchForIndices = async (indices, txRunner) => {
+    if (indices.length === 0) return;
+    // All embeddings are precomputed synchronously available; execute inside one transaction
+    const execItems = () => {
+      for (const idx of indices) {
+        const p = prepared[idx];
+        // Note: addMemoryInternal is async only for generateEmbedding, which is already resolved via precomputedEmbedding.
+        results[idx] = addMemoryInternal({
+          content: p.content,
+          importance: p.importance,
+          agent_id: p.agent_id,
+          session_id: p.session_id,
+          shared: p.shared !== undefined ? p.shared : true,
+          scope: p.scope || 'project',
+          auto_supersede: p.auto_supersede,
+          anchors: p.anchors,
+          file_paths: p.file_paths,
+          precomputedEmbedding: embeddings[idx],
+          deferSideEffects: true
+        });
+      }
+    };
+    txRunner(execItems);
+    for (const idx of indices) {
+      results[idx] = await results[idx];
+    }
+  };
+
+  if (projectIndices.length > 0) {
+    await runBatchForIndices(projectIndices, runInTransaction);
+  }
+  if (globalIndices.length > 0) {
+    const gs = getGlobalStore({ createIfMissing: true });
+    if (gs && typeof gs.runInTransaction === 'function') {
+      await runBatchForIndices(globalIndices, gs.runInTransaction);
+    } else {
+      for (const idx of globalIndices) {
+        const p = prepared[idx];
+        results[idx] = await addMemoryInternal({
+          content: p.content,
+          importance: p.importance,
+          agent_id: p.agent_id,
+          session_id: p.session_id,
+          shared: p.shared !== undefined ? p.shared : true,
+          scope: p.scope || 'project',
+          auto_supersede: p.auto_supersede,
+          anchors: p.anchors,
+          file_paths: p.file_paths,
+          precomputedEmbedding: embeddings[idx],
+          deferSideEffects: true
+        });
+      }
+    }
+  }
+
+  searchCache.invalidate();
+  cachedCorpusSnapshot = null;
+  if (projectIndices.length > 0) {
+    scheduleWorkspaceRulesUpdate(WORKSPACE_ROOT);
+  }
+  return results;
 }
 
 const toolHandlers = new Map();
@@ -699,24 +826,27 @@ export function registerTools(server, options = {}) {
           return text({ error: 'Provide either non-empty insights[] or extractable conversation_text.' });
         }
 
+        const batchInputs = candidateInsights.map(item => ({
+          content: item.content,
+          importance: item.importance,
+          agent_id,
+          session_id,
+          shared: true,
+          scope: detectInsightScope(item.content, scope || null, modeInfo.sealed, { inferred: item.inferred }),
+          auto_supersede,
+          anchors,
+          file_paths
+        }));
+        const batchResults = await addMemoriesBatch(batchInputs);
+
         const stored = [];
         const superseded = [];
         const review_proposals = [];
         const anchor_warnings = [];
-        for (const item of candidateInsights) {
-          const targetScope = detectInsightScope(item.content, scope || null, modeInfo.sealed, { inferred: item.inferred });
-          const res = await addMemoryInternal({
-            content: item.content,
-            importance: item.importance,
-            agent_id,
-            session_id,
-            shared: true,
-            scope: targetScope,
-            auto_supersede,
-            anchors,
-            file_paths
-          });
-          if (!res.error) {
+        for (let i = 0; i < batchResults.length; i++) {
+          const item = candidateInsights[i];
+          const res = batchResults[i];
+          if (res && !res.error) {
             stored.push({
               id: res.id,
               scope: res.scope,
@@ -830,8 +960,7 @@ export function registerTools(server, options = {}) {
             : null
         };
 
-        const corpusStats = getContentStats();
-        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const { corpusStats, archivedRow } = getCachedCorpusStats();
         const archivedCount = Number(archivedRow?.c || 0);
         const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
         const deliveredTokens = estimateTokens(JSON.stringify(payload));
@@ -1772,8 +1901,7 @@ export function registerTools(server, options = {}) {
             : null
         };
 
-        const corpusStats = getContentStats();
-        const archivedRow = db.prepare('SELECT COUNT(*) AS c, COALESCE(SUM(LENGTH(content)), 0) AS ch FROM memories WHERE workspace_id = ? AND valid_until IS NOT NULL').get(WORKSPACE_ID);
+        const { corpusStats, archivedRow } = getCachedCorpusStats();
         const archivedCount = Number(archivedRow?.c || 0);
         const totalCorpusTokens = corpusStats.raw_tokens_exact + Math.ceil(Number(archivedRow?.ch || 0) / 4);
         const deliveredTokens = estimateTokens(JSON.stringify(payload));

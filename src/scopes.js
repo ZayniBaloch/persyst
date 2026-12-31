@@ -417,6 +417,9 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     CREATE INDEX IF NOT EXISTS idx_global_memories_ws_ns
       ON memories (workspace_id, namespace, valid_until);
 
+    CREATE INDEX IF NOT EXISTS idx_global_memories_ws_content
+      ON memories (workspace_id, content, valid_until);
+
     CREATE TABLE IF NOT EXISTS contradictions (
       id                INTEGER PRIMARY KEY AUTOINCREMENT,
       old_memory_id     INTEGER NOT NULL,
@@ -600,22 +603,92 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
           ORDER BY v.distance ASC
           LIMIT ?
         `)
-      : {
-          all(queryBuf, _candLimit, workspaceId, first, second, limit) {
-            const rows = gdb.prepare(`
-              SELECT v.rowid, v.embedding
-              FROM memories_vec v
-              JOIN memories m ON m.id = v.rowid
-              WHERE m.workspace_id = ?
-                AND m.valid_until IS NULL
-                AND (m.namespace = 'shared' OR m.namespace = ? OR m.namespace = ?)
-            `).all(workspaceId, first, second);
-            return rows
-              .map(r => ({ rowid: r.rowid, distance: l2DistanceFromBuffers(queryBuf, r.embedding) }))
-              .sort((a, b) => a.distance - b.distance)
-              .slice(0, limit);
-          }
-        },
+      : (() => {
+          const scanStmt = gdb.prepare(`
+            SELECT v.rowid AS rowid, v.embedding AS embedding, m.namespace AS namespace
+            FROM memories_vec v
+            JOIN memories m ON m.id = v.rowid
+            WHERE m.workspace_id = ?
+              AND m.valid_until IS NULL
+          `);
+          const snapshotStmt = gdb.prepare(`
+            SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id
+            FROM memories
+            WHERE workspace_id = ? AND valid_until IS NULL
+          `);
+          const vecCountStmt = gdb.prepare('SELECT COUNT(*) AS cnt FROM memories_vec');
+          let gVecIndex = null;
+          const ensureIndex = (workspaceId) => {
+            let dv = 0;
+            try { dv = gdb.pragma('data_version', { simple: true }); } catch (_) {}
+            const snap = snapshotStmt.get(workspaceId);
+            const vSnap = vecCountStmt.get();
+            const cnt = Number(snap?.cnt || 0);
+            const maxId = Number(snap?.max_id || 0);
+            const vecCnt = Number(vSnap?.cnt || 0);
+            if (
+              gVecIndex &&
+              gVecIndex.wsId === workspaceId &&
+              gVecIndex.dataVersion === dv &&
+              gVecIndex.activeCount === cnt &&
+              gVecIndex.maxId === maxId &&
+              gVecIndex.vecCount === vecCnt
+            ) {
+              return gVecIndex.entries;
+            }
+            const entries = new Map();
+            for (const r of scanStmt.all(workspaceId)) {
+              const buf = r.embedding;
+              if (!buf || buf.byteLength < 4) continue;
+              const aligned = Buffer.from(buf);
+              const vec = new Float32Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 4));
+              entries.set(Number(r.rowid), {
+                rowid: Number(r.rowid),
+                namespace: r.namespace || 'shared',
+                vec
+              });
+            }
+            gVecIndex = { wsId: workspaceId, dataVersion: dv, activeCount: cnt, maxId, vecCount: vecCnt, entries };
+            return entries;
+          };
+          return {
+            _invalidate() { gVecIndex = null; },
+            all(queryBuf, _candLimit, workspaceId, first, second, limit) {
+              const entries = ensureIndex(workspaceId);
+              const topK = Math.max(1, Number(limit) || 10);
+              const q = new Float32Array(queryBuf.buffer, queryBuf.byteOffset, Math.floor(queryBuf.byteLength / 4));
+              const qLen = q.length;
+              if (qLen === 0 || entries.size === 0) return [];
+              const top = [];
+              let worstDist = Infinity;
+              for (const entry of entries.values()) {
+                const ns = entry.namespace;
+                if (ns !== 'shared' && ns !== first && ns !== second) continue;
+                const v = entry.vec;
+                const len = qLen < v.length ? qLen : v.length;
+                let sum = 0;
+                for (let i = 0; i < len; i++) {
+                  const d = q[i] - v[i];
+                  sum += d * d;
+                }
+                const dist = Math.sqrt(sum);
+                if (top.length < topK) {
+                  let pos = top.length;
+                  while (pos > 0 && top[pos - 1].distance > dist) pos--;
+                  top.splice(pos, 0, { rowid: entry.rowid, distance: dist });
+                  if (top.length === topK) worstDist = top[topK - 1].distance;
+                } else if (dist < worstDist) {
+                  let pos = topK - 1;
+                  while (pos > 0 && top[pos - 1].distance > dist) pos--;
+                  top.splice(pos, 0, { rowid: entry.rowid, distance: dist });
+                  top.length = topK;
+                  worstDist = top[topK - 1].distance;
+                }
+              }
+              return top;
+            }
+          };
+        })(),
     archiveMemoryAt: gdb.prepare('UPDATE memories SET valid_until = ? WHERE id = ? AND workspace_id = ?'),
     updateTemporalStart: gdb.prepare('UPDATE memories SET valid_from = ?, assertion_time = ? WHERE id = ? AND workspace_id = ?'),
     insertContradiction: gdb.prepare('INSERT INTO contradictions (old_memory_id, new_memory_id, resolution_reason) VALUES (?, ?, ?)'),
@@ -709,6 +782,13 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     return null;
   }
 
+  function runInTransaction(fn) {
+    if (typeof gdb.transaction === 'function') {
+      return gdb.transaction(fn)();
+    }
+    return fn();
+  }
+
   function insertMemory(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3, codeAnchors = null) {
     const redactedContent = redactSecrets(content);
     if (redactedContent && redactedContent.length > 10000) {
@@ -721,24 +801,35 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     const serializedAnchors = typeof codeAnchors === 'string'
       ? codeAnchors
       : (Array.isArray(codeAnchors) && codeAnchors.length > 0 ? JSON.stringify(codeAnchors) : null);
-    const result = gStmts.insertMemory.run(
-      redactedContent,
-      summary,
-      clampedImportance,
-      normalizedNamespace,
-      parentId,
-      hierarchyLevel || 3,
-      G,
-      serializedAnchors
-    );
-    const id = Number(result.lastInsertRowid);
     const source_type = provenanceInfo?.source_type || 'manual';
     let source_id = provenanceInfo?.source_id || null;
     if (source_type === 'agent' && source_id) source_id = source_id.toLowerCase();
     const confidence = provenanceInfo?.confidence !== undefined ? provenanceInfo.confidence : 1.0;
-    gStmts.insertProvenance.run(id, source_type, source_id, confidence);
-    if (source_type === 'agent' && source_id) incrementAgentStat(source_id, 'created');
-    return id;
+
+    return runInTransaction(() => {
+      const result = gStmts.insertMemory.run(
+        redactedContent,
+        summary,
+        clampedImportance,
+        normalizedNamespace,
+        parentId,
+        hierarchyLevel || 3,
+        G,
+        serializedAnchors
+      );
+      const id = Number(result.lastInsertRowid);
+      gStmts.insertProvenance.run(id, source_type, source_id, confidence);
+      if (source_type === 'agent' && source_id) incrementAgentStat(source_id, 'created');
+      return id;
+    });
+  }
+
+  function insertMemoryWithVector(content, importance = 1.0, provenanceInfo = null, namespace = 'shared', parentId = null, hierarchyLevel = 3, codeAnchors = null, embedding = null) {
+    return runInTransaction(() => {
+      const id = insertMemory(content, importance, provenanceInfo, namespace, parentId, hierarchyLevel, codeAnchors);
+      if (embedding) insertVector(id, embedding);
+      return id;
+    });
   }
 
   function insertVector(id, embedding) {
@@ -753,6 +844,24 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
 
   function boostMemory(id) {
     gStmts.boost.run(id, G);
+  }
+
+  function boostMemoriesBatch(ids) {
+    if (!Array.isArray(ids) || ids.length === 0) return;
+    const uniqueIds = Array.from(new Set(ids.map(Number).filter(Number.isFinite)));
+    if (uniqueIds.length === 0) return;
+    if (uniqueIds.length === 1) {
+      gStmts.boost.run(uniqueIds[0], G);
+      return;
+    }
+    const placeholders = uniqueIds.map(() => '?').join(',');
+    gdb.prepare(`
+      UPDATE memories
+      SET access_count = access_count + 1,
+          importance_score = ROUND(MIN(importance_score + 0.1, 1.0), 4),
+          last_accessed = unixepoch()
+      WHERE workspace_id = ? AND id IN (${placeholders})
+    `).run(G, ...uniqueIds);
   }
 
   function deleteMemory(id, namespace = null) {
@@ -1143,12 +1252,15 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     encryptionEnabled: actualEncryption,
     vecBackend,
     insertMemory,
+    insertMemoryWithVector,
+    runInTransaction,
     insertVector,
     getMemory,
     getMemoryById,
     getAnyMemoryById,
     getMemoryByContent,
     boostMemory,
+    boostMemoriesBatch,
     deleteMemory,
     searchKeyword,
     searchVector,

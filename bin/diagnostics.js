@@ -1005,9 +1005,11 @@ export async function collectDoctorReport() {
     check(
       'npm',
       npmProbe.ok,
-      npmProbe.ok ? `npm ${npmProbe.detail}` : npmProbe.detail,
-      'error',
-      'Install npm with Node.js, ensure `npm` is on PATH, then re-run doctor.'
+      npmProbe.ok
+        ? `npm ${npmProbe.detail}`
+        : `${npmProbe.detail || 'npm not found on PATH'} (optional when running ScopeKeep directly; needed for npx/package installs)`,
+      'warning',
+      'Install npm with Node.js or add npm to PATH if you launch ScopeKeep via npx.'
     );
 
     const gitProbe = commandVersion('git');

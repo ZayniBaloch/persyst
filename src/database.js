@@ -429,9 +429,17 @@ db.exec(`
     old_memory_id     INTEGER NOT NULL,
     new_memory_id     INTEGER NOT NULL,
     resolved_at       INTEGER DEFAULT (unixepoch()),
-    resolution_reason TEXT
+    resolution_reason TEXT,
+    status            TEXT DEFAULT 'superseded'
   )
 `);
+
+if (!columnExists('contradictions', 'status')) {
+  db.exec("ALTER TABLE contradictions ADD COLUMN status TEXT DEFAULT 'superseded'");
+}
+try {
+  db.exec('CREATE INDEX IF NOT EXISTS idx_contradictions_old_memory ON contradictions (old_memory_id)');
+} catch (e) { /* Index already exists */ }
 
 // --- Provenance table ---
 db.exec(`
@@ -694,7 +702,13 @@ stmtsInstance = {
     'INSERT INTO provenance (memory_id, source_type, source_id, confidence) VALUES (?, ?, ?, ?)'
   ),
   insertContradiction: db.prepare(
-    'INSERT INTO contradictions (old_memory_id, new_memory_id, resolution_reason) VALUES (?, ?, ?)'
+    'INSERT INTO contradictions (old_memory_id, new_memory_id, resolution_reason, status) VALUES (?, ?, ?, ?)'
+  ),
+  findContradictionPair: db.prepare(
+    'SELECT id, status FROM contradictions WHERE old_memory_id = ? AND new_memory_id = ? LIMIT 1'
+  ),
+  updateContradictionStatus: db.prepare(
+    'UPDATE contradictions SET status = ?, resolution_reason = ?, resolved_at = unixepoch() WHERE id = ?'
   ),
   upsertAgent: db.prepare(`
     INSERT INTO agent_stats (agent_id, workspace_id) VALUES (?, ?)
@@ -1741,7 +1755,12 @@ export function logContradiction(oldMemoryId, newMemoryId, reason = '') {
     stmts.updateTemporalStart.run(boundary, boundary, newMemoryId, WORKSPACE_ID);
   }
   stmts.archiveMemoryAt.run(boundary, oldMemoryId, WORKSPACE_ID);
-  stmts.insertContradiction.run(oldMemoryId, newMemoryId, reason);
+  const existingPair = stmts.findContradictionPair.get(oldMemoryId, newMemoryId);
+  if (existingPair) {
+    stmts.updateContradictionStatus.run('superseded', reason, existingPair.id);
+  } else {
+    stmts.insertContradiction.run(oldMemoryId, newMemoryId, reason, 'superseded');
+  }
 
   // Set parent_id to link memories for bidirectional history tracing (always newer pointing to older)
   try {
@@ -1770,6 +1789,105 @@ export function logContradiction(oldMemoryId, newMemoryId, reason = '') {
       }
     }
   }
+}
+
+/**
+ * Record a pending contradiction/supersession link without closing valid_until
+ * or mutating agent reputation (#104 / #126). Used so recall can demote and
+ * clearly label older decisions while keeping them retrievable in review mode.
+ */
+export function logPendingContradiction(oldMemoryId, newMemoryId, reason = '', status = 'pending_review') {
+  const oldMemory = getAnyMemoryById(oldMemoryId);
+  const newMemory = getAnyMemoryById(newMemoryId);
+  if (!oldMemory || !newMemory) {
+    throw new Error('Contradiction links must remain inside the active workspace.');
+  }
+  const existingPair = stmts.findContradictionPair.get(oldMemoryId, newMemoryId);
+  if (existingPair) {
+    if (existingPair.status !== 'superseded') {
+      stmts.updateContradictionStatus.run(status, reason, existingPair.id);
+    }
+    return;
+  }
+  stmts.insertContradiction.run(oldMemoryId, newMemoryId, reason, status);
+}
+
+/**
+ * Resolve supersession/pending-review status for a set of memory IDs in the
+ * active workspace, following chains up to the latest active replacement (#126).
+ * @param {number[]} memoryIds
+ * @returns {Map<number, { status: 'superseded'|'pending_review', superseded_by: number, direct_superseded_by: number, reason: string|null }>}
+ */
+export function getSupersessionStatusMap(memoryIds) {
+  const result = new Map();
+  if (!Array.isArray(memoryIds) || memoryIds.length === 0) return result;
+  const uniqueIds = Array.from(new Set(memoryIds.map(Number).filter(Number.isFinite)));
+  if (uniqueIds.length === 0) return result;
+
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  const directRows = db.prepare(`
+    SELECT c.old_memory_id, c.new_memory_id, COALESCE(c.status, 'superseded') AS status, c.resolution_reason
+    FROM contradictions c
+    INNER JOIN memories om ON om.id = c.old_memory_id AND om.workspace_id = ?
+    INNER JOIN memories nm ON nm.id = c.new_memory_id AND nm.workspace_id = ?
+    WHERE c.old_memory_id IN (${placeholders})
+      AND COALESCE(c.status, 'superseded') IN ('superseded', 'pending_review')
+    ORDER BY c.id DESC
+  `).all(WORKSPACE_ID, WORKSPACE_ID, ...uniqueIds);
+
+  if (directRows.length === 0) return result;
+
+  const directByOld = new Map();
+  for (const row of directRows) {
+    const oldId = Number(row.old_memory_id);
+    if (!directByOld.has(oldId)) {
+      directByOld.set(oldId, {
+        newId: Number(row.new_memory_id),
+        status: row.status === 'pending_review' ? 'pending_review' : 'superseded',
+        reason: row.resolution_reason || null
+      });
+    }
+  }
+
+  const nextLinkStmt = db.prepare(`
+    SELECT c.new_memory_id, COALESCE(c.status, 'superseded') AS status
+    FROM contradictions c
+    INNER JOIN memories nm ON nm.id = c.new_memory_id AND nm.workspace_id = ?
+    WHERE c.old_memory_id = ?
+      AND COALESCE(c.status, 'superseded') IN ('superseded', 'pending_review')
+    ORDER BY c.id DESC
+    LIMIT 1
+  `);
+  const activeCheckStmt = db.prepare(
+    'SELECT id FROM memories WHERE id = ? AND workspace_id = ? AND valid_until IS NULL'
+  );
+
+  for (const [oldId, direct] of directByOld.entries()) {
+    let curr = direct.newId;
+    const visited = new Set([oldId, curr]);
+    let lastActive = activeCheckStmt.get(curr, WORKSPACE_ID) ? curr : null;
+    for (let hop = 0; hop < 10; hop++) {
+      const next = nextLinkStmt.get(WORKSPACE_ID, curr);
+      if (!next) break;
+      const nextId = Number(next.new_memory_id);
+      if (visited.has(nextId)) break;
+      visited.add(nextId);
+      curr = nextId;
+      if (activeCheckStmt.get(curr, WORKSPACE_ID)) {
+        lastActive = curr;
+      }
+    }
+    if (lastActive !== null) {
+      result.set(oldId, {
+        status: direct.status,
+        superseded_by: lastActive,
+        direct_superseded_by: direct.newId,
+        reason: direct.reason
+      });
+    }
+  }
+
+  return result;
 }
 
 /**

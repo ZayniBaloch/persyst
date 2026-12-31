@@ -102,7 +102,8 @@ export function computeWorkspaceSavings({ workspaceRoot = WORKSPACE_ROOT } = {})
     FROM contradictions c
     LEFT JOIN memories old_m ON old_m.id = c.old_memory_id
     LEFT JOIN memories new_m ON new_m.id = c.new_memory_id
-    WHERE old_m.workspace_id = ? OR new_m.workspace_id = ?
+    WHERE (old_m.workspace_id = ? OR new_m.workspace_id = ?)
+      AND COALESCE(c.status, 'superseded') = 'superseded'
   `).get(WORKSPACE_ID, WORKSPACE_ID)?.count || 0);
 
   // Live measured token_metrics

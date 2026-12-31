@@ -422,7 +422,8 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
       old_memory_id     INTEGER NOT NULL,
       new_memory_id     INTEGER NOT NULL,
       resolved_at       INTEGER DEFAULT (unixepoch()),
-      resolution_reason TEXT
+      resolution_reason TEXT,
+      status            TEXT DEFAULT 'superseded'
     );
 
     CREATE TABLE IF NOT EXISTS provenance (
@@ -472,12 +473,19 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     );
   `);
 
-  // Idempotent migration for pre-upgrade global DBs (#40)
+  // Idempotent migration for pre-upgrade global DBs (#40, #126)
   const globalMemoryCols = gdb.prepare('PRAGMA table_info(memories)').all();
   if (!globalMemoryCols.some(col => col.name === 'code_anchors')) {
     gdb.exec('ALTER TABLE memories ADD COLUMN code_anchors TEXT DEFAULT NULL');
   }
   gdb.prepare("INSERT OR IGNORE INTO schema_meta (key, value) VALUES ('code_anchors_migrated', '1')").run();
+  const globalContradictionCols = gdb.prepare('PRAGMA table_info(contradictions)').all();
+  if (!globalContradictionCols.some(col => col.name === 'status')) {
+    gdb.exec("ALTER TABLE contradictions ADD COLUMN status TEXT DEFAULT 'superseded'");
+  }
+  try {
+    gdb.exec('CREATE INDEX IF NOT EXISTS idx_global_contradictions_old_memory ON contradictions (old_memory_id)');
+  } catch (_) {}
 
   const currentTokenizer = gdb.prepare("SELECT value FROM schema_meta WHERE key = 'fts_tokenizer'").get();
   if (!currentTokenizer || currentTokenizer.value !== 'porter_unicode61') {
@@ -618,7 +626,9 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
         },
     archiveMemoryAt: gdb.prepare('UPDATE memories SET valid_until = ? WHERE id = ? AND workspace_id = ?'),
     updateTemporalStart: gdb.prepare('UPDATE memories SET valid_from = ?, assertion_time = ? WHERE id = ? AND workspace_id = ?'),
-    insertContradiction: gdb.prepare('INSERT INTO contradictions (old_memory_id, new_memory_id, resolution_reason) VALUES (?, ?, ?)'),
+    insertContradiction: gdb.prepare('INSERT INTO contradictions (old_memory_id, new_memory_id, resolution_reason, status) VALUES (?, ?, ?, ?)'),
+    findContradictionPair: gdb.prepare('SELECT id, status FROM contradictions WHERE old_memory_id = ? AND new_memory_id = ? LIMIT 1'),
+    updateContradictionStatus: gdb.prepare('UPDATE contradictions SET status = ?, resolution_reason = ?, resolved_at = unixepoch() WHERE id = ?'),
     updateMemoryParentId: gdb.prepare('UPDATE memories SET parent_id = ? WHERE id = ? AND workspace_id = ?'),
     getMemoryParentId: gdb.prepare('SELECT parent_id FROM memories WHERE id = ? AND workspace_id = ?'),
     getMemoryChildren: gdb.prepare('SELECT id FROM memories WHERE parent_id = ? AND workspace_id = ?'),
@@ -832,12 +842,103 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
       gStmts.updateTemporalStart.run(boundary, boundary, newMemoryId, G);
     }
     gStmts.archiveMemoryAt.run(boundary, oldMemoryId, G);
-    gStmts.insertContradiction.run(oldMemoryId, newMemoryId, reason);
+    const existingPair = gStmts.findContradictionPair.get(oldMemoryId, newMemoryId);
+    if (existingPair) {
+      gStmts.updateContradictionStatus.run('superseded', reason, existingPair.id);
+    } else {
+      gStmts.insertContradiction.run(oldMemoryId, newMemoryId, reason, 'superseded');
+    }
     try {
       const parentId = Math.min(oldMemoryId, newMemoryId);
       const childId = Math.max(oldMemoryId, newMemoryId);
       gStmts.updateMemoryParentId.run(parentId, childId, G);
     } catch (_) {}
+  }
+
+  function logPendingContradiction(oldMemoryId, newMemoryId, reason = '', status = 'pending_review') {
+    const oldMem = getAnyMemoryById(oldMemoryId);
+    const newMem = getAnyMemoryById(newMemoryId);
+    if (!oldMem || !newMem) throw new Error('Global contradiction links must remain inside the global layer.');
+    const existingPair = gStmts.findContradictionPair.get(oldMemoryId, newMemoryId);
+    if (existingPair) {
+      if (existingPair.status !== 'superseded') {
+        gStmts.updateContradictionStatus.run(status, reason, existingPair.id);
+      }
+      return;
+    }
+    gStmts.insertContradiction.run(oldMemoryId, newMemoryId, reason, status);
+  }
+
+  function getSupersessionStatusMap(memoryIds) {
+    const result = new Map();
+    if (!Array.isArray(memoryIds) || memoryIds.length === 0) return result;
+    const uniqueIds = Array.from(new Set(memoryIds.map(Number).filter(Number.isFinite)));
+    if (uniqueIds.length === 0) return result;
+
+    const placeholders = uniqueIds.map(() => '?').join(',');
+    const directRows = gdb.prepare(`
+      SELECT c.old_memory_id, c.new_memory_id, COALESCE(c.status, 'superseded') AS status, c.resolution_reason
+      FROM contradictions c
+      INNER JOIN memories om ON om.id = c.old_memory_id AND om.workspace_id = ?
+      INNER JOIN memories nm ON nm.id = c.new_memory_id AND nm.workspace_id = ?
+      WHERE c.old_memory_id IN (${placeholders})
+        AND COALESCE(c.status, 'superseded') IN ('superseded', 'pending_review')
+      ORDER BY c.id DESC
+    `).all(G, G, ...uniqueIds);
+
+    if (directRows.length === 0) return result;
+
+    const directByOld = new Map();
+    for (const row of directRows) {
+      const oldId = Number(row.old_memory_id);
+      if (!directByOld.has(oldId)) {
+        directByOld.set(oldId, {
+          newId: Number(row.new_memory_id),
+          status: row.status === 'pending_review' ? 'pending_review' : 'superseded',
+          reason: row.resolution_reason || null
+        });
+      }
+    }
+
+    const nextLinkStmt = gdb.prepare(`
+      SELECT c.new_memory_id, COALESCE(c.status, 'superseded') AS status
+      FROM contradictions c
+      INNER JOIN memories nm ON nm.id = c.new_memory_id AND nm.workspace_id = ?
+      WHERE c.old_memory_id = ?
+        AND COALESCE(c.status, 'superseded') IN ('superseded', 'pending_review')
+      ORDER BY c.id DESC
+      LIMIT 1
+    `);
+    const activeCheckStmt = gdb.prepare(
+      'SELECT id FROM memories WHERE id = ? AND workspace_id = ? AND valid_until IS NULL'
+    );
+
+    for (const [oldId, direct] of directByOld.entries()) {
+      let curr = direct.newId;
+      const visited = new Set([oldId, curr]);
+      let lastActive = activeCheckStmt.get(curr, G) ? curr : null;
+      for (let hop = 0; hop < 10; hop++) {
+        const next = nextLinkStmt.get(G, curr);
+        if (!next) break;
+        const nextId = Number(next.new_memory_id);
+        if (visited.has(nextId)) break;
+        visited.add(nextId);
+        curr = nextId;
+        if (activeCheckStmt.get(curr, G)) {
+          lastActive = curr;
+        }
+      }
+      if (lastActive !== null) {
+        result.set(oldId, {
+          status: direct.status,
+          superseded_by: lastActive,
+          direct_superseded_by: direct.newId,
+          reason: direct.reason
+        });
+      }
+    }
+
+    return result;
   }
 
   function getMemoryHistoryChain(memoryId) {
@@ -1157,6 +1258,8 @@ function createGlobalStoreInstanceUnsafe(dbPath) {
     getMemoriesAsOf,
     getProvenance,
     logContradiction,
+    logPendingContradiction,
+    getSupersessionStatusMap,
     getMemoryHistoryChain,
     searchAllMemoriesFts,
     insertEntity,

@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   symlinkSync,
   writeFileSync
@@ -182,7 +183,7 @@ test('#122 init --mcp=opencode works in fresh HOME and starts MCP server cleanly
     assert.equal(cfg.mcp?.scopekeep?.type, 'local');
     assert.ok(Array.isArray(cfg.mcp.scopekeep.command) && cfg.mcp.scopekeep.command.length >= 2);
     assert.ok(isAbsolute(cfg.mcp.scopekeep.command[0]), `command[0] must be absolute: ${cfg.mcp.scopekeep.command[0]}`);
-    assert.equal(cfg.mcp.scopekeep.environment?.SCOPEKEEP_WORKSPACE_ROOT, ws);
+    assert.equal(realpathSync(cfg.mcp.scopekeep.environment?.SCOPEKEEP_WORKSPACE_ROOT), realpathSync(ws));
 
     const docRes = runCli(['doctor', '--json'], ws, env);
     const doc = JSON.parse(docRes.stdout);
@@ -210,7 +211,7 @@ test('#122 init --mcp=opencode handles spaces in workspace and HOME paths', asyn
     assert.equal(res.status, 0, `init with spaces failed:\n${res.stdout}\n${res.stderr}`);
 
     const cfg = JSON.parse(readFileSync(join(ws, 'opencode.json'), 'utf8'));
-    assert.equal(cfg.mcp?.scopekeep?.environment?.SCOPEKEEP_WORKSPACE_ROOT, ws);
+    assert.equal(realpathSync(cfg.mcp?.scopekeep?.environment?.SCOPEKEEP_WORKSPACE_ROOT), realpathSync(ws));
 
     const mcp = await mcpInitializeFromOpenCodeConfig(cfg.mcp.scopekeep, ws, env);
     assert.equal(mcp.init, true);

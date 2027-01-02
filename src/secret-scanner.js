@@ -16,10 +16,24 @@ const SECRET_PATTERNS = [
   { name: 'Private Key Header', regex: /-----BEGIN\s+(?:RSA\s+|EC\s+|OPENSSH\s+|DSA\s+)?PRIVATE\s+KEY-----[\s\S]*/gi, redact: '[REDACTED_PRIVATE_KEY]' },
   { name: 'JWT Token (short)', regex: /\beyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\b/g, redact: '[REDACTED_JWT_TOKEN]' },
   { name: 'OpenAI-style Key', regex: /\bsk-[A-Za-z0-9_-]{16,}\b/g, redact: '[REDACTED_API_KEY]' },
-  { name: 'Bearer Token', regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/g, redact: 'Bearer [REDACTED]' },
+  { name: 'Bearer <redacted>', regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{12,}/g, redact: 'Bearer [REDACTED]' },
   { name: 'Slack Token', regex: /\bxox[baprs]-[A-Za-z0-9-]{10,}\b/g, redact: '[REDACTED_SLACK_TOKEN]' },
   { name: 'GitHub Token (short)', regex: /\bgh[pousr]_[A-Za-z0-9_]{20,}\b/g, redact: '[REDACTED_GITHUB_TOKEN]' },
   { name: 'Password Assignment', regex: /\b(password|passwd|pwd)\s*=\s*[^\s]+/gi, redact: '$1=[REDACTED]' },
+  // Formats added 2027-01-02 (issue #131): common keys agents paste into
+  // memory that the patterns above missed. Stripe uses underscores, so the
+  // OpenAI-style `sk-` pattern never matched `sk_live_...`.
+  { name: 'Stripe Secret Key', regex: /\b[sr]k_(live|test)_[A-Za-z0-9]{16,}\b/g, redact: '[REDACTED_STRIPE_KEY]' },
+  { name: 'npm Token', regex: /\bnpm_[A-Za-z0-9]{30,}\b/g, redact: '[REDACTED_NPM_TOKEN]' },
+  { name: 'PyPI Token', regex: /\bpypi-[A-Za-z0-9_-]{30,}\b/g, redact: '[REDACTED_PYPI_TOKEN]' },
+  { name: 'Google API Key', regex: /\bAIza[A-Za-z0-9_-]{35}\b/g, redact: '[REDACTED_GOOGLE_API_KEY]' },
+  { name: 'Hugging Face Token', regex: /\bhf_[A-Za-z0-9]{30,}\b/g, redact: '[REDACTED_HF_TOKEN]' },
+  { name: 'Groq API Key', regex: /\bgsk_[A-Za-z0-9]{30,}\b/g, redact: '[REDACTED_GROQ_KEY]' },
+  { name: 'xAI API Key', regex: /\bxai-[A-Za-z0-9]{30,}\b/g, redact: '[REDACTED_XAI_KEY]' },
+  // Tokens leaked in URLs inside error messages, logs, and transcripts.
+  { name: 'URL Query Token', regex: /([?&](?:token|api[_-]?key|access[_-]?token|auth|secret|password)=)[^&\s'"]+/gi, redact: '$1[REDACTED]' },
+  { name: 'Authorization Basic', regex: /\bAuthorization\s*:\s*Basic\s+[A-Za-z0-9+/=]{8,}/gi, redact: 'Authorization: Basic [REDACTED]' },
+  { name: 'Cookie Session', regex: /\b(session|sessionid|connect\.sid|auth_token)\s*=\s*[A-Za-z0-9._~+/=-]{16,}/gi, redact: '$1=[REDACTED]' },
   { name: 'Email Address', regex: /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, redact: '[REDACTED_EMAIL]' }
 ];
 

@@ -60,7 +60,7 @@ function queryScopeRows(conn, workspaceId, scopeLabel, { namespace, includeArchi
       m.valid_from,
       m.valid_until,
       m.code_anchors,
-      (SELECT c.new_memory_id FROM contradictions c WHERE c.old_memory_id = m.id ORDER BY c.id DESC LIMIT 1) AS superseded_by,
+      (SELECT c.new_memory_id FROM contradictions c WHERE c.old_memory_id = m.id AND COALESCE(c.status, 'superseded') = 'superseded' ORDER BY c.id DESC LIMIT 1) AS superseded_by,
       p.source_type,
       p.source_id,
       p.confidence

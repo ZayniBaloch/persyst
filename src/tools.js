@@ -36,6 +36,7 @@ import db, {
   getMemoryByContent,
   boostMemory,
   logContradiction,
+  logPendingContradiction,
   getProvenance,
   incrementAgentStat,
   getAllAgentStats,
@@ -385,6 +386,13 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
                 status: 'superseded'
               });
             } else {
+              if (ruleEval.contradicts) {
+                if (targetScope === 'global') {
+                  globalStore.logPendingContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession', 'pending_review');
+                } else {
+                  logPendingContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession', 'pending_review');
+                }
+              }
               contradictions.push({
                 existing_scope: targetScope,
                 existing_memory_id: hitId,
@@ -816,6 +824,11 @@ export function registerTools(server, options = {}) {
             if (r.stale_reason) item.stale_reason = r.stale_reason;
             if (r.stale_paths) item.stale_paths = r.stale_paths;
             if (r.skipped_paths) item.skipped_paths = r.skipped_paths;
+            if (r.supersession_status) item.supersession_status = r.supersession_status;
+            if (r.pending_review) item.pending_review = true;
+            if (r.superseded) item.superseded = true;
+            if (r.superseded_by != null) item.superseded_by = r.superseded_by;
+            if (r.superseded_by_ref) item.superseded_by_ref = r.superseded_by_ref;
             return item;
           }),
           count: results.length,

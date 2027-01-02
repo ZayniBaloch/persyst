@@ -16,6 +16,7 @@ import db, {
   getRecentMemories,
   boostMemory,
   getProvenance,
+  getSupersessionStatusMap,
   getMemoriesByEntity,
   getAllEntities,
   WORKSPACE_ID,
@@ -37,6 +38,90 @@ import {
 
 let lastDataVersion = 0;
 let lastGlobalDataVersion = 0;
+
+/**
+ * Demote superseded / pending-review memories below their newer active
+ * replacement and attach clear status metadata (#126). If a superseded memory
+ * matched a query whose wording favored the older phrasing (e.g. "payments" or
+ * "what do we use for billing"), promote/rescue the active replacement so
+ * current decisions consistently rank first while keeping older decisions
+ * retrievable and labeled.
+ */
+function applySupersessionRanking(results, {
+  scope,
+  getSupersessionMapFn,
+  fetchActiveMemory,
+  buildPromotedResult,
+  scoreKey = 'hybrid_score',
+  roundDecimals = 4
+}) {
+  if (!Array.isArray(results) || results.length === 0 || typeof getSupersessionMapFn !== 'function') {
+    return results;
+  }
+
+  const supersessionMap = getSupersessionMapFn(results.map(r => r.id));
+  if (!supersessionMap || supersessionMap.size === 0) {
+    return results;
+  }
+
+  const roundScore = (val) => {
+    const factor = 10 ** roundDecimals;
+    return Math.round(val * factor) / factor;
+  };
+
+  const list = [...results];
+  const byId = new Map(list.map(r => [r.id, r]));
+
+  for (const item of [...list]) {
+    const link = supersessionMap.get(item.id);
+    if (!link) continue;
+
+    let replacement = byId.get(link.superseded_by) || null;
+    const origScore = Number(item[scoreKey] ?? item.hybrid_score ?? 0);
+
+    if (!replacement && typeof fetchActiveMemory === 'function') {
+      const activeMem = fetchActiveMemory(link.superseded_by);
+      if (!activeMem) continue; // Replacement is outside caller's accessible namespace or inactive
+      replacement = buildPromotedResult(activeMem, origScore, item);
+      byId.set(replacement.id, replacement);
+      list.push(replacement);
+    }
+    if (!replacement) continue;
+
+    const currentRepScore = Number(replacement[scoreKey] ?? replacement.hybrid_score ?? 0);
+    const promotedScore = roundScore(Math.max(currentRepScore, origScore));
+    replacement[scoreKey] = promotedScore;
+    if (scoreKey !== 'hybrid_score') {
+      replacement.hybrid_score = promotedScore;
+    }
+
+    item.supersession_status = link.status;
+    if (link.status === 'pending_review') {
+      item.pending_review = true;
+    } else {
+      item.superseded = true;
+    }
+    item.superseded_by = link.superseded_by;
+    item.superseded_by_ref = formatMemoryRef(scope, link.superseded_by);
+
+    const demotedScore = roundScore(Math.max(0.0001, Math.min(origScore * 0.5, promotedScore * 0.5)));
+    item[scoreKey] = demotedScore;
+    if (scoreKey !== 'hybrid_score') {
+      item.hybrid_score = demotedScore;
+    }
+  }
+
+  list.sort((a, b) => {
+    const diff = Number(b[scoreKey] ?? 0) - Number(a[scoreKey] ?? 0);
+    if (Math.abs(diff) > 1e-6) return diff;
+    const aDemoted = a.supersession_status ? 1 : 0;
+    const bDemoted = b.supersession_status ? 1 : 0;
+    if (aDemoted !== bDemoted) return aDemoted - bDemoted;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+
+  return list;
+}
 
 function resolveEffectiveScope(requestedScope = 'auto', action = 'search global memories') {
   const modeInfo = resolveWorkspaceMode();
@@ -131,10 +216,42 @@ function searchLayerRRF(store, queryText, queryEmbedding, parsedLimit, {
       provenance: prov || null
     });
 
-    if (results.length >= parsedLimit) break;
+    if (results.length >= Math.max(parsedLimit * 2, 10)) break;
   }
 
-  return results;
+  if (asOf === null || asOf === undefined) {
+    const ranked = applySupersessionRanking(results, {
+      scope: 'global',
+      getSupersessionMapFn: (ids) => store.getSupersessionStatusMap(ids),
+      fetchActiveMemory: (memId) => store.getMemoryById(memId, namespace),
+      buildPromotedResult: (mem, inheritedScore, oldItem) => ({
+        id: mem.id,
+        scope: 'global',
+        ref: formatMemoryRef('global', mem.id),
+        content: mem.content,
+        summary: mem.summary || null,
+        importance_score: mem.importance_score,
+        created_at: mem.created_at,
+        last_accessed: mem.last_accessed,
+        valid_from: mem.valid_from,
+        valid_until: mem.valid_until,
+        code_anchors: mem.code_anchors ?? null,
+        similarity: oldItem.similarity ?? 0,
+        rrf_score: inheritedScore,
+        hybrid_score: inheritedScore,
+        bm25_rank: null,
+        vector_rank: null,
+        keyword_match: Boolean(oldItem.keyword_match),
+        mode,
+        provenance: mem.provenance || store.getProvenance(mem.id) || null
+      }),
+      scoreKey: 'rrf_score',
+      roundDecimals: 6
+    });
+    return ranked.slice(0, parsedLimit);
+  }
+
+  return results.slice(0, parsedLimit);
 }
 
 function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
@@ -201,8 +318,39 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
     })
     .filter(Boolean);
 
-  finalResults.sort((a, b) => parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score));
-  const pruned = pruneRedundantHits(finalResults, 0.70);
+  const rankedGlobal = applySupersessionRanking(finalResults, {
+    scope: 'global',
+    getSupersessionMapFn: (ids) => store.getSupersessionStatusMap(ids),
+    fetchActiveMemory: (memId) => store.getMemoryById(memId, ns),
+    buildPromotedResult: (mem, inheritedScore, oldItem) => ({
+      id: mem.id,
+      scope: 'global',
+      ref: formatMemoryRef('global', mem.id),
+      content: mem.content,
+      summary: mem.summary || mem.content,
+      importance_score: mem.importance_score,
+      created_at: mem.created_at,
+      last_accessed: mem.last_accessed,
+      code_anchors: mem.code_anchors ?? null,
+      similarity: oldItem.similarity ?? 0,
+      hybrid_score: inheritedScore,
+      keyword_match: Boolean(oldItem.keyword_match),
+      reputation_warning: false,
+      provenance: mem.provenance || store.getProvenance(mem.id) || null
+    }),
+    scoreKey: 'hybrid_score',
+    roundDecimals: 4
+  });
+
+  rankedGlobal.sort((a, b) => {
+    const diff = parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score);
+    if (Math.abs(diff) > 1e-6) return diff;
+    const aDemoted = a.supersession_status ? 1 : 0;
+    const bDemoted = b.supersession_status ? 1 : 0;
+    if (aDemoted !== bDemoted) return aDemoted - bDemoted;
+    return Number(b.id || 0) - Number(a.id || 0);
+  });
+  const pruned = pruneRedundantHits(rankedGlobal, 0.70);
   return applyMMR(pruned, parsedLimit);
 }
 
@@ -313,7 +461,39 @@ export async function searchRRF(queryText, limit = 5, options = {}) {
         provenance: prov || null
       });
 
-      if (projectResults.length >= parsedLimit) break;
+      if (projectResults.length >= Math.max(parsedLimit * 2, 10)) break;
+    }
+
+    if (asOf === null || asOf === undefined) {
+      projectResults = applySupersessionRanking(projectResults, {
+        scope: 'project',
+        getSupersessionMapFn: (ids) => getSupersessionStatusMap(ids),
+        fetchActiveMemory: (memId) => getMemoryById(memId, namespace),
+        buildPromotedResult: (mem, inheritedScore, oldItem) => ({
+          id: mem.id,
+          scope: 'project',
+          ref: formatMemoryRef('project', mem.id),
+          content: mem.content,
+          summary: mem.summary || null,
+          importance_score: mem.importance_score,
+          created_at: mem.created_at,
+          last_accessed: mem.last_accessed,
+          valid_from: mem.valid_from,
+          valid_until: mem.valid_until,
+          similarity: oldItem.similarity ?? 0,
+          rrf_score: inheritedScore,
+          hybrid_score: inheritedScore,
+          bm25_rank: null,
+          vector_rank: null,
+          keyword_match: Boolean(oldItem.keyword_match),
+          mode,
+          provenance: mem.provenance || getProvenance(mem.id) || null
+        }),
+        scoreKey: 'rrf_score',
+        roundDecimals: 6
+      }).slice(0, parsedLimit);
+    } else {
+      projectResults = projectResults.slice(0, parsedLimit);
     }
   }
 
@@ -486,8 +666,39 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
       })
       .filter(Boolean);
 
-    finalResults.sort((a, b) => parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score));
-    const prunedResults = pruneRedundantHits(finalResults, 0.70);
+    const rankedProject = applySupersessionRanking(finalResults, {
+      scope: 'project',
+      getSupersessionMapFn: (ids) => getSupersessionStatusMap(ids),
+      fetchActiveMemory: (memId) => getMemoryById(memId, ns),
+      buildPromotedResult: (mem, inheritedScore, oldItem) => ({
+        id: mem.id,
+        scope: 'project',
+        ref: formatMemoryRef('project', mem.id),
+        content: mem.content,
+        summary: mem.summary || mem.content,
+        importance_score: mem.importance_score,
+        created_at: mem.created_at,
+        last_accessed: mem.last_accessed,
+        code_anchors: mem.code_anchors ?? null,
+        similarity: oldItem.similarity ?? 0,
+        hybrid_score: inheritedScore,
+        keyword_match: Boolean(oldItem.keyword_match),
+        reputation_warning: false,
+        provenance: mem.provenance || getProvenance(mem.id) || null
+      }),
+      scoreKey: 'hybrid_score',
+      roundDecimals: 4
+    });
+
+    rankedProject.sort((a, b) => {
+      const diff = parseFloat(b.hybrid_score) - parseFloat(a.hybrid_score);
+      if (Math.abs(diff) > 1e-6) return diff;
+      const aDemoted = a.supersession_status ? 1 : 0;
+      const bDemoted = b.supersession_status ? 1 : 0;
+      if (aDemoted !== bDemoted) return aDemoted - bDemoted;
+      return Number(b.id || 0) - Number(a.id || 0);
+    });
+    const prunedResults = pruneRedundantHits(rankedProject, 0.70);
     projectResults = applyMMR(prunedResults, parsedLimit);
   }
 
@@ -545,6 +756,12 @@ function pruneRedundantHits(items, threshold = 0.70) {
     const textA = (item.summary || item.content).toLowerCase();
     let isDuplicate = false;
     for (const kept of pruned) {
+      if (
+        (item.superseded_by != null && item.superseded_by === kept.id && item.scope === kept.scope) ||
+        (kept.superseded_by != null && kept.superseded_by === item.id && item.scope === kept.scope)
+      ) {
+        continue;
+      }
       const textB = (kept.summary || kept.content).toLowerCase();
       const wordsA = new Set(textA.split(/\s+/));
       const wordsB = new Set(textB.split(/\s+/));
@@ -668,6 +885,11 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
         code_anchors: hit.code_anchors ?? null,
         score: parseFloat(hit.hybrid_score),
         provenance: hit.provenance,
+        ...(hit.supersession_status ? { supersession_status: hit.supersession_status } : {}),
+        ...(hit.pending_review ? { pending_review: true } : {}),
+        ...(hit.superseded ? { superseded: true } : {}),
+        ...(hit.superseded_by != null ? { superseded_by: hit.superseded_by } : {}),
+        ...(hit.superseded_by_ref ? { superseded_by_ref: hit.superseded_by_ref } : {}),
         source: 'search'
       });
     }
@@ -936,7 +1158,12 @@ export async function getOptimizedContext(queryText, maxTokens, agentId = null, 
     for (const a of annotatedAccepted) {
       const scopeTag = a.scope ? `[${a.scope}] ` : '';
       const stalePrefix = formatStalePrefix(a);
-      const line = `${stalePrefix}${scopeTag}#${a.id}: ${a.rendered_text || a.content}\n`;
+      const supersessionPrefix = a.supersession_status
+        ? (a.supersession_status === 'pending_review'
+            ? `[pending review — superseded by #${a.superseded_by}] `
+            : `[superseded by #${a.superseded_by}] `)
+        : '';
+      const line = `${stalePrefix}${supersessionPrefix}${scopeTag}#${a.id}: ${a.rendered_text || a.content}\n`;
       if (context.length + line.length + 12 > maxContextChars && context.includes('#')) {
         break;
       }

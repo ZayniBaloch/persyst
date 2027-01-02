@@ -18,13 +18,13 @@ On a local `tools/list` check, the default server returned 8 tools.
 All 23 tools are available only when you opt in:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 --profile full
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 --profile full
 ```
 
 Or:
 
 ```bash
-SCOPEKEEP_TOOL_PROFILE=full npx -y @zainbaluch/scopekeep@3.0.0-alpha.4
+SCOPEKEEP_TOOL_PROFILE=full npx -y @zainbaluch/scopekeep@3.0.0-alpha.5
 ```
 
 `--profile` accepts `core`, `full`, or `compact`.

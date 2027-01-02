@@ -47,7 +47,7 @@ graph TD
 
 ### Docker example
 ```bash
-PERSYST_HOST=0.0.0.0 PERSYST_API_KEY=mysecretkey npx -y @zainbaluch/scopekeep@3.0.0-alpha.4
+PERSYST_HOST=0.0.0.0 PERSYST_API_KEY=mysecretkey npx -y @zainbaluch/scopekeep@3.0.0-alpha.5
 ```
 
 ### Accessing from another host
@@ -469,7 +469,7 @@ if __name__ == "__main__":
     client = ScopeKeepSwarmClient(api_key="mysecretkey")  # Remove api_key if not using auth
     
     if not client.is_alive():
-        print("❌ ScopeKeep server not running. Start with: npx -y @zainbaluch/scopekeep@3.0.0-alpha.4")
+        print("❌ ScopeKeep server not running. Start with: npx -y @zainbaluch/scopekeep@3.0.0-alpha.5")
         exit(1)
     
     # Load all agent contexts at startup in one request

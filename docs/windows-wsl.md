@@ -7,8 +7,8 @@
 3. Run:
 
 ```powershell
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
 ```
 
 Path notes from the current code:

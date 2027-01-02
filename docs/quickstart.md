@@ -11,7 +11,7 @@ cd /path/to/your/repo
 ## 2. Initialize ScopeKeep
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init
 ```
 
 `init` auto-detects editors, writes MCP config, installs the git post-commit hook, and then runs `scopekeep doctor`.
@@ -19,7 +19,7 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init
 To configure one editor explicitly:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode
 ```
 
 Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini-cli`, `antigravity`, `codex`, `windsurf`, `zed`, `cline`, `roo`, `opencode` (aliases: `vs-code`, `claude`, `gemini`). See the [per-client config paths and approval steps in docs/editors.md](editors.md#config-paths-and-approvals).
@@ -27,14 +27,14 @@ Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-deskto
 Preview without writing files:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --dry-run
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --dry-run
 ```
 
 ## 3. Confirm the install
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status
 ```
 
 On a Linux checkout with Node.js 22.24.0, `init --mcp=vscode --minimal` plus `doctor` finished in 3 seconds.

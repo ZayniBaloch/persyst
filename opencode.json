@@ -6,7 +6,7 @@
       "command": [
         "npx",
         "-y",
-        "@zainbaluch/scopekeep@3.0.0-alpha.4"
+        "@zainbaluch/scopekeep@3.0.0-alpha.5"
       ]
     }
   }

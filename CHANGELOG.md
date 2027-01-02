@@ -5,6 +5,14 @@ public alpha; versions before 3.0.0 may break without notice.
 
 ## Unreleased
 
+## 3.0.0-alpha.5
+
+- **Superseded decisions demoted on recall (#126, #127)**: reversed/pending decisions rank below the current decision and are labelled, instead of the stale one surfacing first.
+- **OpenCode support (#122, #128)**: `scopekeep init --mcp=opencode` as the 14th supported client.
+- **Missing npm is a warning, not a failure (#123, #129)**: minimal-PATH `init`/`doctor` no longer exit 1 when npm is absent.
+- **Secret scanner coverage (#131, #132)**: redacts Stripe live/restricted underscore keys, npm/PyPI/Google/Hugging Face/Groq/xAI keys, URL query-string tokens, Authorization Basic, and cookie session values before storage.
+- **Scale performance (#125, #136)**: batch add in one transaction, vector/embedding caching, startup fast-path, and a repeatable scale benchmark with first-run vs warm numbers reported separately.
+
 ## 3.0.0-alpha.4
 
 - **Zero-native WASM SQLCipher driver & concurrent init lock (#84, #98)**:

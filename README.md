@@ -32,8 +32,8 @@ Details: [docs/prerequisites.md](docs/prerequisites.md). Windows/WSL: [docs/wind
 ## Quick start
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
 ```
 
 No global install is required. `init` auto-detects editors and then runs doctor. Guides:
@@ -46,11 +46,11 @@ No global install is required. `init` auto-detects editors and then runs doctor.
 For confidential or client repos that must never read or write your global preference layer, opt into **sealed mode**:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode --sealed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode --sealed
 # Optional: also write .scopekeep.json ({"sealed": true}) to commit for the whole team:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode --sealed --commit-config
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode --sealed --commit-config
 # Switch back to shared mode locally:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --shared
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --shared
 ```
 
 Mode precedence (highest first): `SCOPEKEEP_SEALED=1|0` env var > `<repo>/.scopekeep.json` > `~/.scopekeep/workspaces/<id>/settings.json` > default (`shared`). When an explicit `SCOPEKEEP_DB` / `PERSYST_DB` override or `SCOPEKEEP_USE_LEGACY_DB=1` is set, the global layer is disabled unless `SCOPEKEEP_GLOBAL_DB` is also set.
@@ -85,7 +85,7 @@ node index.js purge-global --confirm=global                     # purge global p
 node index.js export memories.jsonl                             # portable JSONL backup (schema v1.0)
 node index.js import memories.jsonl --dry-run                   # preview JSONL import
 node index.js import memories.jsonl                             # write JSONL import
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 uninstall            # remove workspace wiring without deleting memories
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 uninstall            # remove workspace wiring without deleting memories
 ```
 
 `purge-workspace` leaves the global user preference layer intact, requires the exact active workspace ID, is unavailable to MCP agents, deletes all workspace-owned records, verifies zero rows remain, checkpoints the SQLite WAL, and runs `VACUUM`.
@@ -108,10 +108,10 @@ To expose all 23 MCP tools (entities, git ingestion, audit export, attestation v
 
 ```bash
 # Via CLI flag:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 --profile full
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 --profile full
 
 # Or via environment variable:
-SCOPEKEEP_TOOL_PROFILE=full npx -y @zainbaluch/scopekeep@3.0.0-alpha.4
+SCOPEKEEP_TOOL_PROFILE=full npx -y @zainbaluch/scopekeep@3.0.0-alpha.5
 ```
 
 The legacy `compact` profile (`--profile compact` / `--compact` / `SCOPEKEEP_TOOLSET=compact`, 5 tools + `scopekeep_advanced` router) remains supported. Precedence: `--profile` > `SCOPEKEEP_TOOL_PROFILE` > legacy `SCOPEKEEP_TOOLSET` / `PERSYST_TOOLSET` / `--compact` > default `core`.

@@ -65,11 +65,11 @@
   if (out) {
     const OUTPUTS = {
       init: [
-        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-desktop', 'c-blue'],
+        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-desktop', 'c-blue'],
         ['420', '\u2713 Mode: shared (global preferences + isolated project memory; add --sealed per repo)', 'c-green'],
         ['240', '\u2713 Encrypted SQLite DB ready at ~/.scopekeep/workspaces/ws_e2c760\u2026', 'c-green'],
         ['240', '\u2713 Ed25519 evidence keypair generated (mode 0600)', 'c-green'],
-        ['240', '\u2713 Claude Desktop config written (pinned @zainbaluch/scopekeep@3.0.0-alpha.4, zero open ports)', 'c-green'],
+        ['240', '\u2713 Claude Desktop config written (pinned @zainbaluch/scopekeep@3.0.0-alpha.5, zero open ports)', 'c-green'],
         ['360', '', ''],
         ['0', 'Ready. Quit & reopen your client — it auto-spawns ScopeKeep on demand.', 'c-orange']
       ],
@@ -92,8 +92,8 @@
         ['0', '\u2713 Attestation a-9f3e\u2026 signed (Ed25519) \u00b7 mode: shared \u00b7 SHA-256 chain verified', 'c-green']
       ],
       status: [
-        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status', 'c-blue'],
-        ['320', 'ScopeKeep 3.0.0-alpha.4', ''],
+        ['', '$ npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status', 'c-blue'],
+        ['320', 'ScopeKeep 3.0.0-alpha.5', ''],
         ['120', 'Mode:         shared (default (shared))', 'c-green'],
         ['120', 'Workspace ID: ws_e2c760b2deaedbf0eb51', ''],
         ['120', 'Database:     ~/.scopekeep/workspaces/ws_e2c760b2deaedbf0eb51/scopekeep.db', ''],
@@ -157,174 +157,174 @@
       'claude-desktop': {
         label: 'CLAUDE DESKTOP (STDIO)',
         unix: `# Inside your project folder (Node.js >= 20.19 LTS):
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-desktop
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-desktop
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status
 
 # Optional: opt a client/confidential repo into sealed mode:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-desktop --sealed`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-desktop --sealed`,
         win: `# Inside your project folder (PowerShell, Node.js 20/22 LTS):
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-desktop
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-desktop
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status
 
 # Optional: opt a client/confidential repo into sealed mode:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-desktop --sealed`,
-        noteUnix: 'Writes <code>~/.config/Claude/claude_desktop_config.json</code> (Linux) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS). Claude auto-spawns pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.4</code> over stdio when opened.',
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-desktop --sealed`,
+        noteUnix: 'Writes <code>~/.config/Claude/claude_desktop_config.json</code> (Linux) or <code>~/Library/Application Support/Claude/claude_desktop_config.json</code> (macOS). Claude auto-spawns pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.5</code> over stdio when opened.',
         noteWin: 'Writes <code>%APPDATA%\\Claude\\claude_desktop_config.json</code>. Quit Claude completely from the system tray and reopen.'
       },
       vscode: {
         label: 'VS CODE (.mcp.json + .vscode/mcp.json)',
         unix: `# Inside your project folder:
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status
 
 # Optional: opt into sealed mode (project-only, no global layer):
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode --sealed`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode --sealed`,
         win: `# Inside your project folder (PowerShell):
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status
 
 # Optional: opt into sealed mode (project-only, no global layer):
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=vscode --sealed`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=vscode --sealed`,
         noteUnix: 'Creates both workspace <code>.mcp.json</code> (Copilot native <code>mcpServers</code>) and legacy <code>.vscode/mcp.json</code> (<code>servers</code>) bound to <code>${workspaceFolder}</code>. VS Code prompts you to trust the local server once before starting.',
         noteWin: 'Creates both workspace <code>.mcp.json</code> and legacy <code>.vscode\\mcp.json</code> bound to <code>${workspaceFolder}</code>. Works identically on Windows without any daemon.'
       },
       cursor: {
         label: 'CURSOR (~/.cursor/mcp.json)',
         unix: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=cursor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=cursor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status`,
         win: `# Auto-configure Cursor MCP + project rules (.cursor/rules/scopekeep.mdc)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=cursor
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status`,
-        noteUnix: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.4</code> in <code>~/.cursor/mcp.json</code> and creates <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>.',
-        noteWin: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.4</code> in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=cursor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status`,
+        noteUnix: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.5</code> in <code>~/.cursor/mcp.json</code> and creates <code>.cursor/rules/scopekeep.mdc</code> with <code>alwaysApply: true</code>.',
+        noteWin: 'Registers pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.5</code> in <code>%USERPROFILE%\\.cursor\\mcp.json</code> and creates <code>.cursor\\rules\\scopekeep.mdc</code>.'
       },
       antigravity: {
         label: 'ANTIGRAVITY',
         unix: `# Configure Antigravity MCP & workspace AGENTS.md
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=antigravity
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor && npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=antigravity
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor && npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status`,
         win: `# Configure Antigravity MCP & workspace AGENTS.md
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=antigravity
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor; npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 status`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=antigravity
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor; npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 status`,
         noteUnix: 'Writes <code>~/.gemini/config/mcp_config.json</code> and injects live context into <code>.agents/AGENTS.md</code>. Spawns on-demand over stdio.',
         noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\config\\mcp_config.json</code> and injects live context into <code>.agents\\AGENTS.md</code>.'
       },
       opencode: {
         label: 'OPENCODE (opencode.json)',
         unix: `# Auto-configure opencode.json in your project root
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=opencode
 opencode mcp list
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Auto-configure opencode.json in your project root
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=opencode
 opencode mcp list
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes or merges <code>mcp.scopekeep</code> into <code>opencode.json</code> with absolute Node paths. Existing keys and sibling MCP servers are preserved.',
         noteWin: 'Writes or merges <code>mcp.scopekeep</code> into <code>opencode.json</code> with absolute Node paths. Existing keys and sibling MCP servers are preserved.'
       },
       'claude-code': {
         label: 'CLAUDE CODE (~/.claude.json)',
         unix: `# Register MCP server in ~/.claude.json + install SessionStart compaction hooks
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-code
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 setup
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-code
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 setup
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Register MCP server in %USERPROFILE%\\.claude.json + install hooks
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=claude-code
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 setup
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=claude-code
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 setup
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Registers ScopeKeep in <code>~/.claude.json</code> and installs Claude Code hooks (including post-compaction <code>SessionStart</code> re-injection) via <code>setup</code>.',
         noteWin: 'Registers ScopeKeep in <code>%USERPROFILE%\\.claude.json</code> and installs hooks via <code>setup</code>.'
       },
       codex: {
         label: 'CODEX CLI (~/.codex/config.toml)',
         unix: `# Add [mcp_servers.scopekeep] to ~/.codex/config.toml (preserves existing TOML)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=codex
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=codex
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Add [mcp_servers.scopekeep] to %USERPROFILE%\\.codex\\config.toml
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=codex
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=codex
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Appends or updates <code>[mcp_servers.scopekeep]</code> in <code>~/.codex/config.toml</code> without clobbering existing tables or comments. Restart Codex and trust the project when prompted.',
         noteWin: 'Updates <code>%USERPROFILE%\\.codex\\config.toml</code> cleanly without modifying other TOML tables.'
       },
       windsurf: {
         label: 'WINDSURF (~/.codeium/windsurf/mcp_config.json)',
         unix: `# Configure Windsurf / Devin Local MCP
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=windsurf
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=windsurf
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Configure Windsurf / Devin Local MCP
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=windsurf
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=windsurf
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes <code>~/.codeium/windsurf/mcp_config.json</code>. Open Cascade MCP settings and refresh/enable <strong>scopekeep</strong>.',
         noteWin: 'Writes <code>%USERPROFILE%\\.codeium\\windsurf\\mcp_config.json</code>. Refresh Cascade MCP settings to enable <strong>scopekeep</strong>.'
       },
       'gemini-cli': {
         label: 'GEMINI CLI (~/.gemini/settings.json)',
         unix: `# Configure Gemini CLI MCP (alias: --mcp=gemini)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=gemini-cli
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=gemini-cli
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Configure Gemini CLI MCP (alias: --mcp=gemini)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=gemini-cli
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=gemini-cli
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes <code>~/.gemini/settings.json</code> (<code>mcpServers.scopekeep</code>). Run <code>/mcp</code> inside Gemini CLI to confirm.',
         noteWin: 'Writes <code>%USERPROFILE%\\.gemini\\settings.json</code>. Run <code>/mcp</code> inside Gemini CLI to confirm.'
       },
       continue: {
         label: 'CONTINUE (.continue/mcpServers/scopekeep.yaml)',
         unix: `# Write workspace YAML MCP config (and update legacy ~/.continue/config.json if present)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=continue
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=continue
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Write workspace YAML MCP config for Continue
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=continue
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=continue
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes <code>.continue/mcpServers/scopekeep.yaml</code> and updates legacy <code>~/.continue/config.json</code> if present.',
         noteWin: 'Writes <code>.continue\\mcpServers\\scopekeep.yaml</code> in your workspace root.'
       },
       zed: {
         label: 'ZED (~/.config/zed/settings.json)',
         unix: `# Merge context_servers.scopekeep into Zed JSONC settings (comments preserved)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=zed
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=zed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Merge context_servers.scopekeep into Zed settings.json
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=zed
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=zed
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Merges <code>context_servers.scopekeep</code> into <code>~/.config/zed/settings.json</code> while preserving JSONC comments. Confirm under <strong>Settings &rarr; AI &rarr; MCP Servers</strong>.',
         noteWin: 'Merges <code>context_servers.scopekeep</code> into Zed settings while preserving JSONC comments.'
       },
       cline: {
         label: 'CLINE (cline_mcp_settings.json)',
         unix: `# Configure Cline MCP settings
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=cline
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=cline
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Configure Cline MCP settings
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=cline
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=cline
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes <code>~/.cline/data/settings/cline_mcp_settings.json</code> (or <code>CLINE_MCP_SETTINGS_PATH</code> / VS Code globalStorage). Reload VS Code and approve in a new Cline task.',
         noteWin: 'Writes Cline MCP settings (or <code>CLINE_MCP_SETTINGS_PATH</code>). Reload VS Code and approve in Cline.'
       },
       roo: {
         label: 'ROO CODE (mcp_settings.json)',
         unix: `# Configure Roo Code MCP settings
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=roo
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=roo
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Configure Roo Code MCP settings
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=roo
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=roo
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes VS Code <code>globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json</code> (or <code>ROO_MCP_SETTINGS_PATH</code>). Reload VS Code and approve in Roo Code.',
         noteWin: 'Writes <code>%APPDATA%\\Code\\User\\globalStorage\\rooveterinaryinc.roo-cline\\settings\\mcp_settings.json</code>. Reload VS Code and approve in Roo Code.'
       },
       aider: {
         label: 'AIDER (~/.aider.conf.yml)',
         unix: `# Configure Aider MCP entry (or launch with \`scopekeep aider\`)
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=aider
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=aider
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         win: `# Configure Aider MCP entry
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=aider
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 init --mcp=aider
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor`,
         noteUnix: 'Writes the <code>mcp:</code> entry in <code>~/.aider.conf.yml</code>. Restart Aider to connect.',
         noteWin: 'Writes the <code>mcp:</code> entry in <code>%USERPROFILE%\\.aider.conf.yml</code>. Restart Aider to connect.'
       }

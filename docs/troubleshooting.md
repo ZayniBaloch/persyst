@@ -3,7 +3,7 @@
 Run:
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
 ```
 
 Doctor prints `PASS`, `WARN`, or `FAIL`. Blocking `FAIL` rows exit with status `1` and include a `fix:` line. `--json` prints the same checks as JSON.
@@ -81,7 +81,7 @@ ScopeKeep prevents silent broken connections by failing at MCP server startup wi
 ## JSON mode
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor --json
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor --json
 ```
 
 `ok` is `true` only when `failures` is `0`.

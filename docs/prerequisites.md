@@ -37,7 +37,7 @@ See [windows-wsl.md](windows-wsl.md) for path and hook notes.
 ## After install
 
 ```bash
-npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.5 doctor
 ```
 
 Doctor exits `0` when every blocking check passes. Warnings do not fail the command.

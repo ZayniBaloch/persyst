@@ -348,6 +348,8 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
       auto_supersede ||
       isEnvEnabled('SCOPEKEEP_AUTO_SUPERSEDE')
     );
+    const pendingContradictionWrites = [];
+    const autoContradictionWrites = [];
     try {
       const similarHits = targetScope === 'global'
         ? globalStore.searchVector(embedding, 20, accessNs)
@@ -399,11 +401,7 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
             }
 
             if (shouldAutoSupersede) {
-              if (targetScope === 'global') {
-                globalStore.logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
-              } else {
-                logContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession');
-              }
+              autoContradictionWrites.push([hitId, ruleEval.reason || 'Rule-based supersession']);
               contradictions.push({
                 existing_scope: targetScope,
                 existing_memory_id: hitId,
@@ -419,11 +417,7 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
               });
             } else {
               if (ruleEval.contradicts) {
-                if (targetScope === 'global') {
-                  globalStore.logPendingContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession', 'pending_review');
-                } else {
-                  logPendingContradiction(hitId, id, ruleEval.reason || 'Rule-based supersession', 'pending_review');
-                }
+                pendingContradictionWrites.push([hitId, ruleEval.reason || 'Rule-based supersession']);
               }
               contradictions.push({
                 existing_scope: targetScope,
@@ -440,6 +434,27 @@ export async function addMemoryInternal({ content, importance = 1.0, agent_id, s
               });
             }
           }
+        }
+      }
+      // One transaction for all contradiction links from this write, instead of
+      // a separate encrypted-DB commit/fsync per similar hit (#125/#126).
+      if (pendingContradictionWrites.length || autoContradictionWrites.length) {
+        const flush = () => {
+          for (const [hitId, reason] of autoContradictionWrites) {
+            if (targetScope === 'global') globalStore.logContradiction(hitId, id, reason);
+            else logContradiction(hitId, id, reason);
+          }
+          for (const [hitId, reason] of pendingContradictionWrites) {
+            if (targetScope === 'global') globalStore.logPendingContradiction(hitId, id, reason, 'pending_review');
+            else logPendingContradiction(hitId, id, reason, 'pending_review');
+          }
+        };
+        if (targetScope === 'global' && typeof globalStore.runInTransaction === 'function') {
+          globalStore.runInTransaction(flush);
+        } else if (targetScope !== 'global') {
+          runInTransaction(flush);
+        } else {
+          flush();
         }
       }
     } catch (e) {

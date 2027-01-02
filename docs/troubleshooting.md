@@ -15,7 +15,6 @@ Warnings do not fail doctor. Failures do.
 | Check | Typical failure | Fix |
 | --- | --- | --- |
 | Node.js | Version is below `>=20.19.0` | Install Node.js `>=20.19.0` from https://nodejs.org and re-run doctor. |
-| npm | `npm` is missing or not on `PATH` | Install npm with Node.js, ensure `npm` is on `PATH`, then re-run doctor. |
 | git | `git` is missing or not on `PATH` | Install Git from https://git-scm.com and ensure `git` is on `PATH`. |
 | Data dir write | `~/.scopekeep` (or `SCOPEKEEP_DIR`) is not writable | Fix permissions on the data directory or set `SCOPEKEEP_DIR` to a writable path. |
 | SQLite driver | Active SQLite driver (`sqlite-wasm-cipher` by default, or `better-sqlite3-multiple-ciphers` if `SCOPEKEEP_SQLITE_DRIVER=native`) failed to load | Unset `SCOPEKEEP_SQLITE_DRIVER` to use the default ABI-independent `sqlite-wasm-cipher` driver, or run `npm rebuild better-sqlite3-multiple-ciphers`. |
@@ -42,6 +41,7 @@ Warnings do not fail doctor. Failures do.
 
 | Check | Meaning | Fix |
 | --- | --- | --- |
+| npm | `npm` is missing or not on `PATH` (optional when running ScopeKeep directly; needed for `npx` or optional package installs) | Install npm with Node.js or add `npm` to `PATH` if you launch ScopeKeep via `npx`. |
 | SQLite driver | Native rollback driver (`SCOPEKEEP_SQLITE_DRIVER=native`) failed, but `node:sqlite` fallback is available for unencrypted databases | Unset `SCOPEKEEP_SQLITE_DRIVER` to use the default ABI-independent `sqlite-wasm-cipher` driver, or rebuild the native addon. |
 | Vector backend | Active vector search engine (`js-blob` by default on WASM; optional `sqlite-vec` on native rollback) | No action needed for `js-blob` (portable pure-JS vector search). |
 | Database encryption | Encryption is disabled by configuration or native-addon fallback | Enable the native SQLCipher addon, or leave encryption off only if you set `SCOPEKEEP_DISABLE_DB_ENCRYPTION=1` on purpose. |

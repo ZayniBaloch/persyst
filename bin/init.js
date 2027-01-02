@@ -1974,6 +1974,15 @@ async function runSetup(options) {
     if (doctor.failures > 0) {
       failures += doctor.failures;
       process.exitCode = 1;
+    } else if (failures === 0) {
+      const npmWarn = Array.isArray(doctor.report)
+        ? doctor.report.find(r => r.label === 'npm' && r.state === 'WARN')
+        : null;
+      if (npmWarn) {
+        console.log('  Setup succeeded: configs were written and the ScopeKeep MCP server is ready.');
+        console.log('  Optional: `npm` was not found on PATH — install npm with Node.js (or add it to PATH) only if you launch via `npx` or install optional packages.');
+        console.log('');
+      }
     }
   }
   return { failures };

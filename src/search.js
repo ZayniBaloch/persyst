@@ -15,6 +15,7 @@ import db, {
   getImportantMemories,
   getRecentMemories,
   boostMemory,
+  boostMemoriesBatch,
   getProvenance,
   getSupersessionStatusMap,
   getMemoriesByEntity,
@@ -288,7 +289,6 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
     .map(r => {
       const memory = store.getMemoryById(r.id, ns);
       if (!memory) return null;
-      store.boostMemory(r.id);
 
       let reputationScore = 1.0;
       let reputationWarning = false;
@@ -351,7 +351,13 @@ function searchGlobalHybrid(store, queryText, queryEmbedding, parsedLimit, ns) {
     return Number(b.id || 0) - Number(a.id || 0);
   });
   const pruned = pruneRedundantHits(rankedGlobal, 0.70);
-  return applyMMR(pruned, parsedLimit);
+  const selected = applyMMR(pruned, parsedLimit);
+  if (typeof store.boostMemoriesBatch === 'function') {
+    store.boostMemoriesBatch(selected.map(r => r.id));
+  } else {
+    for (const r of selected) store.boostMemory(r.id);
+  }
+  return selected;
 }
 
 /**
@@ -630,8 +636,6 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
         const memory = getMemoryById(r.id, ns);
         if (!memory) return null;
 
-        boostMemory(r.id);
-
         let reputationScore = 1.0;
         let reputationWarning = false;
         const prov = memory.provenance;
@@ -700,6 +704,7 @@ export async function searchHybrid(queryText, limit = 5, agentId = null, session
     });
     const prunedResults = pruneRedundantHits(rankedProject, 0.70);
     projectResults = applyMMR(prunedResults, parsedLimit);
+    boostMemoriesBatch(projectResults.map(r => r.id));
   }
 
   let globalResults = [];

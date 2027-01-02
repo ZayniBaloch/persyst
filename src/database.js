@@ -251,6 +251,30 @@ export const stmts = new Proxy({}, {
 });
 
 let databaseInitializing = false;
+const CURRENT_SCHEMA_VERSION = 'alpha5_v1';
+
+// In-memory vector index for the portable js-blob backend (#125).
+// Synchronized via (data_version, active_count, max_id, vec_count) so external
+// writes and raw SQL mutations in tests are always detected immediately.
+let vectorIndexState = null;
+
+function resetVectorIndex() {
+  vectorIndexState = null;
+}
+
+function canFastOpenExistingDatabase() {
+  if (DB_PATH === ':memory:') return false;
+  try {
+    if (!existsSync(DB_PATH) || statSync(DB_PATH).size === 0) return false;
+    if (DATABASE_ENCRYPTION_ENABLED && isPlaintextSqlite(DB_PATH)) return false;
+    if (!DATABASE_ENCRYPTION_ENABLED) return true;
+    if (process.env.SCOPEKEEP_DB_KEY) return true;
+    const keyPath = process.env.SCOPEKEEP_DB_KEY_FILE || join(dirname(DB_PATH), 'scopekeep.key');
+    return existsSync(keyPath);
+  } catch {
+    return false;
+  }
+}
 
 function initializeDatabase() {
   if (databaseInitialized) return;
@@ -259,21 +283,35 @@ function initializeDatabase() {
   }
   databaseInitializing = true;
   try {
+    // Fast path (#125): when an already-initialized DB and key exist on disk,
+    // open without acquiring the heavyweight .init.lock so concurrent readers/writers
+    // do not serialize on startup DDL. If schema migration is needed, fall back
+    // cleanly into withDatabaseInitLock (#98).
+    if (canFastOpenExistingDatabase()) {
+      const fastOk = initializeDatabaseUnsafe({ fastPathOnly: true });
+      if (fastOk) return;
+      try { dbInstance?.close(); } catch (_) {}
+      dbInstance = null;
+      stmtsInstance = null;
+      databaseInitialized = false;
+      resetVectorIndex();
+    }
     withDatabaseInitLock(DB_PATH, () => {
-      initializeDatabaseUnsafe();
+      initializeDatabaseUnsafe({ fastPathOnly: false });
     });
   } catch (err) {
     try { dbInstance?.close(); } catch (_) {}
     dbInstance = null;
     stmtsInstance = null;
     databaseInitialized = false;
+    resetVectorIndex();
     throw err;
   } finally {
     databaseInitializing = false;
   }
 }
 
-function initializeDatabaseUnsafe() {
+function initializeDatabaseUnsafe({ fastPathOnly = false } = {}) {
   if (DB_PATH !== ':memory:') {
     ensurePrivateDir(dirname(DB_PATH));
   } else if (!isTestEnv || forceEncryptedTestDatabase) {
@@ -297,7 +335,11 @@ DATABASE_ENCRYPTION_STATUS = Object.freeze({
 if (DB_PATH !== ':memory:' && existsSync(DB_PATH)) {
   restrictPrivateFile(DB_PATH);
 }
-configureJournalMode(db, ACTIVE_SQLITE_DRIVER, DB_PATH);
+if (!fastPathOnly) {
+  configureJournalMode(db, ACTIVE_SQLITE_DRIVER, DB_PATH);
+} else if (ACTIVE_SQLITE_DRIVER === 'sqlite-wasm-cipher') {
+  db.pragma('busy_timeout = 10000');
+}
 db.pragma('foreign_keys = ON');    // Enforce referential integrity
 db.pragma('secure_delete = ON');   // Overwrite deleted content before pages are reused
 if (ACTIVE_SQLITE_DRIVER !== 'sqlite-wasm-cipher') {
@@ -328,6 +370,26 @@ if (
   }
 }
 VECTOR_BACKEND = sqliteVecLoaded ? 'sqlite-vec' : 'js-blob';
+
+let schemaUpToDate = false;
+try {
+  const row = db.prepare("SELECT value FROM schema_meta WHERE key = 'schema_version'").get();
+  if (row && row.value === CURRENT_SCHEMA_VERSION) {
+    const vecInfo = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memories_vec'").get();
+    const isVec0 = Boolean(vecInfo && /using\s+vec0/i.test(vecInfo.sql || ''));
+    if ((VECTOR_BACKEND === 'sqlite-vec') === isVec0) {
+      schemaUpToDate = true;
+    }
+  }
+} catch (_) {
+  schemaUpToDate = false;
+}
+
+if (fastPathOnly && !schemaUpToDate) {
+  return false;
+}
+
+if (!schemaUpToDate) {
 
 logInfo(`[scopekeep] Database: ${DB_PATH} (driver: ${ACTIVE_SQLITE_DRIVER}, vectors: ${VECTOR_BACKEND})`);
 logInfo(`[scopekeep] Workspace boundary: ${WORKSPACE_ID}`);
@@ -417,9 +479,10 @@ if (!columnExists('memories', 'code_anchors')) {
   db.exec('ALTER TABLE memories ADD COLUMN code_anchors TEXT DEFAULT NULL');
 }
 
-// --- Index on namespace for fast filtered queries ---
+// --- Index on namespace & content for fast filtered/dedup queries ---
 try {
   db.exec('CREATE INDEX IF NOT EXISTS idx_memories_workspace_namespace ON memories (workspace_id, namespace, valid_until)');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_memories_ws_content ON memories (workspace_id, content, valid_until)');
 } catch (e) { /* Index already exists */ }
 
 // --- Contradictions table ---
@@ -683,6 +746,9 @@ if (!columnExists('watched_files', 'workspace_id')) {
   `);
 }
 
+db.prepare("INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_version', ?)").run(CURRENT_SCHEMA_VERSION);
+} // end if (!schemaUpToDate)
+
 logInfo('[scopekeep] Schema initialized ✓');
 
 // ============================================================
@@ -843,22 +909,85 @@ stmtsInstance = {
       `)
     : (() => {
         const scanStmt = db.prepare(`
-          SELECT v.rowid AS rowid, v.embedding AS embedding
+          SELECT v.rowid AS rowid, v.embedding AS embedding, m.namespace AS namespace
           FROM memories_vec v
           JOIN memories m ON m.id = v.rowid
           WHERE m.workspace_id = ?
-            AND (m.namespace = ? OR m.namespace = ? OR m.namespace = 'shared')
             AND m.valid_until IS NULL
         `);
+        const snapshotStmt = db.prepare(`
+          SELECT COUNT(*) AS cnt, COALESCE(MAX(id), 0) AS max_id
+          FROM memories
+          WHERE workspace_id = ? AND valid_until IS NULL
+        `);
+        const vecCountStmt = db.prepare('SELECT COUNT(*) AS cnt FROM memories_vec');
+        const ensureIndex = (wsId) => {
+          let dv = 0;
+          try { dv = db.pragma('data_version', { simple: true }); } catch (_) {}
+          const snap = snapshotStmt.get(wsId);
+          const vSnap = vecCountStmt.get();
+          const cnt = Number(snap?.cnt || 0);
+          const maxId = Number(snap?.max_id || 0);
+          const vecCnt = Number(vSnap?.cnt || 0);
+          if (
+            vectorIndexState &&
+            vectorIndexState.wsId === wsId &&
+            vectorIndexState.dataVersion === dv &&
+            vectorIndexState.activeCount === cnt &&
+            vectorIndexState.maxId === maxId &&
+            vectorIndexState.vecCount === vecCnt
+          ) {
+            return vectorIndexState.entries;
+          }
+          const entries = new Map();
+          for (const r of scanStmt.all(wsId)) {
+            const buf = r.embedding;
+            if (!buf || buf.byteLength < 4) continue;
+            const aligned = Buffer.from(buf);
+            const vec = new Float32Array(aligned.buffer, aligned.byteOffset, Math.floor(aligned.byteLength / 4));
+            entries.set(Number(r.rowid), {
+              rowid: Number(r.rowid),
+              namespace: r.namespace || 'shared',
+              vec
+            });
+          }
+          vectorIndexState = { wsId, dataVersion: dv, activeCount: cnt, maxId, vecCount: vecCnt, entries };
+          return entries;
+        };
         return {
           all(queryBuf, _candidateLimit, wsId, first, second, limit) {
-            const rows = scanStmt.all(wsId, first, second);
-            const scored = rows.map(r => ({
-              rowid: Number(r.rowid),
-              distance: l2DistanceFromBuffers(queryBuf, r.embedding)
-            }));
-            scored.sort((a, b) => a.distance - b.distance);
-            return scored.slice(0, Math.max(1, Number(limit) || 10));
+            const entries = ensureIndex(wsId);
+            const topK = Math.max(1, Number(limit) || 10);
+            const q = new Float32Array(queryBuf.buffer, queryBuf.byteOffset, Math.floor(queryBuf.byteLength / 4));
+            const qLen = q.length;
+            if (qLen === 0 || entries.size === 0) return [];
+            const top = [];
+            let worstDist = Infinity;
+            for (const entry of entries.values()) {
+              const ns = entry.namespace;
+              if (ns !== 'shared' && ns !== first && ns !== second) continue;
+              const v = entry.vec;
+              const len = qLen < v.length ? qLen : v.length;
+              let sum = 0;
+              for (let i = 0; i < len; i++) {
+                const d = q[i] - v[i];
+                sum += d * d;
+              }
+              const dist = Math.sqrt(sum);
+              if (top.length < topK) {
+                let pos = top.length;
+                while (pos > 0 && top[pos - 1].distance > dist) pos--;
+                top.splice(pos, 0, { rowid: entry.rowid, distance: dist });
+                if (top.length === topK) worstDist = top[topK - 1].distance;
+              } else if (dist < worstDist) {
+                let pos = topK - 1;
+                while (pos > 0 && top[pos - 1].distance > dist) pos--;
+                top.splice(pos, 0, { rowid: entry.rowid, distance: dist });
+                top.length = topK;
+                worstDist = top[topK - 1].distance;
+              }
+            }
+            return top;
           }
         };
       })(),
@@ -1055,8 +1184,18 @@ stmtsInstance = {
   databaseInitialized = true;
 
   try {
-    archiveExpiredMemories();
+    const hasExpired = db.prepare(`
+      SELECT 1 FROM memories
+      WHERE workspace_id = ? AND valid_until IS NULL
+        AND (content LIKE 'Reminder:%' OR content LIKE 'Note:%')
+        AND (unixepoch() - created_at) > 1209600
+      LIMIT 1
+    `).get(WORKSPACE_ID);
+    if (hasExpired) {
+      archiveExpiredMemories();
+    }
   } catch (_) {}
+  return true;
 }
 
 // ============================================================
@@ -1248,19 +1387,7 @@ export function insertMemory(content, importance = 1.0, provenanceInfo = null, n
   const serializedAnchors = typeof codeAnchors === 'string'
     ? codeAnchors
     : (Array.isArray(codeAnchors) && codeAnchors.length > 0 ? JSON.stringify(codeAnchors) : null);
-  const result = stmts.insertMemory.run(
-    redactedContent,
-    summary,
-    clampedImportance,
-    normalizedNamespace,
-    parentId,
-    hierarchyLevel || 3,
-    WORKSPACE_ID,
-    serializedAnchors
-  );
-  const id = Number(result.lastInsertRowid);
 
-  // Provenance Info handling
   const source_type = provenanceInfo?.source_type || 'manual';
   let source_id = provenanceInfo?.source_id || null;
   if (source_type === 'agent' && source_id) {
@@ -1268,23 +1395,89 @@ export function insertMemory(content, importance = 1.0, provenanceInfo = null, n
   }
   const confidence = provenanceInfo?.confidence !== undefined ? provenanceInfo.confidence : 1.0;
 
-  stmts.insertProvenance.run(id, source_type, source_id, confidence);
+  return runInTransaction(() => {
+    const result = stmts.insertMemory.run(
+      redactedContent,
+      summary,
+      clampedImportance,
+      normalizedNamespace,
+      parentId,
+      hierarchyLevel || 3,
+      WORKSPACE_ID,
+      serializedAnchors
+    );
+    const id = Number(result.lastInsertRowid);
+    stmts.insertProvenance.run(id, source_type, source_id, confidence);
+    if (source_type === 'agent' && source_id) {
+      incrementAgentStat(source_id, 'created');
+    }
+    return id;
+  });
+}
 
-  // Agent Stats handling
-  if (source_type === 'agent' && source_id) {
-    incrementAgentStat(source_id, 'created');
+/**
+ * Run a synchronous callback inside an atomic SQLite transaction (supports nested savepoints).
+ */
+export function runInTransaction(fn) {
+  ensureDatabaseOpen();
+  if (typeof dbInstance.transaction === 'function') {
+    return dbInstance.transaction(fn)();
   }
+  return fn();
+}
 
-  return id;
+/**
+ * Atomically insert a memory, its provenance/agent stats, and its embedding vector
+ * in a single SQLite transaction, updating the in-memory vector index write-through (#125).
+ */
+export function insertMemoryWithVector(
+  content,
+  importance = 1.0,
+  provenanceInfo = null,
+  namespace = 'shared',
+  parentId = null,
+  hierarchyLevel = 3,
+  codeAnchors = null,
+  embedding = null
+) {
+  const normalizedNamespace = String(namespace || 'shared').trim().toLowerCase();
+  return runInTransaction(() => {
+    const id = insertMemory(content, importance, provenanceInfo, normalizedNamespace, parentId, hierarchyLevel, codeAnchors);
+    if (embedding) {
+      insertVector(id, embedding, normalizedNamespace);
+    }
+    return id;
+  });
 }
 
 /**
  * Store an embedding vector for a memory.
  * @param {number} id - Memory ID (used as rowid in vec table)
  * @param {Float32Array} embedding - 384-dim embedding vector
+ * @param {string|null} namespaceHint - Optional namespace for write-through vector cache
  */
-export function insertVector(id, embedding) {
+export function insertVector(id, embedding, namespaceHint = null) {
   stmts.insertVec.run(BigInt(id), Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength));
+  if (vectorIndexState && vectorIndexState.wsId === WORKSPACE_ID) {
+    let ns = namespaceHint;
+    if (!ns) {
+      const row = db.prepare('SELECT namespace, valid_until FROM memories WHERE id = ? AND workspace_id = ?').get(id, WORKSPACE_ID);
+      if (row && row.valid_until === null) ns = row.namespace || 'shared';
+    }
+    if (ns) {
+      const had = vectorIndexState.entries.has(Number(id));
+      vectorIndexState.entries.set(Number(id), {
+        rowid: Number(id),
+        namespace: ns,
+        vec: new Float32Array(embedding)
+      });
+      if (!had) {
+        vectorIndexState.vecCount += 1;
+        vectorIndexState.activeCount += 1;
+      }
+      if (Number(id) > vectorIndexState.maxId) vectorIndexState.maxId = Number(id);
+    }
+  }
 }
 
 /**
@@ -1360,6 +1553,11 @@ export function updateMemoryContent(id, content) {
  */
 export function deleteVec(id) {
   try { stmts.deleteVec.run(BigInt(id)); } catch (e) { /* may not exist */ }
+  if (vectorIndexState) {
+    if (vectorIndexState.entries.delete(Number(id))) {
+      vectorIndexState.vecCount = Math.max(0, vectorIndexState.vecCount - 1);
+    }
+  }
 }
 
 /**
@@ -1464,6 +1662,29 @@ export function boostMemory(id) {
 }
 
 /**
+ * Boost multiple retrieved memories in a single SQL statement instead of N
+ * separate auto-commit transactions (#125).
+ * @param {number[]} ids
+ */
+export function boostMemoriesBatch(ids) {
+  if (!Array.isArray(ids) || ids.length === 0) return;
+  const uniqueIds = Array.from(new Set(ids.map(Number).filter(Number.isFinite)));
+  if (uniqueIds.length === 0) return;
+  if (uniqueIds.length === 1) {
+    stmts.boost.run(uniqueIds[0], WORKSPACE_ID);
+    return;
+  }
+  const placeholders = uniqueIds.map(() => '?').join(',');
+  db.prepare(`
+    UPDATE memories
+    SET access_count     = access_count + 1,
+        importance_score = ROUND(MIN(importance_score + 0.1, 1.0), 4),
+        last_accessed    = unixepoch()
+    WHERE workspace_id = ? AND id IN (${placeholders})
+  `).run(WORKSPACE_ID, ...uniqueIds);
+}
+
+/**
  * Apply temporal decay to old memories.
  * Reduces importance by 5% for memories not accessed in 7+ days.
  * Called automatically every hour by the server.
@@ -1560,8 +1781,9 @@ export function searchVector(embedding, limit = 10, namespace = null) {
   }
   const parsedLimit = Math.floor(limit);
   const [first, second] = accessPair(namespace);
-  const globalVectorCount = Number(db.prepare('SELECT COUNT(*) AS count FROM memories_vec').get().count);
-  const candidateLimit = Math.max(parsedLimit, globalVectorCount);
+  const candidateLimit = VECTOR_BACKEND === 'sqlite-vec'
+    ? Math.max(parsedLimit, Number(db.prepare('SELECT COUNT(*) AS count FROM memories_vec').get().count))
+    : parsedLimit;
   return stmts.searchVec.all(
     Buffer.from(embedding.buffer, embedding.byteOffset, embedding.byteLength),
     candidateLimit,
@@ -2393,6 +2615,7 @@ export function closeDatabase() {
   stmtsInstance = null;
   databaseInitialized = false;
   databaseClosed = true;
+  resetVectorIndex();
   console.error('[scopekeep] Database closed');
 }
 

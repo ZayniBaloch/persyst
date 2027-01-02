@@ -241,10 +241,10 @@ npm run test:smoke</code></pre>
               <div class="mono">03 / INTEGRATIONS</div>
               <h2>Connecting Every MCP Client</h2>
             </div>
-            <span class="badge blue">13 --mcp Clients</span>
+            <span class="badge blue">14 --mcp Clients</span>
           </div>
 
-          <p>Select your client below for the exact setup command, config path, approval step, and raw configuration. <code>scopekeep init --mcp=&lt;editor&gt;</code> supports 13 targets (<code>vscode</code>, <code>cursor</code>, <code>claude-code</code>, <code>claude-desktop</code>, <code>codex</code>, <code>windsurf</code>, <code>gemini-cli</code>, <code>antigravity</code>, <code>continue</code>, <code>zed</code>, <code>cline</code>, <code>roo</code>, <code>aider</code>) plus manual OpenCode setup, writing absolute Node paths automatically.</p>
+          <p>Select your client below for the exact setup command, config path, approval step, and raw configuration. <code>scopekeep init --mcp=&lt;editor&gt;</code> supports 14 targets (<code>vscode</code>, <code>cursor</code>, <code>claude-code</code>, <code>claude-desktop</code>, <code>codex</code>, <code>windsurf</code>, <code>gemini-cli</code>, <code>antigravity</code>, <code>continue</code>, <code>zed</code>, <code>cline</code>, <code>roo</code>, <code>aider</code>, <code>opencode</code>), writing absolute Node paths automatically.</p>
 
           <div data-tab-group="clients">
             <div class="tab-bar" role="tablist">
@@ -442,7 +442,9 @@ SCOPEKEEP_WORKSPACE_ROOT = "/absolute/path/to/my-project"</code></pre>
 
             <!-- OpenCode -->
             <div class="tab-panel" data-tab-panel="c-opencode">
-              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root (manual setup).</p>
+              <p><strong>Auto-configure:</strong> <code>npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode</code></p>
+              <p><strong>Config file:</strong> <code>opencode.json</code> in your project root (existing keys and sibling <code>mcp</code> servers are preserved).</p>
+              <p><strong>Verify:</strong> Run <code>opencode mcp list</code> in the repository to confirm <code>scopekeep</code> is connected.</p>
               <div class="code-panel">
                 <div class="code-head"><span>opencode.json</span><button class="copy-button">Copy</button></div>
                 <pre><code>{

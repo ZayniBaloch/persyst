@@ -11,7 +11,7 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --minimal --mcp=<editor>
 
 `--minimal` writes only the selected client config (plus `--sealed`/`--shared` state when requested). It skips rule files, hooks, and ingestion.
 
-Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini-cli`, `antigravity`, `codex`, `windsurf`, `zed`, `cline`, `roo`. `gemini` aliases `gemini-cli`; `claude` aliases `claude-desktop`; `vs-code` aliases `vscode`.
+Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-desktop`, `continue`, `gemini-cli`, `antigravity`, `codex`, `windsurf`, `zed`, `cline`, `roo`, `opencode`. `gemini` aliases `gemini-cli`; `claude` aliases `claude-desktop`; `vs-code` aliases `vscode`.
 
 ## Config paths and approvals
 
@@ -30,6 +30,7 @@ Valid `--mcp` values: `vscode`, `cursor`, `aider`, `claude-code`, `claude-deskto
 | Cline (`cline`) | `~/.cline/data/settings/cline_mcp_settings.json` (or `CLINE_MCP_SETTINGS_PATH`, or VS Code `globalStorage/saoudrizwan.claude-dev/settings/cline_mcp_settings.json`) | Reload VS Code, start a new Cline task, and approve **scopekeep** if prompted. |
 | Roo Code (`roo`) | VS Code `globalStorage/rooveterinaryinc.roo-cline/settings/mcp_settings.json` (or `ROO_MCP_SETTINGS_PATH`) | Reload VS Code, start a new Roo Code task, and approve **scopekeep** if prompted. |
 | Aider (`aider`) | `~/.aider.conf.yml` (`mcp:` entry) | Restart Aider and confirm the **scopekeep** MCP server is connected. |
+| OpenCode (`opencode`) | Workspace `opencode.json` (`mcp.scopekeep`, `type: "local"`) | Run `opencode mcp list` in the repo to confirm **scopekeep** is connected. |
 
 ## VS Code
 
@@ -144,6 +145,14 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=aider
 ```
 
 Appends a ScopeKeep MCP block to `~/.aider.conf.yml`. Invalid YAML is left unchanged.
+
+## OpenCode
+
+```bash
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode
+```
+
+Writes or merges `mcp.scopekeep` (`type: "local"`, absolute Node + pinned `@zainbaluch/scopekeep@3.0.0-alpha.4` command array, and `environment`) into `opencode.json` in the workspace root. Existing top-level keys and sibling `mcp` entries are preserved; invalid JSON is left unchanged. Verify with `opencode mcp list`.
 
 ## After setup
 

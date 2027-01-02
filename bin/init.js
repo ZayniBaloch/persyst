@@ -52,7 +52,8 @@ export const PINNED_PACKAGE = `${PACKAGE_NAME}@${PACKAGE_VERSION}`;
 
 export const VALID_EDITORS = [
   'vscode', 'vs-code', 'cursor', 'aider', 'claude-code', 'claude-desktop', 'claude',
-  'continue', 'gemini-cli', 'gemini', 'antigravity', 'codex', 'windsurf', 'zed', 'cline', 'roo'
+  'continue', 'gemini-cli', 'gemini', 'antigravity', 'codex', 'windsurf', 'zed', 'cline', 'roo',
+  'opencode'
 ];
 
 const EDITOR_ALIASES = new Map([
@@ -179,6 +180,10 @@ export function getRooConfigPaths(home = homedir()) {
 export function getCopilotUserConfigPath(home = homedir()) {
   const base = process.env.COPILOT_HOME ? resolve(process.env.COPILOT_HOME) : join(home, '.copilot');
   return join(base, 'mcp-config.json');
+}
+
+export function getOpenCodeConfigPath(workspaceRoot) {
+  return join(workspaceRoot, 'opencode.json');
 }
 
 // ============================================================
@@ -853,7 +858,7 @@ Recommended: let ScopeKeep generate the config with absolute binary paths so GUI
 scopekeep init --mcp=<editor>
 \`\`\`
 
-Supported editors include \`vscode\`, \`cursor\`, \`claude-code\`, \`claude-desktop\`, \`codex\`, \`windsurf\`, \`gemini-cli\`, \`antigravity\`, \`zed\`, \`continue\`, \`cline\`, and \`roo\`.
+Supported editors include \`vscode\`, \`cursor\`, \`claude-code\`, \`claude-desktop\`, \`codex\`, \`windsurf\`, \`gemini-cli\`, \`antigravity\`, \`zed\`, \`continue\`, \`cline\`, \`roo\`, \`aider\`, and \`opencode\`.
 
 If you configure your IDE's MCP Server settings manually, always use an **absolute Node binary path** plus an **absolute entrypoint path** (do not use bare \`node\` or bare \`npx\`, which fail in GUI apps with a minimal \`PATH\` or version managers like nvm/fnm/volta/asdf/mise, and do not point directly at \`.cmd\`/\`.bat\` shims on Windows where \`shell: false\` throws \`EINVAL\`):
 
@@ -1113,6 +1118,19 @@ function detectEditors(workspaceRoot = process.cwd()) {
   // Roo Code
   if (getRooConfigPaths(home).some(path => existsSync(path))) {
     editors.push('roo');
+  }
+
+  // OpenCode
+  if (
+    existsSync(getOpenCodeConfigPath(workspaceRoot)) ||
+    existsSync(join(home, '.config', 'opencode'))
+  ) {
+    editors.push('opencode');
+  } else {
+    try {
+      execSync('opencode --version', { stdio: 'ignore' });
+      editors.push('opencode');
+    } catch (_) {}
   }
 
   return editors;
@@ -1581,6 +1599,35 @@ export function writeRooConfig(projectName, workspaceRoot) {
   });
 }
 
+export function writeOpenCodeConfig(projectName, workspaceRoot) {
+  const configPath = getOpenCodeConfigPath(workspaceRoot);
+  try {
+    const config = readJsonObject(configPath, 'opencode.json');
+    const container = config.mcp;
+    if (container !== undefined && (typeof container !== 'object' || container === null || Array.isArray(container))) {
+      throw new Error('existing "mcp" must be an object');
+    }
+    if (!config.$schema) {
+      config.$schema = 'https://opencode.ai/config.json';
+    }
+    const baseServer = getServerConfig(projectName, workspaceRoot);
+    config.mcp = container || {};
+    config.mcp.scopekeep = {
+      type: 'local',
+      command: [baseServer.command, ...(baseServer.args || [])],
+      environment: baseServer.env
+    };
+    writeFileWithBackup(configPath, JSON.stringify(config, null, 2) + '\n', 'utf8');
+    console.log('     [OK] OpenCode MCP config written to opencode.json');
+    console.log('     [Note] Run `opencode mcp list` in this repository to confirm scopekeep is connected.');
+    return true;
+  } catch (err) {
+    console.error(`     [ERROR] Failed to configure OpenCode: ${err.message}`);
+    console.error('     Existing config left unchanged. Fix it and re-run init.');
+    return false;
+  }
+}
+
 // ============================================================
 // MAIN RUNNER
 // ============================================================
@@ -1619,7 +1666,7 @@ function printInitHelp() {
   console.log('');
   console.log('  --mcp=<list>     Clients to configure: vscode, cursor, aider, claude-code,');
   console.log('                   claude-desktop, continue, gemini-cli, antigravity, codex,');
-  console.log('                   windsurf, zed, cline, roo (default: auto-detect;');
+  console.log('                   windsurf, zed, cline, roo, opencode (default: auto-detect;');
   console.log('                   aliases: gemini -> gemini-cli, claude -> claude-desktop)');
   console.log('  --sealed         Opt this workspace into sealed mode (project-only isolation;');
   console.log('                   never reads or writes the global user preference layer)');
@@ -1871,6 +1918,7 @@ async function runSetup(options) {
   if (editors.includes('zed')) results.push(writeZedConfig(projectName, cwd));
   if (editors.includes('cline')) results.push(writeClineConfig(projectName, cwd));
   if (editors.includes('roo')) results.push(writeRooConfig(projectName, cwd));
+  if (editors.includes('opencode')) results.push(writeOpenCodeConfig(projectName, cwd));
   failures += results.filter(r => r === false).length;
 
   if (!options.minimal && !options.noIngest) {

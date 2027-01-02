@@ -29,6 +29,7 @@ import {
   getContinueLegacyConfigPath,
   getContinueYamlPath,
   getGeminiCliConfigPath,
+  getOpenCodeConfigPath,
   getRooConfigPaths,
   getWindsurfConfigPath,
   getZedConfigPath,
@@ -410,6 +411,39 @@ export function inspectRooConfig(home = homedir()) {
   return inspectJsonMcpConfig(configPath, 'mcpServers', 'Roo Code');
 }
 
+export function inspectOpenCodeConfig(workspaceRoot = WORKSPACE_ROOT) {
+  const configPath = getOpenCodeConfigPath(workspaceRoot);
+  if (!existsSync(configPath)) {
+    return { configured: false, valid: false, path: configPath, reason: 'not found' };
+  }
+  try {
+    const config = JSON.parse(readFileSync(configPath, 'utf8'));
+    if (!config || typeof config !== 'object' || Array.isArray(config)) {
+      return { configured: true, valid: false, path: configPath, reason: 'opencode.json must contain a JSON object' };
+    }
+    const server = config?.mcp?.scopekeep;
+    if (!server) {
+      return { configured: false, valid: false, path: configPath, reason: 'OpenCode scopekeep server missing' };
+    }
+    if (server.type !== undefined && server.type !== 'local') {
+      return { configured: true, valid: false, path: configPath, reason: `OpenCode scopekeep server must use type "local" (found "${server.type}")` };
+    }
+    if (!Array.isArray(server.command) || server.command.length === 0 || typeof server.command[0] !== 'string' || !server.command[0].trim()) {
+      return { configured: true, valid: false, path: configPath, reason: 'OpenCode scopekeep server "command" must be a non-empty string array' };
+    }
+    return {
+      configured: true,
+      valid: true,
+      path: configPath,
+      command: server.command[0],
+      args: server.command.slice(1),
+      env: server.environment || {}
+    };
+  } catch (error) {
+    return { configured: true, valid: false, path: configPath, reason: `invalid JSON: ${error.message}` };
+  }
+}
+
 function resolveExecutableOnPath(cmd) {
   if (!cmd) return null;
   if (isAbsolute(cmd)) return existsSync(cmd) ? cmd : null;
@@ -675,6 +709,13 @@ function detectEditors(homeDir = homedir()) {
     found.push('roo');
   }
   if (existsSync(join(homeDir, '.aider.conf.yml'))) found.push('aider');
+  if (
+    existsSync(getOpenCodeConfigPath(WORKSPACE_ROOT)) ||
+    existsSync(join(homeDir, '.config', 'opencode')) ||
+    commandVersion(process.platform === 'win32' ? 'opencode.cmd' : 'opencode').ok
+  ) {
+    found.push('opencode');
+  }
   const vscode = commandVersion(process.platform === 'win32' ? 'code.cmd' : 'code');
   if (vscode.ok) found.push('vscode');
   return found;
@@ -1199,6 +1240,7 @@ export async function collectDoctorReport() {
     const clineInspection = inspectClineConfig(home);
     const rooInspection = inspectRooConfig(home);
     const aiderInspection = inspectAiderConfig(join(home, '.aider.conf.yml'));
+    const openCodeInspection = inspectOpenCodeConfig(WORKSPACE_ROOT);
 
     checkEditorConfig(check, 'Claude Code MCP', claudeCodeInspection, 'claude-code', detectedSet.has('claude-code'));
     checkEditorConfig(check, 'Claude Desktop', claudeDesktopInspection, 'claude-desktop', detectedSet.has('claude-desktop'));
@@ -1211,6 +1253,7 @@ export async function collectDoctorReport() {
     checkEditorConfig(check, 'Zed MCP', zedInspection, 'zed', detectedSet.has('zed'));
     checkEditorConfig(check, 'Cline MCP', clineInspection, 'cline', detectedSet.has('cline'));
     checkEditorConfig(check, 'Roo MCP', rooInspection, 'roo', detectedSet.has('roo'));
+    checkEditorConfig(check, 'OpenCode MCP', openCodeInspection, 'opencode', detectedSet.has('opencode'));
 
     const configuredEditorEntries = [
       ['VS Code', vscode, { globalConfig: false, guiClient: true }],
@@ -1225,7 +1268,8 @@ export async function collectDoctorReport() {
       ['Windsurf', windsurfInspection, { globalConfig: true, guiClient: true }],
       ['Zed', zedInspection, { globalConfig: true, guiClient: true }],
       ['Cline', clineInspection, { globalConfig: true, guiClient: true }],
-      ['Roo', rooInspection, { globalConfig: true, guiClient: true }]
+      ['Roo', rooInspection, { globalConfig: true, guiClient: true }],
+      ['OpenCode', openCodeInspection, { globalConfig: false, guiClient: false }]
     ].filter(([, entry]) => entry.configured && entry.valid && entry.command);
 
     const launchIssues = findLaunchConfigIssues(configuredEditorEntries);

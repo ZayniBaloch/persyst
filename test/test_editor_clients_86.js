@@ -49,7 +49,7 @@ const TEMP_RM_OPTS = { recursive: true, force: true, maxRetries: 5, retryDelay: 
 const CLIENTS = [
   'vscode', 'cursor', 'claude-code', 'claude-desktop',
   'codex', 'windsurf', 'gemini-cli', 'antigravity', 'continue',
-  'zed', 'cline', 'roo', 'aider'
+  'zed', 'cline', 'roo', 'aider', 'opencode'
 ];
 
 const EXPECTED_DOCTOR_LABELS = {
@@ -65,7 +65,8 @@ const EXPECTED_DOCTOR_LABELS = {
   zed: 'Zed MCP',
   cline: 'Cline MCP',
   roo: 'Roo MCP',
-  aider: 'Aider MCP'
+  aider: 'Aider MCP',
+  opencode: 'OpenCode MCP'
 };
 
 function runCli(args, cwd, env = {}) {
@@ -189,6 +190,7 @@ function getConfigPath(client, home, ws) {
       return join(codeUserDir, 'globalStorage', 'rooveterinaryinc.roo-cline', 'settings', 'mcp_settings.json');
     }
     case 'aider': return join(home, '.aider.conf.yml');
+    case 'opencode': return join(ws, 'opencode.json');
     default: return null;
   }
 }

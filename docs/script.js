@@ -216,32 +216,16 @@ npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor; npx -y @zainbaluch/scopekeep@
       },
       opencode: {
         label: 'OPENCODE (opencode.json)',
-        unix: `# Add opencode.json to your project root:
-cat <<'EOF' > opencode.json
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "scopekeep": {
-      "type": "local",
-      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.4"]
-    }
-  }
-}
-EOF`,
-        win: `# Save as opencode.json in your project root:
-@'
-{
-  "$schema": "https://opencode.ai/config.json",
-  "mcp": {
-    "scopekeep": {
-      "type": "local",
-      "command": ["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.4"]
-    }
-  }
-}
-'@ | Set-Content opencode.json`,
-        noteUnix: 'OpenCode launches pinned <code>@zainbaluch/scopekeep@3.0.0-alpha.4</code> as a local stdio process on startup and closes it automatically when you exit OpenCode.',
-        noteWin: 'For a local source checkout, replace <code>["npx", "-y", "@zainbaluch/scopekeep@3.0.0-alpha.4"]</code> with <code>["node", "C:/path/to/persyst/index.js"]</code>.'
+        unix: `# Auto-configure opencode.json in your project root
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode
+opencode mcp list
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+        win: `# Auto-configure opencode.json in your project root
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 init --mcp=opencode
+opencode mcp list
+npx -y @zainbaluch/scopekeep@3.0.0-alpha.4 doctor`,
+        noteUnix: 'Writes or merges <code>mcp.scopekeep</code> into <code>opencode.json</code> with absolute Node paths. Existing keys and sibling MCP servers are preserved.',
+        noteWin: 'Writes or merges <code>mcp.scopekeep</code> into <code>opencode.json</code> with absolute Node paths. Existing keys and sibling MCP servers are preserved.'
       },
       'claude-code': {
         label: 'CLAUDE CODE (~/.claude.json)',
